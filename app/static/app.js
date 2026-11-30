@@ -5456,7 +5456,7 @@ function showCd(c) {
       <span class="sp" style="flex:1"></span><button id="cdLookup" class="ghost"${CD.busy ? ' disabled' : ''}>MusicBrainz で調べ直す</button><button id="cdEject" class="ghost">取り出す</button></div>
     <div class="row">${status}${cand}</div>
     <div class="row cd-search"><input id="cdQ" placeholder="名前で探す（アルバム名・アーティスト）" value="${esc(CD.q ?? [CD.meta?.album, CD.meta?.albumartist].filter(Boolean).join(' '))}"><button id="cdSearch" class="ghost"${CD.busy ? ' disabled' : ''}>iTunes・MusicBrainz で探す</button></div>
-    ${owned.album ? `<div class="cd-owned">このアルバムは<b>もうライブラリにあります</b>（${owned.album.length}曲${owned.formats ? '・' + esc(owned.formats) : ''}）。ある曲には「ライブラリにあり」と出します。<button class="ghost small" id="cdOpenAlbum">アルバムを開く</button></div>` : ''}
+    ${owned.album.length ? `<div class="cd-owned">このアルバムは<b>もうライブラリにあります</b>（${owned.album.length}曲${owned.formats ? '・' + esc(owned.formats) : ''}）。ある曲には「ライブラリにあり」と出します。<button class="ghost small" id="cdOpenAlbum">アルバムを開く</button></div>` : ''}
     <div class="cd-head">
       <div class="cd-art">${m.thumb ? `<img src="${esc(m.thumb)}" alt="" referrerpolicy="no-referrer">` : '♪'}</div>
       <div class="cd-fields">
