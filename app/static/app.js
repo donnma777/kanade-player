@@ -3484,7 +3484,7 @@ function toggleEq(open = $('#eqPop').hidden) {
 $('#btnEq').onclick = () => { $('#eqPop').classList.remove('in-big'); toggleEq(); };
 $('#btnRate').onclick = e => {
   const r = e.currentTarget.getBoundingClientRect();
-  showMenu(r.left, r.top - 8 - RATES.length * 30, RATES.map(x => ({ label: `${x === +PB.rate ? '✓ ' : '　'}${x.toFixed(2).replace(/0$/, '')}×${x === 1 ? '（ふつう）' : ''}`, fn: () => setRate(x) })));
+  showMenu(r.left, r.top - 8 - RATES.length * 30, RATES.map(x => ({ label: `${x === +PB.rate ? '✓ ' : '　'}${x.toFixed(2).replace(/0$/, '')}×`, fn: () => setRate(x) })));
 };
 ['loadedmetadata', 'play'].forEach(ev => audio.addEventListener(ev, () => { if (audio.playbackRate !== (+PB.rate || 1)) applyRate(); }));
 applyRate();
