@@ -19,6 +19,7 @@
       <button data-ss="lib">ライブラリ</button>
       <button data-ss="ops">操作</button>
       <button data-ss="ai">AI 連携<span class="cnt" id="aiSideCnt"></span></button>
+      <a class="set-browser" href="/" target="_blank" data-open-browser title="いつものブラウザ（Chrome・Edge など）で同じ画面を開く">ブラウザで開く ↗</a>
       <button data-ss="close" class="set-side-close">✕ 閉じる</button>
     </nav>
     <div class="side-sec fold-head" data-fold="lib"><span><i class="fold">▾</i>ライブラリ</span></div>
@@ -205,6 +206,7 @@
   <div class="set-head">
     <h2>設定</h2>
     <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="ops">操作</button><button data-st="ai">AI 連携<span class="cnt" id="aiTabCnt"></span></button></div>
+    <a class="set-browser" href="/" target="_blank" data-open-browser title="いつものブラウザ（Chrome・Edge など）で同じ画面を開く">ブラウザで開く ↗</a>
     <button class="ghost set-close" data-close title="閉じる（Esc）">✕ 閉じる</button>
   </div>
 
@@ -260,7 +262,7 @@
 
     <h3>ブラウザで開く</h3>
     <p class="muted">同じ画面を、いつものブラウザ（Chrome・Edge など）でも開けます。このアプリを開いているあいだ、この PC の中からだけ使えます。</p>
-    <div class="row" style="margin-top:0"><code id="appUrl"></code><button id="btnOpenBrowser">ブラウザで開く ↗</button><button id="btnCopyUrl" class="ghost">URL をコピー</button></div>
+    <div class="row" style="margin-top:0"><a id="appUrl" href="/" target="_blank" data-open-browser></a><button id="btnOpenBrowser">ブラウザで開く ↗</button><button id="btnCopyUrl" class="ghost">URL をコピー</button></div>
 
     <h3>上の「←」（戻る）ボタン</h3>
     <label class="check"><input type="checkbox" id="showBack"> 出す（出さなくても、マウスの横のボタン・Alt+←・Backspace で戻れます）</label>

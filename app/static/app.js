@@ -5915,6 +5915,13 @@ matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyThem
 // 設定の「操作」：戻るボタン・ブラウザで開く
 $('#showBack').onchange = e => { localStorage.setItem('mp.showBack', e.target.checked ? '1' : '0'); updateChrome(); };
 $('#btnOpenBrowser').onclick = () => api('/api/open-browser', {}).catch(e => toast(e.message, true));
+// 「ブラウザで開く」のリンク：アプリの中ではいつものブラウザで開く（ブラウザで見ているときは、そのまま新しいタブ）
+document.addEventListener('click', e => {
+  const a = e.target.closest('[data-open-browser]');
+  if (!a || !S.app) return;
+  e.preventDefault();
+  api('/api/open-browser', {}).catch(er => toast(er.message, true));
+});
 $('#btnCopyUrl').onclick = () => navigator.clipboard.writeText(location.origin + '/').then(() => toast('URL をコピーしました'));
 // 整理を開いているあいだの左のメニュー（設定と同じ）
 $('#setSide').onclick = e => {

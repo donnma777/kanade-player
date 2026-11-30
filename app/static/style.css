@@ -884,3 +884,9 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .cd-lk-q { display: flex; gap: 6px; }
 .cd-lk-q input { flex: 1; min-width: 0; }
 .cd-lk-or { align-self: center; font-size: 12px; padding-bottom: 14px; }
+
+/* 設定の左の「ブラウザで開く」 */
+.set-browser { margin-top: auto; padding: 8px 12px; border-radius: 8px; color: var(--accent); text-decoration: none; font-size: 13px; text-align: center; }
+.set-browser:hover { background: var(--bg3); }
+.set-browser + .set-close, .set-browser + .set-side-close { margin-top: 4px; }
+#appUrl { color: var(--accent); }
