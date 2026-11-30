@@ -5261,12 +5261,44 @@ function openVideo(id) {
   el.volume = Math.pow(+$('#volume').value / 100, 2);
   if (PB.sinkId && el.setSinkId) el.setSinkId(PB.sinkId).catch(() => {});
   $('#videoView').hidden = false;
+  setVideoMini(localStorage.getItem('mp.videoMini') === '1');   // 前に小さくして見ていたら小さいまま
+  $('#videoPip').hidden = !(document.pictureInPictureEnabled && el.requestPictureInPicture);
   el.play().catch(() => {});
 }
+// 小さくする：右下の小窓にして、ほかの操作をできるようにする（つまんで動かせる・角で大きさを変えられる）
+function setVideoMini(on) {
+  const vv = $('#videoView');
+  vv.classList.toggle('mini', on);
+  if (!on) { vv.style.left = vv.style.top = vv.style.width = vv.style.height = ''; }
+  $('#videoMini').textContent = on ? '⤢ 大きくする' : '▭ 小さくする';
+  $('#videoMini').title = on ? '大きくする' : '小さくして、ほかの操作をしながら見る';
+  localStorage.setItem('mp.videoMini', on ? '1' : '0');
+}
+$('#videoMini').onclick = () => setVideoMini(!$('#videoView').classList.contains('mini'));
+$('#videoPip').onclick = () => {
+  const el = $('#videoEl');
+  (document.pictureInPictureElement ? document.exitPictureInPicture() : el.requestPictureInPicture()).catch(e => toast('ピクチャーインピクチャーにできませんでした: ' + e.message, true));
+};
+// 小窓をつまんで動かす（上の帯をドラッグ）
+$('#videoView .video-bar').addEventListener('mousedown', e => {
+  const vv = $('#videoView');
+  if (!vv.classList.contains('mini') || e.target.closest('button')) return;
+  e.preventDefault();
+  const r = vv.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  const move = ev => {
+    vv.style.left = Math.max(0, Math.min(innerWidth - r.width, ev.clientX - dx)) + 'px';
+    vv.style.top = Math.max(0, Math.min(innerHeight - r.height, ev.clientY - dy)) + 'px';
+  };
+  const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+});
+// 曲を再生したら、流れている動画は一時停止（音が重ならないように）
+audio.addEventListener('play', () => { const v = $('#videoEl'); if (!$('#videoView').hidden && !v.paused) v.pause(); });
 function closeVideo() {
   const el = $('#videoEl');
   el.pause(); el.removeAttribute('src'); el.load();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
   $('#videoView').hidden = true;
 }
 $('#videoClose').onclick = closeVideo;
@@ -5333,7 +5365,8 @@ $('#videoEl').addEventListener('error', () => {
   if ($('#videoView').hidden) return;
   toast('この動画は再生できませんでした（MKV などは、中の形式によっては再生できません）', true);
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#videoView').hidden && !document.fullscreenElement) closeVideo(); });
+// Esc で閉じるのは大きいときだけ（小窓のときは、ほかの画面の Esc を邪魔しない）
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#videoView').hidden && !$('#videoView').classList.contains('mini') && !document.fullscreenElement) closeVideo(); });
 loadVideos();
 
 // ---------- CD の取り込み ----------

@@ -890,3 +890,11 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .set-browser:hover { background: var(--bg3); }
 .set-browser + .set-close, .set-browser + .set-side-close { margin-top: 4px; }
 #appUrl { color: var(--accent); }
+
+/* MV の小窓（ほかの操作をしながら見る） */
+.video-view.mini { inset: auto 18px 100px auto; width: 420px; height: 270px; min-width: 260px; min-height: 170px; max-width: 90vw; max-height: 80vh;
+  border-radius: 10px; overflow: hidden; resize: both; box-shadow: 0 14px 40px #000c; border: 1px solid #2c303b; z-index: 45; }
+.video-view.mini .video-bar { cursor: move; padding: 5px 8px; gap: 6px; font-size: 12px; }
+.video-view.mini .video-bar b { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.video-view.mini #videoSub, .video-view.mini #videoSong { display: none; }
+.video-view.mini .video-bar button { padding: 3px 7px; font-size: 12px; }
