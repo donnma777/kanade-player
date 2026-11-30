@@ -64,27 +64,52 @@ hooks = {'pick_folder': None, 'focus': None, 'fullscreen': None,
 
 
 class Events:
-    """画面へのお知らせ（Server-Sent Events）。ミニプレイヤー・タスクバーのボタンから本体の画面へ操作を送る"""
+    """画面へのお知らせ（Server-Sent Events）。ミニプレイヤー・タスクバーのボタン・スマホから本体の画面へ操作を送る。
+    本体の画面がアプリのウィンドウとブラウザの両方で開いていても、操作を受けて鳴らす画面（controller）は 1 つだけにする：
+    アプリのウィンドウがあればそれ、なければいちばん新しく開いた画面"""
     def __init__(self):
         self.lock = threading.Lock()
-        self.subs = []  # [(who, queue)]
+        self.subs = []  # [(who, queue, {'cid', 'app'})]
 
-    def subscribe(self, who):
+    def subscribe(self, who, cid='', app=False):
         import queue
         q = queue.Queue(maxsize=200)
         with self.lock:
-            self.subs.append((who, q))
+            self.subs.append((who, q, {'cid': cid, 'app': bool(app)}))
+        if who == 'main':
+            self.announce()
         return q
 
     def unsubscribe(self, q):
         with self.lock:
+            gone = [s for s in self.subs if s[1] is q]
             self.subs = [s for s in self.subs if s[1] is not q]
+        if any(s[0] == 'main' for s in gone):
+            self.announce()
 
-    def publish(self, event, data, to=None):
+    def mark_app(self, cid):
+        """画面が「アプリのウィンドウ」だとわかったとき（pywebview の準備ができてから知らせてくる）"""
+        with self.lock:
+            for who, _, meta in self.subs:
+                if meta['cid'] == cid:
+                    meta['app'] = True
+        self.announce()
+
+    def controller(self):
+        with self.lock:
+            mains = [m for w, _, m in self.subs if w == 'main' and m['cid']]
+        apps = [m for m in mains if m['app']]
+        pick = (apps or mains)[-1] if (apps or mains) else None
+        return pick['cid'] if pick else ''
+
+    def announce(self):
+        self.publish('controller', {'cid': self.controller()}, to='main')
+
+    def publish(self, event, data, to=None, cid=None):
         with self.lock:
             subs = list(self.subs)
-        for who, q in subs:
-            if to is None or who == to:
+        for who, q, meta in subs:
+            if (to is None or who == to) and (not cid or meta['cid'] == cid):
                 try:
                     q.put_nowait((event, data))
                 except Exception:
@@ -92,7 +117,7 @@ class Events:
 
     def count(self, who):
         with self.lock:
-            return sum(1 for w, _ in self.subs if w == who)
+            return sum(1 for w, _, _ in self.subs if w == who)
 
 
 EVENTS = Events()
@@ -637,7 +662,8 @@ def remote_command(cmd, arg=None):
         if hooks['focus']:
             hooks['focus']()
         return
-    EVENTS.publish('cmd', {'cmd': cmd, 'arg': arg}, to='main')
+    # 鳴らしている 1 つの画面だけへ（アプリのウィンドウとブラウザの両方で開いていても、片方だけが動くように）
+    EVENTS.publish('cmd', {'cmd': cmd, 'arg': arg}, to='main', cid=EVENTS.controller() or None)
 
 # 外のサイトで探す（右クリックの「YouTube で探す」など）。ここに無いところは開かない
 SEARCH_SITES = {
@@ -867,7 +893,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(409, 'ほかのコピーや取り込みが動いています。終わってから試してください')
         return self._json({'ok': True, 'items': [{'num': n, 'path': p} for n, p in paths.items()]})
 
-    def event_stream(self, who):
+    def event_stream(self, who, cid='', app=False):
         """Server-Sent Events：つながっているあいだ、お知らせを流し続ける"""
         import queue
         if who not in ('main', 'mini'):
@@ -878,7 +904,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Connection', 'close')
         self.end_headers()
         self.close_connection = True
-        q = EVENTS.subscribe(who)
+        q = EVENTS.subscribe(who, cid, app)
         if who == 'mini':
             EVENTS.publish('mini', {'count': EVENTS.count('mini')}, to='main')
         try:
@@ -949,7 +975,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/status':
             return self._json(lib.status)
         if path == '/api/events':
-            return self.event_stream((q.get('who') or ['main'])[0])
+            return self.event_stream((q.get('who') or ['main'])[0], (q.get('cid') or [''])[0][:40], (q.get('app') or ['0'])[0] == '1')
         if path == '/api/remote/state':
             return self._json(remote_state_lean())
         if path == '/api/settings':
@@ -1252,6 +1278,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': bool(hooks['focus'])})
         if path == '/api/remote/state':
             # 本体の画面から：今の再生の様子。ミニプレイヤーへ知らせ、タスクバーのボタンを変える
+            # （鳴らしていない画面〈ブラウザで別に開いたものなど〉からの様子は使わない）
+            ctl = EVENTS.controller()
+            if body.get('cid') and ctl and body['cid'] != ctl:
+                return self._json({'ok': True, 'ignored': True})
             st = {k: body.get(k) for k in ('id', 'title', 'artist', 'album', 'art', 'playing', 'pos', 'dur',
                                             'volume', 'has_prev', 'has_next', 'casting', 'lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track', 'shuffle', 'repeat')}
             st['at'] = time.time()
@@ -1582,6 +1612,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         if path == '/api/lan-remote':
             return self._json(LAN_REMOTE.set(body))
+        if path == '/api/client':
+            if body.get('app') and body.get('cid'):
+                EVENTS.mark_app(str(body['cid']))
+            return self._json({'controller': EVENTS.controller()})
         if path.startswith('/api/scrobble/'):
             return self.scrobble_api(path[len('/api/scrobble/'):], body)
         m = re.fullmatch(r'/api/videos/([0-9a-f]{16})/tags', path)

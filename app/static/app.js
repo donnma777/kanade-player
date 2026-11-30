@@ -4,6 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const audio = $('#audio');
+const CID = Math.random().toString(36).slice(2, 12);   // この画面の番号（操作を受けて鳴らす画面を 1 つに決めるため）
 const ROW = 34;
 const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
 
@@ -3205,6 +3206,7 @@ function pushRemote(force = false) {
   clearTimeout(remoteTimer);
   // 本体がしまわれている（ミニプレイヤーのとき）と、タイマーは遅らされるので待たずに送る
   const run = fn => (document.hidden ? fn() : (remoteTimer = setTimeout(fn, 150)));
+  if (S.isCtl === false) return;   // 鳴らしていない画面（ブラウザで別に開いたものなど）は送らない
   run(() => {
     const t = S.byId.get(S.queue[S.qi]);
     const st = {
@@ -3217,6 +3219,7 @@ function pushRemote(force = false) {
       has_lyrics: !!(S.lyr && S.lyr.tid === t?.id && S.lyr.lines),
       shuffle: !!S.shuffle, repeat: S.repeat || 'off',
       queue: S.queue.slice(0, 2000), qi: S.qi,   // スマホの画面のキュー
+      cid: CID,
       sleep_at: typeof SLEEP !== 'undefined' && SLEEP.at ? SLEEP.at / 1000 : 0, sleep_track: typeof SLEEP !== 'undefined' && SLEEP.afterTrack,
     };
     const key = JSON.stringify({ ...st, pos: 0 });
@@ -3255,10 +3258,24 @@ function remoteCmd(cmd, arg) {
   }
   setTimeout(() => pushRemote(true), 300);
 }
+// この画面の番号。アプリのウィンドウとブラウザの両方で開いていても、操作を受けて鳴らす画面は 1 つだけ（サーバーが決める）
+S.isCtl = true;
+window.addEventListener('pywebviewready', () => api('/api/client', { cid: CID, app: true }).catch(() => {}));
 // つなぎっぱなし。切れたら EventSource が自分でつなぎ直す
 (function listenRemote() {
   if (!window.EventSource) return;
-  const es = S.es = new EventSource('/api/events?who=main');
+  const es = S.es = new EventSource(`/api/events?who=main&cid=${CID}&app=${window.pywebview ? 1 : 0}`);
+  es.addEventListener('controller', e => {
+    let c = '';
+    try { c = JSON.parse(e.data).cid; } catch { /* なし */ }
+    const was = S.isCtl;
+    S.isCtl = !c || c === CID;
+    if (S.isCtl && !was) pushRemote(true);   // 鳴らす画面になった
+    if (!S.isCtl && was && !S.ctlTold) {
+      S.ctlTold = true;
+      toast('スマホ・ミニプレイヤー・タスクバーからの操作は、アプリのウィンドウで受けます（この画面では受けません）');
+    }
+  });
   es.addEventListener('cmd', e => { try { const d = JSON.parse(e.data); remoteCmd(d.cmd, d.arg); } catch { /* 壊れたお知らせ */ } });
   // フォルダの見張りで曲が増えた・変わった
   es.addEventListener('library', async e => {
