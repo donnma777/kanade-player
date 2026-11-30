@@ -10,7 +10,7 @@ const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' })
 const LIB_TABS = ['songs', 'albums', 'artists', 'genres', 'years', 'folders'];
 const TAB_NAMES = { songs: '曲', albums: 'アルバム', artists: 'アーティスト', genres: 'ジャンル', years: '年', folders: 'フォルダ' };
 const TAB_GROUP = { artists: 'artist', genres: 'genre', years: 'year', folders: 'folder' };
-const GROUP_NAMES = { artist: 'アーティスト', genre: 'ジャンル', year: '年', folder: 'フォルダ' };
+const GROUP_NAMES = { artist: 'アルバムアーティスト', tartist: 'アーティスト（曲）', genre: 'ジャンル', year: '年', folder: 'フォルダ' };
 const VIEW_TITLES = { recent: '最近追加', top: 'よく聴く', untagged: 'タグが足りない曲', nowplaying: '再生中' };
 
 const S = {
@@ -115,11 +115,12 @@ const isUntagged = t => !t.title || !t.artist || !t.album;
 const normStr = s => String(s || '').normalize('NFKC').toLowerCase();
 const GROUPERS = {
   artist: aArtist,
+  tartist: t => tArtist(t),   // 曲ごとのアーティスト（コンピレーション・ゲストの曲もそのアーティストに入る）
   genre: t => t.genre || '',
   year: t => String(t.year || '').slice(0, 4),
   folder: t => dirname(t.path),
 };
-const groupLabel = (type, v) => v || { artist: '不明なアーティスト', genre: 'ジャンルなし', year: '年なし', folder: '' }[type];
+const groupLabel = (type, v) => v || { artist: '不明なアーティスト', tartist: '不明なアーティスト', genre: 'ジャンルなし', year: '年なし', folder: '' }[type];
 
 function hay(t) {
   if (t._hay === undefined) t._hay = normStr([t.title, t.artist, t.albumartist, t.album, t.genre, t.year, t.file].join(' '));
@@ -1233,6 +1234,9 @@ function zoomHint(k) {
 
 function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・onPick：プレイリストの中で使うとき
   S.mode = 'groups';
+  // アーティスト：アルバムアーティストで分けるか、曲のアーティストで分けるか（上の切り替え。覚えておく）
+  const artistTab = type === 'artist';
+  if (artistTab && localStorage.getItem('mp.artistBy') === 'track') type = 'tartist';
   $('#viewTitle').textContent = 'ミュージック';
   const m = new Map();
   for (const t of tracksIn || S.tracks) {
@@ -1248,7 +1252,7 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
   for (const g of list) {
     g.art = albumArt(g.tracks);
     g.name = type === 'folder' ? basename(g.value) : groupLabel(type, g.value);
-    g.sname = type === 'artist' ? sortAArtist(g.tracks[0]) : g.name;   // アーティストは読みで
+    g.sname = type === 'artist' ? sortAArtist(g.tracks[0]) : type === 'tartist' ? sortArtist(g.tracks[0]) : g.name;   // アーティストは読みで
   }
   // 並べ替え（右クリック・下のボタン）。「不明」はいつも最後
   const st = GSORT[S.view] || { by: 'name', rev: false, sep: false };
@@ -1269,7 +1273,12 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
     S.groupRoot = parts.length ? parts[0].slice(0, n).join('\\') : '';
   }
   c.oncontextmenu =e => { if (!e.target.closest('.gitem')) { e.preventDefault(); albSortMenu(e.clientX, e.clientY); } };
-  if (!list.length) { c.innerHTML = '<div class="empty-msg">見つかりませんでした。</div>'; return; }
+  const toggle = artistTab ? `<div class="g-toggle"><div class="seg"><button data-ab="album" class="${type === 'artist' ? 'on' : ''}" title="アルバムのアーティストで分ける（コンピレーションは「Various Artists」などにまとまる）">アルバムアーティスト</button><button data-ab="track" class="${type === 'tartist' ? 'on' : ''}" title="曲ごとのアーティストで分ける（コンピレーション・ゲストの曲もそのアーティストに入る）">曲のアーティスト</button></div><span class="muted">${list.length}人</span></div>` : '';
+  const bindToggle = () => {
+    const tg = $('.g-toggle', c);
+    if (tg) tg.onclick = e => { const b = e.target.closest('[data-ab]'); if (!b) return; localStorage.setItem('mp.artistBy', b.dataset.ab); render(); };
+  };
+  if (!list.length) { c.innerHTML = toggle + '<div class="empty-msg">見つかりませんでした。</div>'; bindToggle(); return; }
   const seps = st.sep && sepUseful(st.by);
   let lastSec = null;
   const sepHtml = g => {
@@ -1279,13 +1288,14 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
     lastSec = s;
     return `<div class="gsep">${esc(s)}</div>`;
   };
-  c.innerHTML = `<div class="glist${seps ? ' has-sep' : ''}">${list.map((g, i) => {
+  c.innerHTML = toggle + `<div class="glist${seps ? ' has-sep' : ''}">${list.map((g, i) => {
     const name = g.name;
     const sub = type === 'folder' ? (seps ? '' : dirname(g.value)) : `アルバム ${g.albums.size}枚 · ${g.tracks.length}曲`;
     return `${sepHtml(g)}<button class="gitem" data-i="${i}" title="${esc(type === 'folder' ? g.value : name)}">
       <span class="gthumb">${g.art ? `<img loading="lazy" src="${g.art}" alt="">` : '♪'}</span>
       <span class="gtext"><b>${esc(name)}<span class="now-mark">♪</span></b><small>${esc(sub)}${type === 'folder' ? `${sub ? ' · ' : ''}${g.tracks.length}曲` : ''}</small></span></button>`;
   }).join('')}</div>`;
+  bindToggle();
   const el = $('.glist', c);
   el.onclick = e => {
     const b = e.target.closest('.gitem');

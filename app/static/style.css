@@ -899,3 +899,10 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .video-view.mini #videoSub, .video-view.mini #videoSong { display: none; }
 .video-view.mini .video-bar button { padding: 3px 7px; font-size: 12px; }
 .q-mv { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 5px; margin-right: 5px; border-radius: 4px; background: var(--accent); color: #fff; vertical-align: 1px; }
+
+/* アーティスト：アルバムアーティスト／曲のアーティストの切り替え */
+.g-toggle { display: flex; align-items: center; gap: 10px; padding: 10px 20px 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: transparent; padding: 5px 12px; font-size: 12px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--sel); color: var(--text); font-weight: 600; }
