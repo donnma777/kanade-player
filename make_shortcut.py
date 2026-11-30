@@ -11,7 +11,9 @@ OLD_NAMES = ['ミュージックプレイヤー']   # 前の名前のショー�
 
 def ps(script):
     enc = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
-    subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], check=True)
+    # アプリから呼ぶときに黒い窓を出さない（CREATE_NO_WINDOW）
+    subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], check=True,
+                   creationflags=0x08000000)
 
 
 def q(s):
@@ -19,7 +21,9 @@ def q(s):
 
 
 def main():
-    target = os.path.join(BASE, '.venv', 'Scripts', 'pythonw.exe')
+    target = os.path.join(BASE, 'python', 'pythonw.exe')   # 配る用の ZIP（Python ごと入り）
+    if not os.path.isfile(target):
+        target = os.path.join(BASE, '.venv', 'Scripts', 'pythonw.exe')   # setup.bat で入れたとき
     app = os.path.join(BASE, 'app.py')
     icon = os.path.join(BASE, 'static', 'icon.ico')
     remove = '--remove' in sys.argv

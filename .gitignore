@@ -5,3 +5,6 @@ __pycache__/
 # 手元の試し用の曲・動画（公開しない）
 test/
 Video/
+# 配る用の ZIP を作るときの作業場所
+build/
+dist/

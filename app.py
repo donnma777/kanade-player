@@ -286,6 +286,29 @@ def minimize(win):
         print('しまえませんでした:', e)
 
 
+def portable_shortcut():
+    """配る用の ZIP（Python ごと入り）で初めて開いたとき・フォルダを動かしたとき：ショートカットを作る（作り直す）"""
+    if not os.path.isfile(os.path.join(BASE, 'python', 'pythonw.exe')):
+        return
+    flag = os.path.join(DATA, 'shortcut.txt')
+    try:
+        with open(flag, encoding='utf-8') as f:
+            if f.read().strip() == BASE:
+                return
+    except OSError:
+        pass
+
+    def run():
+        try:
+            import make_shortcut
+            make_shortcut.main()
+            with open(flag, 'w', encoding='utf-8') as f:
+                f.write(BASE)
+        except Exception as e:
+            print('ショートカットを作れませんでした:', e)
+    threading.Thread(target=run, daemon=True).start()
+
+
 def pick_folder(win):
     kind = getattr(getattr(webview, 'FileDialog', None), 'FOLDER', None) or webview.FOLDER_DIALOG
     r = win.create_file_dialog(kind)
@@ -309,6 +332,7 @@ def main():
         return
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     server.MCP_HTTP.autostart()   # 設定で「別の PC の AI から使う」をオンにしていれば
+    portable_shortcut()
 
     st = load_state()
     win = webview.create_window(

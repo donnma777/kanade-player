@@ -6,16 +6,22 @@ Windows の PC の中だけで動く音楽プレイヤー。タグ編集・タ�
 
 | 手順 | すること |
 |---|---|
-| 1 | 右上の「Code」→「Download ZIP」で落とし、好きな場所に展開する |
-| 2 | 中の `setup.bat` をダブルクリック（Python がなければ、その場で入れるか聞かれる） |
-| 3 | スタートメニューかデスクトップの「Kanade」から開く |
-| 4 | 初めて開くと設定が出るので、曲のフォルダを選ぶ |
+| 1 | [Releases](https://github.com/donnma777/kanade-player/releases/latest) から `Kanade-<版>-win64.zip` を落として、好きな場所に展開する |
+| 2 | 中の `Kanade.cmd` をダブルクリック（初めて開くと、スタートメニューとデスクトップに「Kanade」ができる） |
+| 3 | 初めて開くと設定が出るので、曲のフォルダを選ぶ |
 
-- 必要なもの：Windows 10 / 11（Edge WebView2 は Windows に入っている）、Python 3.11 以上（setup.bat で入れられる）
+- Python を入れる必要はない（ZIP の中に python.org のインストール不要版が入っている）
+- 必要なもの：Windows 10 / 11（64 ビット）。Edge WebView2 は Windows に入っている
 - 曲や設定は、この PC の中（`data` フォルダ）だけに置く。ネットを使うのは、歌詞を探す（LRCLIB、設定で切れる）・タグとジャケットの候補を調べる・CD の曲名を調べる（MusicBrainz）ときだけ
-- 新しい版にするとき：ZIP を落とし直して上書きし、`setup.bat` をもう一度
-- ショートカットを消すとき：`.venv\Scripts\python.exe make_shortcut.py --remove`
-- 開発用にブラウザで開くとき：`.venv\Scripts\python.exe server.py`
+- 新しい版にするとき：新しい ZIP を同じ場所に上書きで展開する（`data` フォルダはそのまま残る）
+- やめるとき：`python\python.exe make_shortcut.py --remove` でショートカットを消して、フォルダごと消す
+- 解説ページ：https://donnma.com/tool/kanade/
+
+### ソースから動かすとき
+
+- 「Code」→「Download ZIP」で落として展開し、`setup.bat` をダブルクリック（Python 3.11 以上。なければ winget で入れるか聞かれる）
+- 開発用にブラウザで開く：`.venv\Scripts\python.exe server.py`
+- 配る用の ZIP を作る：`.venv\Scripts\python.exe build_portable.py` → `dist\`
 ## できること
 
 | 機能 | 内容 |
