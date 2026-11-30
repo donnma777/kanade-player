@@ -137,12 +137,26 @@ def cd_status():
         except (OSError, KeyError) as e:
             item['error'] = str(e)
         out.append(item)
-    folders = lib.folders()
-    return {'drives': out, 'dest': lib.get_setting('cd_dest', folders[0] if folders else ''),
-            'verify': lib.get_setting('cd_verify', False),
-            'format': lib.get_setting('cd_format', 'flac'),
-            'formats': [[k, v[3]] for k, v in __import__('ripper').FORMATS.items()],
+    import ripper
+    return {'drives': out, **cd_defaults(),
+            'formats': [[k, v[3]] for k, v in ripper.FORMATS.items()],
             'pattern': lib.get_setting('organize_pattern', organize.PRESETS['artist_album'])}
+
+
+CD_INSERT = ('notify', 'open', 'auto', 'none')
+
+
+def cd_defaults():
+    """CD の取り込みの既定値（設定の「ライブラリ」→「CD の取り込み」で決める）。
+    保存先は、決めていなければ曲の管理フォルダ → 読み込むフォルダの1つめ"""
+    folders = lib.folders()
+    m = managed_conf()
+    return {'dest': lib.get_setting('cd_dest', '') or (m['dir'] if m['dir'] and not m.get('missing') else '') or (folders[0] if folders else ''),
+            'format': lib.get_setting('cd_format', 'flac'),
+            'verify': bool(lib.get_setting('cd_verify', False)),
+            'on_insert': lib.get_setting('cd_on_insert', 'notify'),
+            'eject_after': bool(lib.get_setting('cd_eject_after', False)),
+            'skip_owned': bool(lib.get_setting('cd_skip_owned', True))}
 
 
 def clean_cd_meta(m):
@@ -778,9 +792,7 @@ class Handler(BaseHTTPRequestHandler):
         fmt = body.get('format') if body.get('format') in ripper.FORMATS else 'flac'
         paths = ripper.plan_paths(meta, nums, dest, pattern, opts, ripper.FORMATS[fmt][2])
         verify = bool(body.get('verify'))
-        lib.set_setting('cd_format', fmt)
-        lib.set_setting('cd_dest', dest)
-        lib.set_setting('cd_verify', verify)
+        # 既定値は設定でだけ変える（取り込みの画面で変えたものは、その CD のあいだだけ）
         cover = None
         url = str(body.get('cover_url') or '')
         if url:
@@ -799,6 +811,15 @@ class Handler(BaseHTTPRequestHandler):
                 if WATCH:
                     WATCH.paused_until = 0
             lib.scan()
+            # 取り込みが終わったら CD を取り出す（設定でオンのとき）
+            if lib.get_setting('cd_eject_after', False) and not job.get('cancel'):
+                try:
+                    with cdrom.Drive(letter) as d:
+                        d.eject()
+                    CD_CACHE.clear()
+                    r['ejected'] = True
+                except Exception as e:
+                    print('取り出せませんでした:', e)
             return r
         if not jobs.start('cd', f'CD の取り込み（{meta.get("album") or letter}）', len(nums), total_bytes, run):
             raise ApiError(409, 'ほかのコピーや取り込みが動いています。終わってから試してください')
@@ -1153,6 +1174,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(ripper.lookup(toc))
             except Exception as e:
                 raise ApiError(502, f'MusicBrainz で調べられませんでした: {e}')
+        if path == '/api/cd/defaults':
+            # 設定の「CD の取り込み」：既定の保存先・形式・2 回読む・入れたとき・終わったら取り出す・ある曲は外す
+            import ripper
+            if 'dest' in body:
+                d = os.path.normpath(str(body.get('dest') or '').strip().strip('"')) if body.get('dest') else ''
+                if d and not os.path.isdir(d):
+                    raise ApiError(400, '保存先のフォルダが見つかりません')
+                lib.set_setting('cd_dest', d)
+            if body.get('format') in ripper.FORMATS:
+                lib.set_setting('cd_format', body['format'])
+            if body.get('on_insert') in CD_INSERT:
+                lib.set_setting('cd_on_insert', body['on_insert'])
+            for k in ('verify', 'eject_after', 'skip_owned'):
+                if k in body:
+                    lib.set_setting('cd_' + k, bool(body[k]))
+            return self._json(cd_defaults())
         if path == '/api/cd/eject':
             import cdrom
             if jobs.state['running'] and jobs.state['kind'] == 'cd':

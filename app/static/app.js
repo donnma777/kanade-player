@@ -4444,6 +4444,7 @@ function showSettingsTab(tab) {
   $$('#settings section').forEach(s => { s.hidden = s.dataset.sec !== tab; });
   if (tab === 'org') renderOrgCards();
   if (tab === 'lib') renderManaged();
+  if (tab === 'lib') renderCdDefaults();
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
   if (tab === 'ops') { $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
@@ -5343,16 +5344,15 @@ loadVideos();
 
 // ---------- CD の取り込み ----------
 
-const CD = { drives: [], drive: '', disc_id: null, meta: null, candidates: [], pick: 0, looked: null, dest: '', verify: false, sel: null, busy: false, lookErr: '' };
+const CD = { drives: [], drive: '', disc_id: null, meta: null, candidates: [], pick: 0, looked: null, dest: '', verify: false, sel: null, busy: false, lookErr: '', defaults: {}, exists: new Set() };
 let cdTimer = 0;
 async function pollCd(force = false) {
   clearTimeout(cdTimer);
   let r;
   try { r = await api('/api/cd'); } catch { cdTimer = setTimeout(pollCd, 15000); return; }
   CD.drives = r.drives;
-  if (!CD.dest) CD.dest = r.dest || '';
-  CD.verify = CD.verify || r.verify;
-  CD.format = CD.format || r.format || 'flac';
+  CD.defaults = { dest: r.dest || '', format: r.format || 'flac', verify: !!r.verify, on_insert: r.on_insert || 'notify', eject_after: !!r.eject_after, skip_owned: r.skip_owned !== false };
+  if (CD.dest === '' && !CD.touched) Object.assign(CD, { dest: CD.defaults.dest, format: CD.defaults.format, verify: CD.defaults.verify });
   CD.formats = r.formats || [['flac', 'FLAC']];
   $('#navCd').hidden = !r.drives.length;
   const d = r.drives.find(x => x.drive === CD.drive) || r.drives.find(x => x.disc) || r.drives[0];
@@ -5362,9 +5362,14 @@ async function pollCd(force = false) {
   $('#cdBadge').textContent = d?.disc ? '●' : '';
   if (changed) {
     CD.disc_id = d?.disc_id || null;
-    CD.meta = null; CD.candidates = []; CD.pick = 0; CD.looked = null; CD.sel = null; CD.lookErr = '';
+    CD.meta = null; CD.candidates = []; CD.pick = 0; CD.looked = null; CD.sel = null; CD.lookErr = ''; CD.selTouched = false; CD.exists = new Set();
+    // CD を入れ替えたら、保存先・形式・2 回読むは既定値に戻す
+    Object.assign(CD, { dest: CD.defaults.dest, format: CD.defaults.format, verify: CD.defaults.verify, touched: false });
     if (d?.disc) CD.meta = blankCdMeta(d);
+    // CD を入れたとき（アプリを開いたときに入っていたものは除く）
+    if (d?.disc && CD.polled) onCdInserted();
   }
+  CD.polled = true;
   if (S.view === 'cd' && (changed || force)) render();
   // CD の画面を開いているときはこまめに、ほかは時々
   cdTimer = setTimeout(pollCd, S.view === 'cd' ? 3000 : 15000);
@@ -5396,7 +5401,11 @@ async function lookupCd() {
     if (r.candidates.length) applyCandidate(0);
   } catch (e) { CD.lookErr = e.message; }
   CD.busy = false;
+  if (CD.cur?.disc && !CD.selTouched) CD.sel = defaultCdSel();
   if (S.view === 'cd') render();
+  // 「CD を入れたら自動で取り込む」：曲名が見つかったときだけ（見つからなければ画面で入れてもらう）
+  if (CD.autoRip && CD.candidates.length && CD.sel?.size && !jobBusy()) { CD.autoRip = false; startCdRip(); }
+  else if (CD.autoRip) { CD.autoRip = false; if (!CD.candidates.length) toast('曲名が見つからなかったので、自動では取り込みませんでした。曲名を入れて「取り込む」を押してください', true); }
 }
 
 function showCd(c) {
@@ -5416,7 +5425,8 @@ function showCd(c) {
   if (CD.looked !== CD.disc_id && !CD.busy) setTimeout(lookupCd);
   const audio = d.toc.tracks.filter(t => t.audio);
   const m = CD.meta;
-  if (!CD.sel) CD.sel = new Set(audio.map(t => t.num));
+  if (!CD.sel) CD.sel = defaultCdSel();
+  const owned = cdOwned();
   const job = S.cdJob;
   const total = sum(audio, t => t.seconds);
   const cand = CD.candidates.length > 1
@@ -5428,6 +5438,7 @@ function showCd(c) {
     <div class="row">ドライブ ${driveSel}<span class="muted">${audio.length}曲 · ${fmt(total)}${d.toc.tracks.length > audio.length ? ' · データトラックあり' : ''}</span>
       <span class="sp" style="flex:1"></span><button id="cdLookup" class="ghost"${CD.busy ? ' disabled' : ''}>MusicBrainz で調べ直す</button><button id="cdEject" class="ghost">取り出す</button></div>
     <div class="row">${status}${cand}</div>
+    ${owned.album ? `<div class="cd-owned">このアルバムは<b>もうライブラリにあります</b>（${owned.album.length}曲${owned.formats ? '・' + esc(owned.formats) : ''}）。ある曲には「ライブラリにあり」と出します。<button class="ghost small" id="cdOpenAlbum">アルバムを開く</button></div>` : ''}
     <div class="cd-head">
       <div class="cd-art">${m.thumb ? `<img src="${esc(m.thumb)}" alt="" referrerpolicy="no-referrer">` : '♪'}</div>
       <div class="cd-fields">
@@ -5440,11 +5451,11 @@ function showCd(c) {
         </div>
       </div>
     </div>
-    <table class="cd-tracks"><thead><tr><th><input type="checkbox" id="cdAll"${CD.sel.size === audio.length ? ' checked' : ''}></th><th>#</th><th>曲名</th><th>アーティスト</th><th class="r">時間</th></tr></thead><tbody>
+    <table class="cd-tracks"><thead><tr><th><input type="checkbox" id="cdAll"${CD.sel.size === audio.length ? ' checked' : ''}></th><th>#</th><th>曲名</th><th>アーティスト</th><th class="r">時間</th><th>状態</th></tr></thead><tbody>
       ${audio.map((t, i) => { const mt = m.tracks[i] || {}; return `<tr><td><input type="checkbox" data-sel="${t.num}"${CD.sel.has(t.num) ? ' checked' : ''}></td><td class="r">${t.num}</td>
         <td><input data-t="${i}" data-k="title" value="${esc(mt.title || '')}" placeholder="Track ${String(t.num).padStart(2, '0')}"></td>
         <td><input data-t="${i}" data-k="artist" value="${esc(mt.artist || '')}" placeholder="${esc(m.albumartist || '')}"></td>
-        <td class="r muted">${fmt(t.seconds)}</td></tr>`; }).join('')}
+        <td class="r muted">${fmt(t.seconds)}</td><td class="cd-st" data-st="${t.num}">${cdStateHtml(t.num, owned)}</td></tr>`; }).join('')}
     </tbody></table>
     <div class="cd-save">
       <label class="field">保存先のフォルダ<span class="row" style="margin:0"><input id="cdDest" value="${esc(CD.dest)}" style="flex:1"><button id="cdPick" class="ghost">選ぶ…</button></span></label>
@@ -5464,9 +5475,14 @@ function planCd() {
     const el = $('#cdPlan');
     if (!el || !CD.meta) return;
     try {
-      const r = await api('/api/cd/plan', { meta: CD.meta, tracks: [...CD.sel].slice(0, 1), dest: CD.dest, format: CD.format });
-      const it = r.items[0];
-      el.textContent = it ? `例：${it.path}${it.exists ? '（同じ名前のファイルがあるので飛ばします）' : ''}` : '';
+      const audio = CD.cur.toc.tracks.filter(t => t.audio).map(t => t.num);
+      const r = await api('/api/cd/plan', { meta: CD.meta, tracks: audio, dest: CD.dest, format: CD.format });
+      CD.exists = new Set(r.items.filter(i => i.exists).map(i => i.num));
+      const it = r.items.find(i => CD.sel.has(i.num)) || r.items[0];
+      const ex = r.items.filter(i => i.exists && CD.sel.has(i.num)).length;
+      el.textContent = it ? `例：${it.path}${ex ? `（選んだうち ${ex}曲は同じ名前のファイルがあるので飛ばします）` : ''}` : '';
+      const owned = cdOwned();
+      document.querySelectorAll('.cd-st[data-st]').forEach(td => { td.innerHTML = cdStateHtml(+td.dataset.st, owned); });
     } catch (e) { el.textContent = e.message; }
   }, 300);
 }
@@ -5486,34 +5502,105 @@ function bindCd(c) {
   c.querySelectorAll('[data-t]').forEach(el => el.addEventListener('input', () => { CD.meta.tracks[+el.dataset.t][el.dataset.k] = el.value; planCd(); }));
   c.querySelectorAll('[data-sel]').forEach(el => el.addEventListener('change', () => {
     el.checked ? CD.sel.add(+el.dataset.sel) : CD.sel.delete(+el.dataset.sel);
+    CD.selTouched = true;
     $('#cdRip').textContent = `選んだ ${CD.sel.size}曲を取り込む`;
     planCd();
   }));
   $('#cdAll', c)?.addEventListener('change', e => {
     const audio = CD.cur.toc.tracks.filter(t => t.audio);
     CD.sel = new Set(e.target.checked ? audio.map(t => t.num) : []);
+    CD.selTouched = true;
     render();
   });
-  $('#cdDest', c)?.addEventListener('input', e => { CD.dest = e.target.value.trim(); planCd(); });
+  $('#cdDest', c)?.addEventListener('input', e => { CD.dest = e.target.value.trim(); CD.touched = true; planCd(); });
+  $('#cdOpenAlbum', c)?.addEventListener('click', () => { const t = cdOwned().album[0]; if (t) navigate('album', albumKey(t)); });
   $('#cdPick', c)?.addEventListener('click', async () => {
     const r = await api('/api/pick-folder', {}).catch(() => ({}));
-    if (r.path) { CD.dest = r.path; $('#cdDest').value = r.path; planCd(); }
+    if (r.path) { CD.dest = r.path; CD.touched = true; $('#cdDest').value = r.path; planCd(); }
   });
-  $('#cdVerify', c)?.addEventListener('change', e => { CD.verify = e.target.checked; });
-  $('#cdFormat', c)?.addEventListener('change', e => { CD.format = e.target.value; planCd(); });
-  $('#cdRip', c)?.addEventListener('click', async () => {
-    if (!CD.sel.size) { toast('取り込むトラックを選んでください', true); return; }
-    const m = CD.meta;
-    // 曲名が空のトラックは「Track 01」に
-    const meta = { ...m, tracks: m.tracks.map(t => ({ ...t, title: t.title || `Track ${String(t.num).padStart(2, '0')}`, artist: t.artist || m.albumartist })) };
-    try {
-      await api('/api/cd/rip', { drive: CD.drive, meta, tracks: [...CD.sel].sort((a, b) => a - b), dest: CD.dest, verify: CD.verify, format: CD.format, cover_url: m.cover_url || '' });
-      toast('取り込みを始めました。左下に進み具合が出ます');
-      S.jobWatching = true;
-      pollJob();
-      render();
-    } catch (e) { toast(e.message, true); }
-  });
+  $('#cdVerify', c)?.addEventListener('change', e => { CD.verify = e.target.checked; CD.touched = true; });
+  $('#cdFormat', c)?.addEventListener('change', e => { CD.format = e.target.value; CD.touched = true; planCd(); });
+  $('#cdRip', c)?.addEventListener('click', startCdRip);
+}
+async function startCdRip() {
+  if (!CD.sel.size) { toast('取り込むトラックを選んでください', true); return; }
+  const m = CD.meta;
+  // 曲名が空のトラックは「Track 01」に
+  const meta = { ...m, tracks: m.tracks.map(t => ({ ...t, title: t.title || `Track ${String(t.num).padStart(2, '0')}`, artist: t.artist || m.albumartist })) };
+  try {
+    await api('/api/cd/rip', { drive: CD.drive, meta, tracks: [...CD.sel].sort((a, b) => a - b), dest: CD.dest, verify: CD.verify, format: CD.format, cover_url: m.cover_url || '' });
+    toast('取り込みを始めました。左下に進み具合が出ます');
+    S.jobWatching = true;
+    pollJob();
+    render();
+  } catch (e) { toast(e.message, true); }
+}
+
+// ライブラリにもうある曲：同じアルバム名（とアルバムアーティスト）の曲、そのうち曲名が同じもの
+function cdOwned() {
+  const m = CD.meta;
+  const out = { album: [], titles: new Map(), formats: '' };
+  if (!m?.album) return out;
+  const na = normStr(m.album), nar = normStr(m.albumartist || '');
+  out.album = S.tracks.filter(t => normStr(t.album || '') === na && (!nar || normStr(aArtist(t) || '') === nar || normStr(t.artist || '') === nar));
+  for (const t of out.album) out.titles.set(normStr(t.title || ''), t);
+  out.formats = [...new Set(out.album.map(t => (t.format || '').toUpperCase()).filter(Boolean))].join('・');
+  return out;
+}
+function cdTrackOwned(num, owned) {
+  const i = CD.meta?.tracks.findIndex(t => t.num === num);
+  const title = CD.meta?.tracks[i]?.title;
+  return !!(title && owned.titles.has(normStr(title)));
+}
+function cdStateHtml(num, owned) {
+  const a = [];
+  if (cdTrackOwned(num, owned)) a.push('<span class="cd-tag own" title="同じアルバム・同じ曲名の曲がライブラリにあります">ライブラリにあり</span>');
+  if (CD.exists?.has(num)) a.push('<span class="cd-tag ex" title="保存先に同じ名前のファイルがあるので、取り込むときは飛ばします">同じファイルあり（飛ばす）</span>');
+  return a.join('');
+}
+// はじめに選ぶ曲：既定で「ライブラリにある曲は外す」なら外す
+function defaultCdSel() {
+  const audio = CD.cur.toc.tracks.filter(t => t.audio).map(t => t.num);
+  if (!CD.defaults?.skip_owned) return new Set(audio);
+  const owned = cdOwned();
+  return new Set(audio.filter(n => !cdTrackOwned(n, owned)));
+}
+// CD を入れたとき（設定の「CD を入れたら」）
+function onCdInserted() {
+  const how = CD.defaults?.on_insert || 'notify';
+  if (how === 'none') return;
+  if (how === 'notify') { toast('CD が入りました。左の「CD の取り込み」から取り込めます'); return; }
+  if (how === 'auto') CD.autoRip = true;
+  if (S.view !== 'cd') navigate('cd');
+}
+
+// 設定の「ライブラリ」→「CD の取り込み」（既定値）
+async function renderCdDefaults() {
+  const box = $('#cdDefaults');
+  let r;
+  try { r = await api('/api/cd'); } catch (e) { box.innerHTML = `<div class="err-text">${esc(e.message)}</div>`; return; }
+  const ON = [['notify', 'お知らせだけ'], ['open', 'CD の取り込みの画面を開く'], ['auto', '曲名を調べて、自動で取り込む'], ['none', '何もしない']];
+  box.innerHTML = `
+    <label class="field">保存先のフォルダ<span class="row" style="margin:0"><input id="cdDefDest" value="${esc(r.dest || '')}" style="flex:1" placeholder="曲の管理フォルダ"><button id="cdDefPick" class="ghost">選ぶ…</button></span></label>
+    <div class="row" style="gap:12px;margin:6px 0 0">
+      <label class="field" style="flex:1">形式<select id="cdDefFormat">${(r.formats || []).map(([k, l]) => `<option value="${k}"${k === r.format ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <label class="field" style="flex:1">CD を入れたら<select id="cdDefInsert">${ON.map(([k, l]) => `<option value="${k}"${k === r.on_insert ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    </div>
+    <label class="check"><input type="checkbox" id="cdDefSkip"${r.skip_owned ? ' checked' : ''}> ライブラリにもうある曲は、はじめからチェックを外しておく</label>
+    <label class="check"><input type="checkbox" id="cdDefVerify"${r.verify ? ' checked' : ''}> 2 回読んで確かめる（時間は倍。傷のある CD のときに）</label>
+    <label class="check"><input type="checkbox" id="cdDefEject"${r.eject_after ? ' checked' : ''}> 取り込みが終わったら CD を取り出す</label>
+    <p class="muted">「自動で取り込む」は、MusicBrainz で曲名が見つかったときだけ始めます（見つからなければ画面で入れてもらいます）。FLAC はロスレスなので、CD とまったく同じ音です。</p>`;
+  const send = async body => {
+    try { const d = await api('/api/cd/defaults', body); CD.defaults = { ...CD.defaults, ...d }; toast('既定値を保存しました'); }
+    catch (e) { toast(e.message, true); renderCdDefaults(); }
+  };
+  $('#cdDefDest').onchange = e => send({ dest: e.target.value.trim() });
+  $('#cdDefPick').onclick = async () => { const p = await api('/api/pick-folder', {}).catch(() => ({})); if (p.path) { $('#cdDefDest').value = p.path; send({ dest: p.path }); } };
+  $('#cdDefFormat').onchange = e => send({ format: e.target.value });
+  $('#cdDefInsert').onchange = e => send({ on_insert: e.target.value });
+  $('#cdDefSkip').onchange = e => send({ skip_owned: e.target.checked });
+  $('#cdDefVerify').onchange = e => send({ verify: e.target.checked });
+  $('#cdDefEject').onchange = e => send({ eject_after: e.target.checked });
 }
 pollCd();
 

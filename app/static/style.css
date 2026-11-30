@@ -856,3 +856,13 @@ dialog code { background: var(--bg); border: 1px solid var(--line); border-radiu
 .set-side .set-side-close { margin-top: auto; text-align: center; }
 .set-side .cnt:not(:empty) { margin-left: 6px; border-radius: 9px; padding: 0 7px; font-size: 11px; background: #4a3a1c; color: #ffcf7a; }
 body.org-mode .side > :not(#setSide) { display: none !important; }
+/* CD の取り込み：もうあるもの */
+.cd-owned { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: #4a3a1c55; border: 1px solid #6b5426; font-size: 13px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+[data-theme="light"] .cd-owned { background: #fff4dc; border-color: #f0d49a; }
+.cd-st { white-space: nowrap; }
+.cd-tag { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; margin-right: 4px; }
+.cd-tag.own { background: #1f4030; color: #8fe0b0; }
+.cd-tag.ex { background: #4a3a1c; color: #ffcf7a; }
+[data-theme="light"] .cd-tag.own { background: #d9f5e5; color: #18663b; }
+[data-theme="light"] .cd-tag.ex { background: #fff1d6; color: #8a5a00; }
+.cd-defaults .check { display: flex; margin-top: 6px; }
