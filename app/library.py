@@ -12,14 +12,14 @@ import videos
 
 COLS = ['title', 'artist', 'album', 'albumartist', 'track', 'tracktotal', 'disc',
         'disctotal', 'year', 'genre', 'duration', 'has_cover', 'rg_track', 'rg_album',
-        'composer', 'titlesort', 'artistsort', 'albumsort', 'albumartistsort',
+        'composer', 'lyricist', 'titlesort', 'artistsort', 'albumsort', 'albumartistsort',
         'sample_rate', 'bits', 'lossless']
 # あとから足した列（古いデータベースに足す）
 USER_COLS = {'rating': 'INTEGER', 'vol_adj': 'REAL', 'start_time': 'REAL', 'end_time': 'REAL',
              'no_play': 'INTEGER', 'no_shuffle': 'INTEGER'}
 ADDED_COLS = {'rg_track': 'REAL', 'rg_album': 'REAL', 'composer': 'TEXT', 'titlesort': 'TEXT',
               'artistsort': 'TEXT', 'albumsort': 'TEXT', 'albumartistsort': 'TEXT',
-              'sample_rate': 'INTEGER', 'bits': 'INTEGER', 'lossless': 'INTEGER'}
+              'sample_rate': 'INTEGER', 'bits': 'INTEGER', 'lossless': 'INTEGER', 'lyricist': 'TEXT'}
 INT_COLS = {'track', 'tracktotal', 'disc', 'disctotal'}
 
 

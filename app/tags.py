@@ -192,7 +192,7 @@ def _is_lossless(f):
     return False
 
 
-DB_EXTRA = ['composer', 'titlesort', 'artistsort', 'albumsort', 'albumartistsort']
+DB_EXTRA = ['composer', 'lyricist', 'titlesort', 'artistsort', 'albumsort', 'albumartistsort']
 
 
 def read_cover(path):

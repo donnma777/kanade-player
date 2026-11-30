@@ -10,7 +10,7 @@ const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' })
 const LIB_TABS = ['songs', 'albums', 'artists', 'genres', 'years', 'folders'];
 const TAB_NAMES = { songs: '曲', albums: 'アルバム', artists: 'アーティスト', genres: 'ジャンル', years: '年', folders: 'フォルダ' };
 const TAB_GROUP = { artists: 'artist', genres: 'genre', years: 'year', folders: 'folder' };
-const GROUP_NAMES = { artist: 'アルバムアーティスト', tartist: 'アーティスト（曲）', composer: '作曲者', genre: 'ジャンル', year: '年', folder: 'フォルダ' };
+const GROUP_NAMES = { artist: 'アルバムアーティスト', tartist: 'アーティスト（曲）', composer: '作曲者', lyricist: '作詞者', genre: 'ジャンル', year: '年', folder: 'フォルダ' };
 const VIEW_TITLES = { recent: '最近追加', top: 'よく聴く', untagged: 'タグが足りない曲', nowplaying: '再生中' };
 
 const S = {
@@ -117,11 +117,12 @@ const GROUPERS = {
   artist: aArtist,
   tartist: t => tArtist(t),   // 曲ごとのアーティスト（コンピレーション・ゲストの曲もそのアーティストに入る）
   composer: t => t.composer || '',
+  lyricist: t => t.lyricist || '',
   genre: t => t.genre || '',
   year: t => String(t.year || '').slice(0, 4),
   folder: t => dirname(t.path),
 };
-const groupLabel = (type, v) => v || { artist: '不明なアーティスト', tartist: '不明なアーティスト', composer: '作曲者なし', genre: 'ジャンルなし', year: '年なし', folder: '' }[type];
+const groupLabel = (type, v) => v || { artist: '不明なアーティスト', tartist: '不明なアーティスト', composer: '作曲者なし', lyricist: '作詞者なし', genre: 'ジャンルなし', year: '年なし', folder: '' }[type];
 
 function hay(t) {
   if (t._hay === undefined) t._hay = normStr([t.title, t.artist, t.albumartist, t.album, t.genre, t.year, t.file].join(' '));
@@ -139,6 +140,7 @@ const SEARCH_FIELDS = {
   album: { names: ['album', 'アルバム'], get: t => [t.album, t.albumsort] },
   genre: { names: ['genre', 'ジャンル'], get: t => [t.genre] },
   composer: { names: ['composer', '作曲', '作曲者'], get: t => [t.composer] },
+  lyricist: { names: ['lyricist', '作詞', '作詞者'], get: t => [t.lyricist] },
   file: { names: ['file', 'ファイル'], get: t => [t.file] },
   folder: { names: ['folder', 'フォルダ'], get: t => [dirname(t.path)] },
   format: { names: ['format', '形式'], exact: true, get: t => [t.format] },
@@ -274,6 +276,7 @@ const COLUMNS = [
   { k: 'album', label: 'アルバム', w: 'minmax(100px, 2fr)', val: t => t.album, miss: t => !t.album, sort: byStr(sortAlbum) },
   { k: 'albumartist', label: 'アルバムアーティスト', w: 'minmax(100px, 1.5fr)', val: t => t.albumartist, sort: byStr(sortAArtist) },
   { k: 'composer', label: '作曲者', w: 'minmax(90px, 1.5fr)', val: t => t.composer, sort: byStr(t => t.composer) },
+  { k: 'lyricist', label: '作詞者', w: 'minmax(90px, 1.5fr)', val: t => t.lyricist, sort: byStr(t => t.lyricist) },
   { k: 'genre', label: 'ジャンル', w: 'minmax(70px, 1fr)', val: t => t.genre, sort: byStr(t => t.genre) },
   { k: 'year', label: '年', w: '52px', num: true, val: t => String(t.year || '').slice(0, 4), sort: byNum(t => parseInt(t.year, 10)) },
   { k: 'track', label: 'トラック', w: '64px', num: true, val: t => numPair(t.track, t.tracktotal), sort: (a, b) => (a.track || 0) - (b.track || 0) },
@@ -1237,7 +1240,9 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
   S.mode = 'groups';
   // アーティスト：アルバムアーティストで分けるか、曲のアーティストで分けるか（上の切り替え。覚えておく）
   const artistTab = type === 'artist';
-  if (artistTab) type = { track: 'tartist', composer: 'composer' }[localStorage.getItem('mp.artistBy')] || 'artist';
+  // 作曲者・作詞者は設定で出さないこともできる（出さないものを選んでいたらアルバムアーティストに戻す）
+  const showC = localStorage.getItem('mp.showComposer') !== '0', showL = localStorage.getItem('mp.showLyricist') !== '0';
+  if (artistTab) type = { track: 'tartist', composer: showC ? 'composer' : null, lyricist: showL ? 'lyricist' : null }[localStorage.getItem('mp.artistBy')] || 'artist';
   $('#viewTitle').textContent = 'ミュージック';
   const m = new Map();
   for (const t of tracksIn || S.tracks) {
@@ -1253,7 +1258,7 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
   for (const g of list) {
     g.art = albumArt(g.tracks);
     g.name = type === 'folder' ? basename(g.value) : groupLabel(type, g.value);
-    g.sname = type === 'artist' ? sortAArtist(g.tracks[0]) : type === 'tartist' ? sortArtist(g.tracks[0]) : type === 'composer' ? (g.tracks[0].composersort || g.name) : g.name;   // アーティストは読みで
+    g.sname = type === 'artist' ? sortAArtist(g.tracks[0]) : type === 'tartist' ? sortArtist(g.tracks[0]) : g.name;   // アーティストは読みで
   }
   // 並べ替え（右クリック・下のボタン）。「不明」はいつも最後
   const st = GSORT[S.view] || { by: 'name', rev: false, sep: false };
@@ -1274,7 +1279,7 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
     S.groupRoot = parts.length ? parts[0].slice(0, n).join('\\') : '';
   }
   c.oncontextmenu =e => { if (!e.target.closest('.gitem')) { e.preventDefault(); albSortMenu(e.clientX, e.clientY); } };
-  const toggle = artistTab ? `<div class="g-toggle"><div class="seg"><button data-ab="album" class="${type === 'artist' ? 'on' : ''}" title="アルバムのアーティストで分ける（コンピレーションは「Various Artists」などにまとまる）">アルバムアーティスト</button><button data-ab="track" class="${type === 'tartist' ? 'on' : ''}" title="曲ごとのアーティストで分ける（コンピレーション・ゲストの曲もそのアーティストに入る）">曲のアーティスト</button><button data-ab="composer" class="${type === 'composer' ? 'on' : ''}" title="作曲者のタグで分ける">作曲者</button></div><span class="muted">${list.length}人</span></div>` : '';
+  const toggle = artistTab ? `<div class="g-toggle"><div class="seg"><button data-ab="album" class="${type === 'artist' ? 'on' : ''}" title="アルバムのアーティストで分ける（コンピレーションは「Various Artists」などにまとまる）">アルバムアーティスト</button><button data-ab="track" class="${type === 'tartist' ? 'on' : ''}" title="曲ごとのアーティストで分ける（コンピレーション・ゲストの曲もそのアーティストに入る）">曲のアーティスト</button>${showC ? `<button data-ab="composer" class="${type === 'composer' ? 'on' : ''}" title="作曲者のタグで分ける">作曲者</button>` : ''}${showL ? `<button data-ab="lyricist" class="${type === 'lyricist' ? 'on' : ''}" title="作詞者のタグで分ける">作詞者</button>` : ''}</div><span class="muted">${list.length}人</span></div>` : '';
   const bindToggle = () => {
     const tg = $('.g-toggle', c);
     if (tg) tg.onclick = e => { const b = e.target.closest('[data-ab]'); if (!b) return; localStorage.setItem('mp.artistBy', b.dataset.ab); render(); };
@@ -4460,7 +4465,8 @@ function showSettingsTab(tab) {
   if (tab === 'lib') renderCdDefaults();
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
-  if (tab === 'ops') { $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
+  if (tab === 'ops') { $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
+    $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
 }
 $('#setTabs').onclick = e => { const b = e.target.closest('[data-st]'); if (b) showSettingsTab(b.dataset.st); };
@@ -6011,6 +6017,9 @@ matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyThem
   inp.addEventListener('blur', () => setTimeout(upd, 100));
 })();
 // 設定の「操作」：戻るボタン・ブラウザで開く
+// アーティストのタブに作曲者・作詞者を出すか
+$('#showComposer').onchange = e => { localStorage.setItem('mp.showComposer', e.target.checked ? '1' : '0'); if (S.view === 'artists') render(); };
+$('#showLyricist').onchange = e => { localStorage.setItem('mp.showLyricist', e.target.checked ? '1' : '0'); if (S.view === 'artists') render(); };
 $('#showBack').onchange = e => { localStorage.setItem('mp.showBack', e.target.checked ? '1' : '0'); updateChrome(); };
 $('#btnOpenBrowser').onclick = () => api('/api/open-browser', {}).catch(e => toast(e.message, true));
 // 「ブラウザで開く」のリンク：アプリの中ではいつものブラウザで開く（ブラウザで見ているときは、そのまま新しいタブ）
