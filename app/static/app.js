@@ -3245,7 +3245,8 @@ function remoteCmd(cmd, arg) {
   else if (cmd === 'play_ids' || cmd === 'queue_ids') {   // AI（MCP）・スマホから
     const ids = (arg?.ids || []).map(Number).filter(id => S.byId.has(id));
     if (!ids.length) return;
-    if (cmd === 'play_ids') playQueue(ids, 0); else addToQueue(ids, !!arg.next);
+    if (cmd === 'play_ids') playQueue(ids, Math.max(0, Math.min(ids.length - 1, +arg.start || 0)));   // start：何曲目から（アルバムの途中の曲を押したとき）
+    else addToQueue(ids, !!arg.next);
     const who = arg.from === 'remote' ? 'スマホから' : 'AI が';
     toast(cmd === 'play_ids' ? `${who} ${ids.length}曲を再生しました` : `${who} ${ids.length}曲を${arg.next ? '次に再生' : 'キューに追加'}しました`);
   }

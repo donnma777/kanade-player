@@ -2362,6 +2362,30 @@ class RemoteHandler(Handler):
                                   {'Cache-Control': 'no-cache'})
         if path == '/r/state':
             return self._json(remote_view_state())
+        if path.startswith('/r/lib/'):
+            # ライブラリを見る・探す（アルバム・アーティスト・プレイリスト・よく聴く・最近追加・検索）
+            import remote_lib
+            remote_lib.GROUPS_FN = alias_groups
+            arg = lambda k, d='': (q.get(k) or [d])[0]
+            what = path[len('/r/lib/'):]
+            if what == 'search':
+                return self._json(remote_lib.search(lib, arg('q')))
+            if what == 'albums':
+                return self._json({'albums': remote_lib.albums(lib, arg('sort', 'added'))})
+            if what == 'album':
+                return self._json(remote_lib.album(lib, arg('key')))
+            if what == 'artists':
+                return self._json({'artists': remote_lib.artists(lib)})
+            if what == 'artist':
+                return self._json(remote_lib.artist(lib, arg('name')))
+            if what == 'playlists':
+                return self._json({'playlists': remote_lib.playlists(lib)})
+            if what == 'playlist':
+                return self._json(remote_lib.playlist(lib, int(arg('id', '0') or 0)))
+            if what == 'top':
+                return self._json({'tracks': remote_lib.top(lib)})
+            if what == 'recent':
+                return self._json({'tracks': remote_lib.recent(lib)})
         if path == '/r/search':
             return self._json({'tracks': remote_search((q.get('q') or [''])[0])})
         if re.fullmatch(r'/audio/\d+', path) or re.fullmatch(r'/(cover|thumb)/\d+', path):

@@ -1,0 +1,196 @@
+"""スマホ・ほかの PC の画面（remote.html）でライブラリを見る・探すための一覧。
+アルバム・アーティスト・プレイリスト・よく聴く・最近追加と、打ちながら探す（アーティスト・アルバム・曲に分けて。名義でも）。"""
+import re
+import threading
+import time
+import unicodedata
+
+_cache = {'at': 0, 'tracks': []}
+_lock = threading.Lock()
+
+
+def norm(s):
+    return unicodedata.normalize('NFKC', str(s or '')).lower().strip()
+
+
+def tracks(lib):
+    """全部の曲（20 秒だけ覚えておく。5 万曲でも続けて探すときに重くならないように）"""
+    with _lock:
+        if time.time() - _cache['at'] > 20:
+            _cache['tracks'] = lib.all()
+            _cache['at'] = time.time()
+        return _cache['tracks']
+
+
+def a_artist(t):
+    return t.get('albumartist') or t.get('artist') or ''
+
+
+def album_key(t):
+    return f"{norm(a_artist(t))}\x1f{norm(t.get('album'))}"
+
+
+def order(t):
+    return (t.get('disc') or 1, t.get('track') or 0, norm(t.get('title')))
+
+
+def item(t):
+    import os
+    return {'id': t['id'], 'title': t.get('title') or os.path.splitext(t.get('file') or '')[0],
+            'artist': t.get('artist') or t.get('albumartist') or '', 'album': t.get('album') or '', 'duration': t.get('duration') or 0}
+
+
+def _albums_of(ts):
+    groups = {}
+    for t in ts:
+        if not t.get('album'):
+            continue
+        groups.setdefault(album_key(t), []).append(t)
+    out = []
+    for k, g in groups.items():
+        g.sort(key=order)
+        art = next((t for t in g if t.get('has_cover') or t.get('folder_cover')), g[0])
+        years = [str(t.get('year') or '')[:4] for t in g if t.get('year')]
+        out.append({'key': k, 'album': g[0].get('album'), 'artist': a_artist(g[0]), 'year': min(years) if years else '',
+                    'count': len(g), 'art': art['id'], 'added': max(t.get('added') or 0 for t in g)})
+    return out
+
+
+def albums(lib, sort='added'):
+    out = _albums_of(tracks(lib))
+    if sort == 'name':
+        out.sort(key=lambda a: (norm(a['album']), norm(a['artist'])))
+    else:
+        out.sort(key=lambda a: -a['added'])
+    return out[:600]
+
+
+# ---------- 名義 ----------
+
+GROUPS_FN = None   # 名義のまとまりをそろえる関数（server.alias_groups。server から入れる。import し合わないように）
+
+
+def _groups(lib):
+    raw = lib.get_setting('artist_aliases', [])
+    return GROUPS_FN(raw) if GROUPS_FN else []
+
+
+def _names(g):
+    return [n for n in dict.fromkeys([*g['display'], g['name'], *g['aliases']]) if n]
+
+
+def _name_in(n, w):
+    """タグ n に名前 w が入っているか（英数字の名前は単語の途中では当てない。app.js の nameIn と同じ）"""
+    if len(w) < 2:
+        return False
+    for m in re.finditer(re.escape(w), n):
+        a, b = m.start(), m.end()
+        if (w[0].isalnum() and w[0].isascii() and a > 0 and n[a - 1].isascii() and n[a - 1].isalnum()) or \
+           (w[-1].isalnum() and w[-1].isascii() and b < len(n) and n[b].isascii() and n[b].isalnum()):
+            continue
+        return True
+    return False
+
+
+def _primary(name, groups):
+    k = norm(name)
+    for g in groups:
+        if any(norm(x) == k for x in _names(g)):
+            d = next((x for x in g['display'] if norm(x) == k), None)
+            return d or (g['display'][0] if g['display'] else g['name'] or name)
+    return name
+
+
+def artists(lib):
+    groups = _groups(lib)
+    m = {}
+    for t in tracks(lib):
+        # 曲のアーティストとアルバムアーティストの両方から（コンピレーション・ゲストの人も出るように）。名義は代表名にまとめる
+        for p in {_primary(n, groups) for n in (t.get('artist'), t.get('albumartist')) if n}:
+            e = m.setdefault(p, {'name': p, 'count': 0, 'art': t['id']})
+            e['count'] += 1
+    return sorted(m.values(), key=lambda a: norm(a['name']))
+
+
+def _person_words(name, groups, units=True):
+    k = norm(name)
+    for g in groups:
+        if any(norm(x) == k for x in _names(g)):
+            return [norm(x) for x in _names(g) + (g['units'] if units else [])]
+    return [k]
+
+
+def artist(lib, name):
+    """その人の曲（登録した名義・参加しているユニットも。アーティスト・アルバムアーティスト・作曲者・作詞者）"""
+    words = [w for w in _person_words(name, _groups(lib)) if w]
+    hit = [t for t in tracks(lib) if any(_name_in(norm(t.get(f)), w) for f in ('artist', 'albumartist', 'composer', 'lyricist') for w in words)]
+    al = _albums_of(hit)
+    al.sort(key=lambda a: (a['year'] or '9999', norm(a['album'])))
+    hit.sort(key=lambda t: (norm(t.get('album')), order(t)))
+    return {'name': name, 'albums': al, 'tracks': [item(t) for t in hit[:500]], 'count': len(hit)}
+
+
+def album(lib, key):
+    g = sorted([t for t in tracks(lib) if album_key(t) == key], key=order)
+    if not g:
+        return {'album': '', 'artist': '', 'tracks': []}
+    return {'album': g[0].get('album'), 'artist': a_artist(g[0]), 'year': str(g[0].get('year') or '')[:4],
+            'art': next((t['id'] for t in g if t.get('has_cover') or t.get('folder_cover')), g[0]['id']), 'tracks': [item(t) for t in g]}
+
+
+def playlists(lib):
+    out = []
+    for p in lib.playlists():
+        if p['rule']:
+            continue   # 自動のプレイリストは条件を画面で解くので、ここでは出さない
+        out.append({'id': p['id'], 'name': p['name'], 'count': len(p['ids']), 'art': p['ids'][0] if p['ids'] else None})
+    return out
+
+
+def playlist(lib, pid):
+    p = next((p for p in lib.playlists() if p['id'] == pid), None)
+    if not p:
+        return {'name': '', 'tracks': []}
+    by = {t['id']: t for t in tracks(lib)}
+    return {'name': p['name'], 'tracks': [item(by[i]) for i in p['ids'] if i in by]}
+
+
+def top(lib):
+    ts = sorted([t for t in tracks(lib) if t.get('play_count')], key=lambda t: (-(t.get('play_count') or 0), -(t.get('last_played') or 0)))
+    return [dict(item(t), plays=t.get('play_count')) for t in ts[:200]]
+
+
+def recent(lib):
+    ts = sorted(tracks(lib), key=lambda t: -(t.get('added') or 0))
+    return [item(t) for t in ts[:200]]
+
+
+def search(lib, q):
+    """アーティスト・アルバム・曲に分けて探す。空白で区切ると全部含む。名義を登録していれば、ほかの名義の曲も"""
+    words = [w for w in norm(q).split() if w]
+    if not words:
+        return {'artists': [], 'albums': [], 'tracks': []}
+    groups = _groups(lib)
+    # 打った言葉が名義に当たれば、その人の名前（全部の名義・ユニット）も当たりにする
+    whole = norm(q)
+    people = [g for g in groups if any(whole in norm(x) for x in _names(g))]
+    person_words = [norm(x) for g in people for x in _names(g) + g['units']]
+    ts = tracks(lib)
+    hits = []
+    for t in ts:
+        hay = norm(' '.join(str(t.get(k) or '') for k in ('title', 'artist', 'albumartist', 'album', 'composer', 'lyricist', 'genre')))
+        if all(w in hay for w in words) or (person_words and any(_name_in(norm(t.get(f)), w) for f in ('artist', 'albumartist', 'composer', 'lyricist') for w in person_words)):
+            hits.append(t)
+    # アーティスト：名前に言葉が入っている人（名義はまとめて）
+    arts = {}
+    for t in hits:
+        for n in {a_artist(t), t.get('artist') or ''}:
+            if n and (all(w in norm(n) for w in words) or any(_name_in(norm(n), w) for w in person_words)):
+                p = _primary(n, groups)
+                e = arts.setdefault(p, {'name': p, 'count': 0, 'art': t['id']})
+                e['count'] += 1
+    al = [a for a in _albums_of(hits) if all(w in norm(a['album'] + ' ' + a['artist']) for w in words) or
+          any(_name_in(norm(a['artist']), w) for w in person_words)]
+    hits.sort(key=lambda t: (0 if all(w in norm(t.get('title')) for w in words) else 1, norm(a_artist(t)), norm(t.get('album')), order(t)))
+    return {'artists': sorted(arts.values(), key=lambda a: -a['count'])[:12], 'albums': al[:24],
+            'tracks': [item(t) for t in hits[:100]], 'count': len(hits)}

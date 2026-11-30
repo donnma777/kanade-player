@@ -10,6 +10,15 @@
 <style>
   :root { --bg: #121318; --bg2: #1b1d24; --bg3: #262933; --text: #eceef4; --muted: #9aa0b0; --accent: #7c9cff; --line: #2e313c; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  /* ライブラリを見ているあいだは、上の再生中の表示を小さく（ジャケット・音量を隠す） */
+  body.lib #art, body.lib .vol { display: none; }
+  body.lib .now { padding-top: 0; }
+  body.lib .t { margin-top: 2px; font-size: 15px; }
+  body.lib .a { font-size: 12px; }
+  body.lib .seek { margin-top: 6px; }
+  body.lib .ctl { margin-top: 4px; }
+  body.lib .ctl .play { width: 54px; height: 54px; font-size: 20px; }
   html, body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif; }
   body { padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 8px); }
   button { font: inherit; color: inherit; background: var(--bg3); border: 0; border-radius: 10px; padding: 10px 14px; cursor: pointer; }
@@ -46,6 +55,27 @@
   .err { color: #ff8a8a; }
   .sheet { position: fixed; inset: auto 0 0 0; background: var(--bg2); border-radius: 16px 16px 0 0; padding: 14px 14px calc(env(safe-area-inset-bottom) + 14px); display: flex; flex-direction: column; gap: 8px; z-index: 10; box-shadow: 0 -8px 30px #000a; }
   .sheet .ttl { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-top { position: sticky; top: 104px; background: var(--bg); z-index: 3; padding: 6px 8px 4px; }
+  .lib-top .search { padding: 0 0 6px; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+  .chips button { flex: none; padding: 7px 12px; font-size: 13px; border-radius: 16px; }
+  .crumb { display: flex; align-items: center; gap: 8px; padding: 4px 8px; }
+  .crumb button { padding: 6px 10px; font-size: 13px; }
+  .crumb b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px 10px; padding: 8px; }
+  .card { min-width: 0; }
+  .card .ph { aspect-ratio: 1; border-radius: 8px; background: var(--bg3) center / cover no-repeat; display: grid; place-items: center; color: var(--muted); font-size: 26px; }
+  .card b { display: block; font-size: 13px; margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card small { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .thumb { width: 42px; height: 42px; border-radius: 6px; flex: none; background: var(--bg3) center / cover no-repeat; }
+  .row .more { background: transparent; color: var(--muted); padding: 6px 8px; font-size: 18px; }
+  .sec { padding: 12px 8px 2px; font-size: 13px; color: var(--muted); font-weight: 700; }
+  .head { display: flex; gap: 12px; padding: 10px 8px; align-items: center; }
+  .head .ph { width: 96px; height: 96px; border-radius: 8px; flex: none; background: var(--bg3) center / cover no-repeat; display: grid; place-items: center; font-size: 30px; color: var(--muted); }
+  .head .ttl { font-weight: 700; font-size: 16px; }
+  .head small { color: var(--muted); display: block; margin-top: 2px; }
+  .acts { display: flex; gap: 6px; padding: 0 8px 8px; }
+  .acts button { flex: 1; font-size: 13px; padding: 9px 6px; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--bg3); padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 20; }
 </style>
 </head>
@@ -67,11 +97,14 @@
   </div>
   <div class="vol"><span>🔈</span><input type="range" id="vol" min="0" max="100" value="80"><span>🔊</span></div>
 </div>
-<div class="tabs"><button data-tab="queue" class="on">キュー</button><button data-tab="search">曲を探す</button></div>
+<div class="tabs"><button data-tab="queue" class="on">キュー</button><button data-tab="search">ライブラリ</button></div>
 <div id="queueView" class="list"></div>
-<div id="searchView" class="list" hidden>
-  <div class="search"><input id="q" type="search" placeholder="曲名・アーティスト・アルバム" enterkeyhint="search"><button id="go">探す</button></div>
-  <div id="results"></div>
+<div id="searchView" hidden>
+  <div class="lib-top">
+    <div class="search"><input id="q" type="search" placeholder="曲名・アーティスト・アルバム・名義で探す" enterkeyhint="search" autocomplete="off"></div>
+    <div class="chips" id="chips"><button data-c="albums" class="on">アルバム</button><button data-c="artists">アーティスト</button><button data-c="playlists">プレイリスト</button><button data-c="top">よく聴く</button><button data-c="recent">最近追加</button></div>
+  </div>
+  <div id="libView" class="list"></div>
 </div>
 <audio id="audio" preload="auto"></audio>
 <script>
@@ -109,7 +142,7 @@ document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === b));
   $('#queueView').hidden = b.dataset.tab !== 'queue'; $('#searchView').hidden = b.dataset.tab !== 'search';
-  if (b.dataset.tab === 'search') $('#q').focus();
+  document.body.classList.toggle('lib', b.dataset.tab === 'search');
 });
 
 // ---------- 表示 ----------
@@ -203,42 +236,127 @@ if ('mediaSession' in navigator) {   // ロック画面・イヤホンのボタ�
   navigator.mediaSession.setActionHandler('previoustrack', () => playLocal(L.qi - 1));
 }
 
-// ---------- 曲を探す ----------
-let found = [];
-async function search() {
-  const q = $('#q').value.trim();
-  if (!q) return;
-  $('#results').innerHTML = '<div class="msg">探しています…</div>';
-  try {
-    found = (await get('/r/search?q=' + encodeURIComponent(q))).tracks;
-    $('#results').innerHTML = found.length ? found.map((t, i) => `<div class="row" data-f="${i}"><div class="m"><b>${esc(t.title)}</b><small>${esc([t.artist, t.album].filter(Boolean).join(' — '))}</small></div><span class="n">${fmt(t.duration)}</span></div>`).join('')
-      + (found.length > 1 ? `<div class="row"><div class="m"><small>見つかった ${found.length}曲</small></div><button data-all="play">全部再生</button><button data-all="queue">全部キューに</button></div>` : '')
-      : '<div class="msg">見つかりませんでした</div>';
-  } catch (e) { $('#results').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+// ---------- ライブラリ（打ちながら探す・アルバム・アーティスト・プレイリスト・よく聴く・最近追加） ----------
+const thumb = id => id ? `background-image:url('${withKey(`/thumb/${id}?src=auto`)}')` : '';
+const LIB = { chip: 'albums', albumSort: 'added', stack: [] };   // stack：開いたアルバム・アーティスト・プレイリスト
+let lists = [];   // 画面に出している曲の一覧（押した曲から続けて流す）
+function trackRows(ts, listNo) {
+  return ts.map((t, i) => `<div class="row" data-l="${listNo}" data-t="${i}"><div class="thumb" style="${thumb(t.id)}"></div>
+    <div class="m"><b>${esc(t.title)}</b><small>${esc([t.artist, t.album].filter(Boolean).join(' — '))}${t.plays ? ` · ${t.plays}回` : ''}</small></div>
+    <button class="more" data-more="${listNo}:${i}">⋯</button></div>`).join('');
 }
-$('#go').onclick = search;
-$('#q').onkeydown = e => { if (e.key === 'Enter') search(); };
-function act(ts, how) {
+function albumCards(al) {
+  return `<div class="grid">${al.map(a => `<div class="card" data-album="${esc(a.key)}"><div class="ph" style="${thumb(a.art)}"></div><b>${esc(a.album)}</b><small>${esc(a.artist)}${a.year ? ' · ' + esc(a.year) : ''}</small></div>`).join('')}</div>`;
+}
+function artistRows(ar) {
+  return ar.map(a => `<div class="row" data-artist="${esc(a.name)}"><div class="thumb" style="${thumb(a.art)};border-radius:50%"></div><div class="m"><b>${esc(a.name)}</b><small>${a.count}曲</small></div></div>`).join('');
+}
+const listActs = n => `<div class="acts"><button data-la="${n}:play">▶ 全部再生</button><button data-la="${n}:shuffle">⤮ シャッフル</button><button data-la="${n}:queue">＋ キューへ</button></div>`;
+async function libRender() {
+  const box = $('#libView');
+  const top = LIB.stack[LIB.stack.length - 1];
+  const q = $('#q').value.trim();
+  $('#chips').hidden = !!(q || top);
+  lists = [];
+  try {
+    if (top) {   // 開いているもの
+      const back = `<div class="crumb"><button data-back>‹ 戻る</button><b>${esc(top.title)}</b></div>`;
+      if (top.kind === 'album') {
+        const a = await get('/r/lib/album?key=' + encodeURIComponent(top.key));
+        lists[0] = a.tracks;
+        box.innerHTML = back + `<div class="head"><div class="ph" style="${thumb(a.art)}"></div><div><div class="ttl">${esc(a.album)}</div><small>${esc(a.artist)}${a.year ? ' · ' + esc(a.year) : ''} · ${a.tracks.length}曲</small>
+          <small><a href="#" data-artist="${esc(a.artist)}" style="color:var(--accent)">${esc(a.artist)} を開く</a></small></div></div>` + listActs(0) + trackRows(a.tracks, 0);
+      } else if (top.kind === 'artist') {
+        const a = await get('/r/lib/artist?name=' + encodeURIComponent(top.name));
+        lists[0] = a.tracks;
+        box.innerHTML = back + `<div class="head"><div class="ph">♪</div><div><div class="ttl">${esc(a.name)}</div><small>${a.count}曲 · アルバム ${a.albums.length}枚</small><small>登録した名義・参加しているユニットの曲も入ります</small></div></div>`
+          + listActs(0) + (a.albums.length ? '<div class="sec">アルバム</div>' + albumCards(a.albums) : '') + '<div class="sec">曲</div>' + trackRows(a.tracks, 0);
+      } else if (top.kind === 'playlist') {
+        const p = await get('/r/lib/playlist?id=' + top.id);
+        lists[0] = p.tracks;
+        box.innerHTML = back + `<div class="head"><div class="ph" style="${thumb(p.tracks[0]?.id)}"></div><div><div class="ttl">${esc(p.name)}</div><small>${p.tracks.length}曲</small></div></div>` + listActs(0) + trackRows(p.tracks, 0);
+      }
+      return;
+    }
+    if (q) {   // 探す
+      const seq = ++LIB.seq;
+      const r = await get('/r/lib/search?q=' + encodeURIComponent(q));
+      if (seq !== LIB.seq) return;   // 打っているあいだに古い答えが来た
+      lists[0] = r.tracks;
+      box.innerHTML = (r.artists.length ? '<div class="sec">アーティスト</div>' + artistRows(r.artists) : '')
+        + (r.albums.length ? '<div class="sec">アルバム</div>' + albumCards(r.albums) : '')
+        + (r.tracks.length ? `<div class="sec">曲（${r.count}曲${r.count > r.tracks.length ? `・はじめの ${r.tracks.length}曲` : ''}）</div>` + listActs(0) + trackRows(r.tracks, 0) : '')
+        || '<div class="msg">見つかりませんでした</div>';
+      return;
+    }
+    if (LIB.chip === 'albums') {
+      const r = await get('/r/lib/albums?sort=' + LIB.albumSort);
+      box.innerHTML = `<div class="crumb"><span class="muted" style="color:var(--muted);font-size:13px">${r.albums.length}枚</span><span style="flex:1"></span><button data-sort="added" class="${LIB.albumSort === 'added' ? 'on' : ''}">新しく足した順</button><button data-sort="name" class="${LIB.albumSort === 'name' ? 'on' : ''}">名前順</button></div>` + albumCards(r.albums);
+    } else if (LIB.chip === 'artists') {
+      const r = await get('/r/lib/artists');
+      box.innerHTML = artistRows(r.artists) || '<div class="msg">ありません</div>';
+    } else if (LIB.chip === 'playlists') {
+      const r = await get('/r/lib/playlists');
+      box.innerHTML = r.playlists.map(p => `<div class="row" data-pl="${p.id}" data-name="${esc(p.name)}"><div class="thumb" style="${thumb(p.art)}"></div><div class="m"><b>${esc(p.name)}</b><small>${p.count}曲</small></div></div>`).join('')
+        || '<div class="msg">プレイリストがありません（自動のプレイリストは PC の画面で）</div>';
+    } else {
+      const r = await get('/r/lib/' + LIB.chip);
+      lists[0] = r.tracks;
+      box.innerHTML = r.tracks.length ? listActs(0) + trackRows(r.tracks, 0) : '<div class="msg">まだありません</div>';
+    }
+  } catch (e) { box.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+LIB.seq = 0;
+// 開く・戻る（スマホの「戻る」でも戻れるように、開くたびに履歴を足す）
+function libOpen(v) { LIB.stack.push(v); history.pushState({ lib: LIB.stack.length }, ''); libRender(); window.scrollTo(0, $('#searchView').offsetTop - 110); }
+window.addEventListener('popstate', () => { if (LIB.stack.length) { LIB.stack.pop(); libRender(); } });
+let qT;
+$('#q').oninput = () => { clearTimeout(qT); LIB.stack = []; qT = setTimeout(libRender, 300); };
+$('#q').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(qT); e.target.blur(); libRender(); } };
+$('#chips').onclick = e => {
+  const b = e.target.closest('[data-c]'); if (!b) return;
+  LIB.chip = b.dataset.c;
+  document.querySelectorAll('#chips button').forEach(x => x.classList.toggle('on', x === b));
+  libRender();
+};
+function act(ts, how, start = 0) {
+  if (!ts.length) return;
+  if (how === 'shuffle') { ts = ts.slice(); for (let i = ts.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ts[i], ts[j]] = [ts[j], ts[i]]; } how = 'play'; start = 0; }
   const ids = ts.map(t => t.id);
   if (mode === 'remote') {
-    if (how === 'play') cmd('play_ids', { ids }); else cmd('queue_ids', { ids, next: how === 'next' });
+    if (how === 'play') cmd('play_ids', { ids, start }); else cmd('queue_ids', { ids, next: how === 'next' });
     toast(how === 'play' ? 'PC で再生します' : how === 'next' ? '次に再生します' : 'キューに足しました');
   } else {
-    if (how === 'play') { L.queue = ts.slice(); playLocal(0); }
+    if (how === 'play') { L.queue = ts.slice(); playLocal(start); }
     else { const at = how === 'next' ? L.qi + 1 : L.queue.length; L.queue.splice(Math.max(0, at), 0, ...ts); if (L.qi < 0) playLocal(0); else render(); }
     toast(how === 'play' ? 'この機械で再生します' : 'キューに足しました');
   }
 }
-$('#results').onclick = e => {
-  const all = e.target.closest('[data-all]');
-  if (all) { act(found, all.dataset.all === 'play' ? 'play' : 'queue'); return; }
-  const r = e.target.closest('[data-f]'); if (!r) return;
-  const t = found[+r.dataset.f];
+function sheet(t, list, i) {
   const sh = document.createElement('div'); sh.className = 'sheet';
-  sh.innerHTML = `<div class="ttl">${esc(t.title)}</div><button data-h="play">今すぐ再生</button><button data-h="next">次に再生</button><button data-h="queue">キューの最後に足す</button><button data-h="x" style="background:transparent">やめる</button>`;
-  sh.onclick = ev => { const h = ev.target.closest('[data-h]')?.dataset.h; if (!h) return; sh.remove(); if (h !== 'x') act([t], h); };
+  sh.innerHTML = `<div class="ttl">${esc(t.title)}</div><button data-h="from">ここから続けて再生</button><button data-h="one">この曲だけ再生</button><button data-h="next">次に再生</button><button data-h="queue">キューの最後に足す</button>`
+    + (t.album ? '<button data-h="album">アルバムを開く</button>' : '') + (t.artist ? '<button data-h="artist">アーティストを開く</button>' : '') + '<button data-h="x" style="background:transparent">やめる</button>';
+  sh.onclick = async ev => {
+    const h = ev.target.closest('[data-h]')?.dataset.h; if (!h) return; sh.remove();
+    if (h === 'from') act(list, 'play', i);
+    else if (h === 'one') act([t], 'play');
+    else if (h === 'next' || h === 'queue') act([t], h);
+    else if (h === 'album') { const r = await get('/r/lib/search?q=' + encodeURIComponent(t.album)); const a = r.albums.find(a => a.album === t.album) || r.albums[0]; if (a) libOpen({ kind: 'album', key: a.key, title: a.album }); }
+    else if (h === 'artist') libOpen({ kind: 'artist', name: t.artist, title: t.artist });
+  };
   document.body.append(sh);
+}
+$('#libView').onclick = e => {
+  if (e.target.closest('[data-back]')) { history.back(); return; }
+  const so = e.target.closest('[data-sort]'); if (so) { LIB.albumSort = so.dataset.sort; libRender(); return; }
+  const la = e.target.closest('[data-la]'); if (la) { const [n, how] = la.dataset.la.split(':'); act(lists[+n] || [], how); return; }
+  const mo = e.target.closest('[data-more]'); if (mo) { const [n, i] = mo.dataset.more.split(':').map(Number); sheet(lists[n][i], lists[n], i); return; }
+  const al = e.target.closest('[data-album]'); if (al) { libOpen({ kind: 'album', key: al.dataset.album, title: al.querySelector('b')?.textContent || 'アルバム' }); return; }
+  const ar = e.target.closest('[data-artist]'); if (ar) { e.preventDefault(); libOpen({ kind: 'artist', name: ar.dataset.artist, title: ar.dataset.artist }); return; }
+  const pl = e.target.closest('[data-pl]'); if (pl) { libOpen({ kind: 'playlist', id: +pl.dataset.pl, title: pl.dataset.name }); return; }
+  const r = e.target.closest('[data-t]'); if (r) act(lists[+r.dataset.l], 'play', +r.dataset.t);   // 押した曲から続けて
 };
+document.querySelector('[data-tab=search]').addEventListener('click', () => { if (!$('#libView').innerHTML) libRender(); });
 setMode(mode);
 </script>
 </body>
