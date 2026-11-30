@@ -1,4 +1,4 @@
-"""AI（Claude Desktop・Claude Code）へ、このアプリの MCP サーバー（mcp_server.py）を登録する・外す。
+"""AI（Claude Desktop・Claude Code・Google Antigravity CLI）へ、このアプリの MCP サーバーを登録する・外す。
 Claude Desktop：設定ファイル claude_desktop_config.json の mcpServers に 1 項目足す（ほかの設定はそのまま、書く前に控え）。
   ストア版は %LOCALAPPDATA%\\Claude-Data\\claude_*\\、ふつうの版は %APPDATA%\\Claude\\ にある。
 Claude Code：claude コマンドの `claude mcp add --scope user` を使う（~/.claude.json は Claude Code が使用中に書き換えるので直接触らない）。"""
@@ -158,5 +158,60 @@ def code_set(on):
     return True
 
 
+# ---------- Google Antigravity CLI ----------
+
+def antigravity_config():
+    return os.path.join(ENV['HOME'], '.gemini', 'config', 'mcp_config.json')
+
+
+def antigravity_cli():
+    cli = shutil.which('agy')
+    if cli:
+        return cli
+    # インストーラーの既定場所も調べる。PATH を更新していないアプリ起動中でも検出できる。
+    candidate = os.path.join(ENV['LOCALAPPDATA'], 'agy', 'bin', 'agy.exe')
+    return candidate if os.path.isfile(candidate) else None
+
+
+def antigravity_status():
+    path = antigravity_config()
+    try:
+        servers = _read(path).get('mcpServers') or {}
+        registered = any(n in servers for n in [NAME, *OLD_NAMES])
+    except (OSError, ValueError):
+        registered = False
+    cli = antigravity_cli()
+    app = os.path.join(ENV['LOCALAPPDATA'], 'Programs', 'antigravity', 'Antigravity.exe')
+    return {'found': bool(cli), 'registered': registered, 'cli': cli,
+            'app_found': os.path.isfile(app), 'app': app if os.path.isfile(app) else None, 'path': path}
+
+
+def antigravity_set(on, server_url='http://127.0.0.1:8765'):
+    """ユーザー共通の mcp_config.json に stdio 接続を追加する。既存のサーバー設定は残す。"""
+    path = antigravity_config()
+    try:
+        data = _read(path)
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f'Antigravity CLI の MCP 設定を読めません: {path} ({e})')
+    servers = data.get('mcpServers') or {}
+    for name in OLD_NAMES:
+        servers.pop(name, None)
+    if on:
+        servers[NAME] = {'command': python_exe(), 'args': [SCRIPT],
+                         'env': {'MP_URL': server_url.rstrip('/')}}
+    else:
+        servers.pop(NAME, None)
+    if servers:
+        data['mcpServers'] = servers
+    else:
+        data.pop('mcpServers', None)
+    if not on and not os.path.isfile(path):
+        return antigravity_status()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _write(path, data)
+    return antigravity_status()
+
+
 def status():
-    return {'desktop': desktop_status(), 'code': code_status(), 'command': entry()}
+    return {'desktop': desktop_status(), 'code': code_status(),
+            'antigravity': antigravity_status(), 'command': entry()}

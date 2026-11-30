@@ -180,6 +180,11 @@ def search_musicbrainz(title, artist):
             if e.code != 503 or attempt:
                 raise
             time.sleep(1.5)
+        except (urllib.error.URLError, OSError):
+            # 途中で接続を切られた・時間切れ：少し待って1回だけやり直す
+            if attempt:
+                raise
+            time.sleep(1.5)
     out = []
     for rec in data.get('recordings', []):
         credit = ''.join(a.get('name', '') + a.get('joinphrase', '') for a in rec.get('artist-credit', []))
@@ -223,6 +228,17 @@ def _score(c, title, artist, duration):
     return round(s * 100)
 
 
+def _friendly_error(fn, e):
+    name = {'search_itunes': 'iTunes', 'search_musicbrainz': 'MusicBrainz'}.get(fn.__name__, fn.__name__)
+    if isinstance(e, urllib.error.HTTPError):
+        why = '混んでいるようです' if e.code in (429, 503) else f'エラー {e.code}'
+    elif isinstance(e, (urllib.error.URLError, OSError)):
+        why = 'つながりませんでした'
+    else:
+        why = '答えを読めませんでした'
+    return f'{name} は{why}。もう一度探すと出ることがあります'
+
+
 def suggest(track, siblings, roots):
     guess = parse_filename(track['path'])
     title = track.get('title') or guess.get('title', '')
@@ -234,7 +250,7 @@ def suggest(track, siblings, roots):
         try:
             return fn(title, artist)
         except Exception as e:
-            errors.append(f'{fn.__name__.replace("search_", "")}: {e}')
+            errors.append(_friendly_error(fn, e))
             return []
 
     with ThreadPoolExecutor(2) as ex:

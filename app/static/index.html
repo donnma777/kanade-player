@@ -288,6 +288,10 @@
     </div>
     <p class="muted">曲・設定・ライブラリはこの PC の中だけに置きます（<span id="aboutData"></span>）。ネットを使うのは、歌詞を探す・タグとジャケットの候補・CD の曲名を調べるとき（と、上の版の確認）だけです。</p>
 
+    <h3>アンインストール</h3>
+    <p class="muted">この Kanade のショートカットと AI 連携の登録を外します。ZIP 版なら、Kanade のフォルダごと消すこともできます（曲のファイルは消しません）。</p>
+    <div class="row"><button id="btnUninstall" class="ghost danger">Kanade を消す…</button></div>
+
     <h3>使っているソフト</h3>
     <p class="muted">Python、pywebview（Microsoft Edge WebView2）、mutagen、Pillow、NumPy、soundfile（libsndfile）、pyatv、zeroconf ほか。それぞれのライセンスに従って使っています。</p>
   </section>
@@ -297,8 +301,21 @@
     <div class="row" style="margin-top:0"><select id="themeSel"><option value="dark">ダーク</option><option value="light">ライト</option><option value="system">Windows の設定に合わせる</option></select></div>
     <p class="muted">大きいジャケットの画面・動画・ミニプレイヤーは、見やすさのためいつも暗い色です。</p>
 
+    <h3>左のメニュー</h3>
+    <p class="muted">出す項目を選びます。</p>
+    <div class="nav-opts" id="navOpts"></div>
+    <div id="plHiddenBox"></div>
+
+    <h3>起動</h3>
+    <label class="check"><input type="checkbox" id="autoStart"> Windows にサインインしたら Kanade を開く</label>
+    <label class="check" style="margin-left:24px"><input type="checkbox" id="autoStartMin"> そのときは最小化して開く（タスクバーに置いておく）</label>
+    <div class="row" style="margin-top:10px"><label>ポート <input id="portInput" type="number" min="1024" max="65535" style="width:90px"></label><button id="portSave">変える</button><span class="muted" id="portNote" style="font-size:12px"></span></div>
+    <p class="muted" style="font-size:11px">ほかのソフトが 8765 を使っているときに変えます。次に Kanade を開いたときから使います。画面の設定（色・タブなど）は引き継ぎます。</p>
+    <p class="muted" id="autoStartNote" style="font-size:11px">Windows の「設定 → アプリ → スタートアップ」にも「Kanade」と出ます。そちらで止めてもかまいません。</p>
+
     <h3>アーティストのタブ</h3>
     <p class="muted">上の切り替えに出すもの（アルバムアーティストと曲のアーティストはいつも出ます）。</p>
+    <label class="check"><input type="checkbox" id="showAlias"> 名義ごと（登録したアーティスト名義でまとめる）</label>
     <label class="check"><input type="checkbox" id="showComposer"> 作曲者</label>
     <label class="check"><input type="checkbox" id="showLyricist"> 作詞者</label>
 
@@ -317,8 +334,19 @@
     <p class="muted">「前の曲・次の曲」にしても、Alt+← → と Backspace で画面を戻れます。</p>
 
     <h3>キーボード</h3>
-    <table class="keys">
+    <table class="keys" id="keysTable">
       <tr><td><kbd>Space</kbd></td><td>再生・一時停止</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>検索欄へ（今の画面を絞り込む。日本語も打てる）。検索欄で <kbd>Esc</kbd>：消す・ぬける</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>詳細検索</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>前の曲・次の曲</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>音量を上げる・下げる</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td><td>消音・元の音量に戻す</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd>・<kbd>R</kbd></td><td>シャッフル・リピート</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd>・<kbd>Q</kbd></td><td>歌詞・キュー</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>E</kbd></td><td>選んだ曲・アルバムのタグを編集</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td>設定</td></tr>
+      <tr><td><kbd>Alt</kbd>+<kbd>1</kbd>〜<kbd>7</kbd></td><td>曲・アルバム・アーティスト・ジャンル・年・フォルダ・ミュージックビデオのタブ</td></tr>
+      <tr><td><kbd>F1</kbd></td><td>この一覧</td></tr>
       <tr><td>メディアキー</td><td>再生・一時停止・前の曲・次の曲（Windows のメディア表示からも）</td></tr>
       <tr><td>タスクバー</td><td>アイコンにマウスを乗せると、前の曲・再生/一時停止・次の曲のボタン</td></tr>
       <tr><td><kbd>Enter</kbd></td><td>選んだ曲・アルバムを再生</td></tr>
@@ -330,7 +358,7 @@
       <tr><td><kbd>Ctrl</kbd>+<kbd>M</kbd></td><td>ミニプレイヤー（小さいウィンドウ。いつも前に出る）</td></tr>
       <tr><td><kbd>F11</kbd></td><td>大きいジャケットの画面（全画面）</td></tr>
       <tr><td><kbd>←</kbd> <kbd>→</kbd>（大きい画面で）</td><td>前の曲・次の曲</td></tr>
-      <tr><td><kbd>A</kbd>〜<kbd>Z</kbd>・<kbd>0</kbd>〜<kbd>9</kbd>（アルバム一覧で）</td><td>その頭文字のアルバムへ飛ぶ（T → た行 など、ローマ字でかなの行へも）</td></tr>
+      <tr><td><kbd>A</kbd>〜<kbd>Z</kbd>・<kbd>0</kbd>〜<kbd>9</kbd>（アルバム・アーティストなどの一覧で）</td><td>その頭文字へ飛ぶ（T → た行 など、ローマ字でかなの行へも）</td></tr>
     </table>
     <div class="row end"><button class="ghost" data-close>閉じる</button></div>
   </section>
@@ -457,6 +485,7 @@
   <table class="keys">
     <tr><td>ふつうに打つ</td><td>曲名・アーティスト・アルバム・ジャンル・年・ファイル名をまとめて探す。空白で区切ると「全部含む」</td></tr>
     <tr><td><code>列:値</code></td><td>その列だけで探す<br><code>artist:DECO</code>　<code>album:GHOST</code>　<code>genre:ボカロ</code>　<code>title:</code>　<code>composer:</code>　<code>albumartist:</code>　<code>file:</code>　<code>folder:</code></td></tr>
+    <tr><td><code>名義:名前</code></td><td>その人の曲を、登録した全部の名義と、参加しているユニット・合作もまとめて探す（アーティスト・作曲者・作詞者のどれか）<br><code>名義:どんま</code>　<code>person:donnma</code>（名義は 整理 →「アーティスト名義」で登録）</td></tr>
     <tr><td><code>"…"</code></td><td>空白を含む値：<code>album:"VOCALOID COLLECTION"</code></td></tr>
     <tr><td>数</td><td><code>year:2018</code>　<code>year:2010-2015</code>　<code>year:&gt;=2020</code>　<code>rating:4</code>（★4以上）　<code>plays:&gt;10</code>　<code>bits:24</code>　<code>khz:96</code></td></tr>
     <tr><td>日数</td><td><code>played:&lt;30</code>（30日以内に再生）　<code>-played:&lt;90</code>（90日再生していない）　<code>added:&lt;7</code>（7日以内に追加）　<code>plays:=0</code>（まだ再生していない）</td></tr>
@@ -469,6 +498,42 @@
   </table>
   <p class="muted">曲を右クリック →「この値で絞り込む」でも、この書き方で検索欄に入ります。</p>
   <div class="row end"><button class="primary" onclick="this.closest('dialog').close()">閉じる</button></div>
+</dialog>
+
+<dialog id="aliasDlg" class="alias-dlg">
+  <div class="alias-top"><h3 id="aliasDlgTitle">名義</h3><span class="alias-top-r"><button id="aliasAi" class="ghost" title="この人の名義を直す・足すお願い文をコピーします。AI の答え（JSON）を JSON の欄に貼ってください">AI に頼む</button><span class="seg"><button id="aliasModeForm" class="on">項目ごと</button><button id="aliasModeJson">JSON</button></span></span></div>
+  <div id="aliasJsonBox" hidden>
+    <p class="muted" style="font-size:11px;margin:0 0 6px">display：代表名、name：名前（本名など）、aliases：名義、units：参加（ユニット・合作）。AI の答えはコードブロックのまま貼れます。保存の前に「項目ごと」へ戻すと、読めたかを確かめられます。</p>
+    <textarea id="aliasJson" rows="16" spellcheck="false"></textarea>
+  </div>
+  <div id="aliasFormBox">
+  <div class="alias-lb">代表名<span class="muted">アーティストの一覧に出す名前（いくつでも）。ほかの名義の曲は 1 つ目の代表名にまとまります</span></div>
+  <div id="aliasDispChips" class="alias-chips"></div>
+  <div class="row"><input id="aliasDispAdd" list="aliasNames" placeholder="代表名を足す（Enter）"><button id="aliasDispBtn">足す</button></div>
+  <label class="alias-lb">名前<span class="muted">本名など、中心になる名前（なくてもかまいません）</span><input id="aliasName" list="aliasNames" placeholder="例：どんま"></label>
+  <div class="alias-lb">名義<span class="muted">そのほかの名前。どれで検索しても、全部の名義の曲が見つかります</span></div>
+  <div id="aliasChips" class="alias-chips"></div>
+  <div class="row"><input id="aliasAdd" list="aliasNames" placeholder="名義を足す（Enter。「,」で区切ればまとめて）"><button id="aliasAddBtn">足す</button></div>
+  <div class="alias-lb">参加（ユニット・合作）<span class="muted">この人が加わっているユニットや合作の名前。この人の名前で探すと出ます（ユニット名で探しても、この人のほかの曲は出ません）。<br>「donnma vs. ○○」のように名前が書いてある合作は、入れなくても見つかります。↓↑ で名義と入れ替えられます</span></div>
+  <div id="aliasUnitChips" class="alias-chips"></div>
+  <div class="row"><input id="aliasUnitAdd" list="aliasNames" placeholder="ユニット・合作の名前を足す（Enter）"><button id="aliasUnitBtn">足す</button></div>
+  </div>
+  <datalist id="aliasNames"></datalist>
+  <p class="muted" style="font-size:11px">タグは書き換えません。整理の「アーティスト名義」で一覧・まとめて登録もできます。</p>
+  <div class="row end">
+    <button id="aliasRemove" class="ghost danger" hidden>このまとまりを消す</button>
+    <span class="sp"></span>
+    <button id="aliasCancel" class="ghost">キャンセル</button>
+    <button id="aliasSave" class="primary">保存</button>
+  </div>
+</dialog>
+
+<dialog id="uninstDlg" class="alias-dlg">
+  <h3 style="margin-top:0">Kanade を消す</h3>
+  <div id="uninstPlan" class="muted">調べています…</div>
+  <label class="check" id="uninstFolderRow"><input type="checkbox" id="uninstFolder"> Kanade のフォルダごと消す（設定・ライブラリ・プレイリスト・再生回数も消えます。曲のファイルは消しません）</label>
+  <p class="muted" id="uninstFolderNote" style="font-size:12px"></p>
+  <div class="row end"><button id="uninstCancel" class="ghost">やめる</button><button id="uninstOk" class="primary danger">消す</button></div>
 </dialog>
 
 <dialog id="ask">

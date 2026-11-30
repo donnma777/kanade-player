@@ -291,6 +291,7 @@ class Library:
         try:
             ex = self.excludes()
             ex_dirs = {os.path.normcase(os.path.abspath(p)) for p in ex['exclude_dirs']}
+            hidden_files = {os.path.normcase(os.path.abspath(p)) for p in self.get_setting('hidden_files', [])}
             pats = [p.strip().lower() for p in ex['exclude_patterns'] if p.strip()]
 
             def skip_name(name):
@@ -314,6 +315,8 @@ class Library:
                     for n in names:
                         if os.path.splitext(n)[1].lower() in tags.EXTS and not skip_name(n):
                             p = os.path.join(d, n)
+                            if os.path.normcase(os.path.abspath(p)) in hidden_files:
+                                continue
                             if os.path.splitext(n)[1].lower() == '.mp4' and videos.is_video_file(p):
                                 continue   # 映像のある MP4 はミュージックビデオのほう
                             has_audio = True
@@ -436,6 +439,74 @@ class Library:
             except OSError as e:
                 errors.append(f'{t["file"]}: {e}')
         return removed, errors
+
+    def hide_tracks(self, ids):
+        """ライブラリから外し、次回スキャンでも再登録しない（ファイルは残す）"""
+        removed = []
+        with self.lock:
+            hidden = {os.path.normpath(os.path.abspath(p)) for p in self.get_setting('hidden_files', [])}
+            for tid in ids:
+                row = self.conn.execute('SELECT id, path FROM tracks WHERE id=?', (int(tid),)).fetchone()
+                if not row:
+                    continue
+                hidden.add(os.path.normpath(os.path.abspath(row['path'])))
+                removed.append(row['id'])
+            self.conn.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)',
+                              ('hidden_files', json.dumps(sorted(hidden), ensure_ascii=False)))
+            if removed:
+                self.conn.executemany('DELETE FROM tracks WHERE id=?', [(i,) for i in removed])
+                self.conn.execute('DELETE FROM playlist_items WHERE track_id NOT IN (SELECT id FROM tracks)')
+            self.conn.commit()
+        return removed
+
+    def unhide_files(self, paths):
+        """非表示の指定を解除し、読み込みフォルダ内のファイルを再登録できるようにする"""
+        with self.lock:
+            saved = self.get_setting('hidden_files', [])
+            remove = {os.path.normcase(os.path.abspath(p)) for p in paths}
+            hidden = [p for p in saved if os.path.normcase(os.path.abspath(p)) not in remove]
+            self.conn.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)',
+                              ('hidden_files', json.dumps(hidden, ensure_ascii=False)))
+            self.conn.commit()
+        return hidden
+
+    def hidden_tracks(self):
+        out = []
+        for path in self.get_setting('hidden_files', []):
+            item = {'path': path, 'title': os.path.splitext(os.path.basename(path))[0],
+                    'artist': '', 'albumartist': '', 'album': '', 'track': None, 'disc': None}
+            if os.path.isfile(path):
+                try:
+                    info = tags.read(path)
+                    item.update({k: info.get(k) or '' for k in ('title', 'artist', 'albumartist', 'album')})
+                    item.update({k: info.get(k) for k in ('track', 'disc')})
+                except Exception:
+                    pass
+            out.append(item)
+        return out
+
+    def trash_hidden(self, paths):
+        """非表示中のファイルをゴミ箱へ移し、成功したものを非表示一覧から外す"""
+        with self.lock:
+            saved = self.get_setting('hidden_files', [])
+            by_key = {os.path.normcase(os.path.abspath(p)): p for p in saved}
+            remove, errors = set(), []
+            for requested in paths:
+                key = os.path.normcase(os.path.abspath(str(requested)))
+                path = by_key.get(key)
+                if not path:
+                    continue
+                try:
+                    if os.path.exists(path):
+                        trash.to_recycle_bin(path)
+                    remove.add(key)
+                except OSError as e:
+                    errors.append(f'{os.path.basename(path)}: {e}')
+            hidden = [p for p in saved if os.path.normcase(os.path.abspath(p)) not in remove]
+            self.conn.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)',
+                              ('hidden_files', json.dumps(hidden, ensure_ascii=False)))
+            self.conn.commit()
+        return [by_key[k] for k in remove], errors
 
     def _trash_empty_parents(self, d):
         """ファイルを移して空になったフォルダも移す（読み込むフォルダそのものは残す）"""

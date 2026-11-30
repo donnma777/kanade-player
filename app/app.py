@@ -12,7 +12,7 @@ ROOT = os.path.dirname(BASE)   # 一番上のフォルダ（data・.venv・配�
 DATA = os.path.join(ROOT, 'data')
 ICON = os.path.join(BASE, 'static', 'icon.ico')
 WIN_STATE = os.path.join(DATA, 'window.json')
-APP_ID = 'local.musicplayer'
+from make_shortcut import APP_ID  # noqa: E402  アプリの ID（ショートカットにも同じものを書く）
 os.makedirs(DATA, exist_ok=True)
 
 # pythonw では print やエラーの出し先がないので、ログに書く
@@ -99,7 +99,7 @@ _keep = []  # .NET に渡した関数が消されないように持っておく
 
 def allow_own_media(win):
     """再生機器の名前を出すには、ブラウザの決まりで「マイクの許可」が要る。
-    自分の画面（127.0.0.1:8765）からの求めだけ、確認を出さずに許可する。録音はしない"""
+    自分の画面（127.0.0.1:ポート）からの求めだけ、確認を出さずに許可する。録音はしない"""
     def apply():
         from Microsoft.Web.WebView2.Core import CoreWebView2PermissionKind, CoreWebView2PermissionState
         core = win.native.browser.webview.CoreWebView2
@@ -209,6 +209,27 @@ def setup_taskbar(win):
         bar = holder.get('bar')
         if not bar:
             return
+        # サムネイルの絵（ジャケット・曲名・アーティスト）：曲が変わったときだけ、ジャケットを読んで描き直す
+        key = (st.get('id'), st.get('title'), st.get('artist'), st.get('album'), st.get('art'))
+        if key != holder.get('card'):
+            holder['card'] = key
+
+            def load_card():
+                art = None
+                if st.get('art'):
+                    try:
+                        # 大きいほうのジャケット（のぞき見で大きく出すので）
+                        with urllib.request.urlopen(server.URL + st['art'].lstrip('/').replace('thumb/', 'cover/', 1), timeout=5) as r:
+                            art = r.read()
+                    except Exception:
+                        pass
+                from System import Action
+                info = dict(title=st.get('title') or '', artist=st.get('artist') or '', album=st.get('album') or '', art=art)
+                try:
+                    win.native.BeginInvoke(Action(lambda: bar.set_info(**info)))
+                except Exception as e:
+                    print('タスクバーのサムネイル:', e)
+            threading.Thread(target=load_card, daemon=True).start()
         want = {'playing': bool(st.get('playing')), 'has_prev': bool(st.get('id')),
                 'has_next': bool(st.get('has_next'))}
         if all(bar.state.get(k) == v for k, v in want.items()):
@@ -310,6 +331,20 @@ def portable_shortcut():
     threading.Thread(target=run, daemon=True).start()
 
 
+def tag_media_windows():
+    """WebView2 のウィンドウに Kanade のアプリの ID を付け続ける（Windows のメディア表示に「Kanade」と出るように）。
+    後から作られるウィンドウもあるので、20 秒ごとに付け直す"""
+    import time
+    import winid
+    while True:
+        try:
+            winid.tag_webview_windows(APP_ID)
+        except Exception as e:
+            print('WebView2 のウィンドウにアプリの ID を付けられませんでした:', e)
+            return
+        time.sleep(20)
+
+
 def pick_folder(win):
     kind = getattr(getattr(webview, 'FileDialog', None), 'FOLDER', None) or webview.FOLDER_DIALOG
     r = win.create_file_dialog(kind)
@@ -325,22 +360,41 @@ def main():
     except Exception:
         pass
 
+    startup = '--startup' in sys.argv   # Windows にサインインしたときに開いた（スタートアップのショートカット）
     httpd = server.create_server()
     if httpd is None:
-        # もう起動している
+        # もう起動している（サインインのときなら、前に出さずにそのまま終わる）
+        if startup:
+            return
         if not ask_running_app_to_focus():
-            message('ポート 8765 をほかのソフトが使っているため起動できません。')
+            message(f'ポート {server.PORT} をほかのソフトが使っているため起動できません。'
+                    f'（data フォルダの port.json を消すと 8765 に戻ります）')
         return
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     server.MCP_HTTP.autostart()   # 設定で「別の PC の AI から使う」をオンにしていれば
     portable_shortcut()
+
+    def app_id_on_shortcut():
+        try:
+            import make_shortcut
+            if make_shortcut.ensure_app_id():
+                print('スタートメニューのショートカットにアプリの ID を書きました')
+        except Exception as e:
+            print('ショートカットにアプリの ID を書けませんでした:', e)
+    threading.Thread(target=app_id_on_shortcut, daemon=True).start()   # Windows のメディア表示に「Kanade」と出るように
+    try:
+        import autostart
+        autostart.refresh()   # 自動で開く設定がオンなら、行き先を今の場所に合わせる（フォルダを動かしたとき）
+    except Exception as e:
+        print('自動で開く設定を確かめられませんでした:', e)
 
     st = load_state()
     win = webview.create_window(
         'Kanade', server.URL,
         width=st.get('width', 1280), height=st.get('height', 820),
         x=st.get('x'), y=st.get('y'), min_size=(900, 560),
-        background_color='#121318', text_select=False)
+        background_color='#121318', text_select=False,
+        minimized=startup and bool(server.lib.get_setting('autostart_minimized', False)))
     server.hooks['pick_folder'] = lambda: pick_folder(win)
     server.hooks['focus'] = lambda: focus(win)
     full = {'on': False}
@@ -354,6 +408,7 @@ def main():
     server.hooks['mini'] = mini.set
     server.hooks['drag_files'] = lambda paths: drag_files(win, paths)
     server.hooks['clipboard_files'] = lambda paths: clipboard_files(win, paths)
+    server.hooks['quit'] = lambda: win.destroy()   # アンインストールのあと
     win.events.shown += lambda: setup_window(win)
     win.events.shown += lambda: setup_taskbar(win)
     done = []
@@ -363,6 +418,7 @@ def main():
         if not done:  # 最初に読み込めたとき 1 回だけ（このときには WebView2 の準備ができている）
             done.append(1)
             allow_own_media(win)
+            threading.Thread(target=tag_media_windows, daemon=True).start()
     win.events.loaded += on_loaded
     win.events.closing += lambda: save_state(win)
     win.events.closing += lambda: mini.set(False)   # 本体を閉じたらミニプレイヤーも

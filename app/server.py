@@ -27,7 +27,8 @@ import suggest
 import tags
 from library import Library
 
-HOST, PORT = '127.0.0.1', int(os.environ.get('KANADE_PORT') or 8765)   # KANADE_PORT は確かめ用
+import portconf  # noqa: E402
+HOST, PORT = '127.0.0.1', portconf.read()   # ふだんは 8765。設定で変えると data\\port.json（KANADE_PORT は確かめ用）
 BASE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(BASE)   # 一番上のフォルダ（data はここ）
 DATA = os.path.join(ROOT, 'data')
@@ -56,7 +57,8 @@ hooks = {'pick_folder': None, 'focus': None, 'fullscreen': None,
          'mini': None,        # ミニプレイヤーを開く・閉じる
          'remote_state': None,  # 再生の様子が変わったとき（タスクバーのボタンを変える）
          'drag_files': None,    # 曲のファイルを Windows のドラッグで外へ（コピーだけ）
-         'clipboard_files': None}  # 曲のファイルをクリップボードへ
+         'clipboard_files': None,  # 曲のファイルをクリップボードへ
+         'quit': None}          # アプリを閉じる（アンインストールのあと）
 
 
 class Events:
@@ -401,6 +403,12 @@ VIDEO_PRESETS = {
 }
 
 
+def library_dirs():
+    """曲・MV の置き場所（アンインストールでフォルダを消すとき、この中にあれば止める）"""
+    c = lib.get_setting('managed') or {}
+    return [*lib.folders(), *(lib.get_setting('video_folders', []) or []), c.get('dir') or '', c.get('video_dir') or '']
+
+
 def managed_conf():
     c = {'dir': '', 'video_dir': '', 'auto': False, 'video_pattern': 'artist_title', 'video_auto': False,
          **(lib.get_setting('managed') or {})}
@@ -635,7 +643,37 @@ SEARCH_SITES = {
     'seiga': 'https://seiga.nicovideo.jp/search/{q}',
     'google': 'https://www.google.com/search?q={q}',
     'googleimg': 'https://www.google.com/search?tbm=isch&q={q}',
+    'amazon': 'https://www.amazon.co.jp/s?k={q}&i=popular',   # ミュージックの売り場で
 }
+
+
+def alias_groups(raw):
+    """名義のまとまりをそろえる。1 つのまとまり＝{display: 代表名（複数可）, name: 名前（本名など）, aliases: 名義,
+    units: 参加しているユニット・合作の名前（片方向：その人で探すと出るが、ユニット名で探してもその人のほかの曲は出ない）}。
+    前の形（{まとめる名前: [名義, …]}）は、まとめる名前を name にして読む"""
+    if isinstance(raw, dict):
+        raw = [{'name': k, 'aliases': v} for k, v in raw.items()]
+    out = []
+
+    def names(v):
+        if isinstance(v, str):
+            v = [v]
+        if not isinstance(v, list):
+            return []
+        return list(dict.fromkeys(str(x).strip()[:200] for x in v if str(x or '').strip()))
+    for g in raw if isinstance(raw, list) else []:
+        if not isinstance(g, dict):
+            continue
+        name = str(g.get('name') or '').strip()[:200]
+        display = names(g.get('display'))
+        seen = {name.casefold()} | {d.casefold() for d in display}
+        aliases = [a for a in names(g.get('aliases')) if a.casefold() not in seen]
+        seen |= {a.casefold() for a in aliases}
+        units = [u for u in names(g.get('units')) if u.casefold() not in seen]
+        ident = {x.casefold() for x in [name, *display, *aliases] if x}
+        if len(ident) >= 2 or (ident and units):
+            out.append({'display': display, 'name': name, 'aliases': aliases, 'units': units})
+    return out
 
 
 class ApiError(Exception):
@@ -880,7 +918,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/remote/state':
             return self._json(REMOTE['state'])
         if path == '/api/settings':
-            return self._json({'folders': lib.folders(), **lib.excludes()})
+            return self._json({'folders': lib.folders(), **lib.excludes(),
+                               'hidden_files': lib.get_setting('hidden_files', []),
+                               'artist_aliases': alias_groups(lib.get_setting('artist_aliases', []))})
+        if path == '/api/hidden':
+            return self._json({'tracks': lib.hidden_tracks()})
         m = re.fullmatch(r'/audio/(\d+)', path)
         if m:
             return self.audio(self._track(m.group(1)))
@@ -908,6 +950,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(jobs.public())
         if path == '/api/cd':
             return self._json(cd_status())
+        if path == '/api/uninstall':
+            import uninstall
+            return self._json({**uninstall.plan(library_dirs()), 'app': bool(hooks['quit'])})
+        if path == '/api/port':
+            return self._json({'port': PORT, 'next': portconf.read(), 'default': portconf.DEFAULT})
+        if path == '/api/ui-state':
+            # ポートを変える前に控えた画面の設定（色・タブなど。ブラウザの保存場所はポートごとに分かれるため）
+            try:
+                with open(os.path.join(DATA, 'ui_state.json'), encoding='utf-8') as f:
+                    return self._json(json.load(f))
+            except (OSError, ValueError):
+                return self._json({})
+        if path == '/api/autostart':
+            import autostart
+            return self._json({**autostart.status(), 'minimized': bool(lib.get_setting('autostart_minimized', False))})
         if path == '/api/app-info':
             # アプリのウィンドウで開いているか（外へのドラッグ・クリップボードが使えるか）
             from version import VERSION
@@ -1118,6 +1175,13 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             return self.receive_pcm(self._track(m.group(1)), convert=True)
         body = self._body()
+        if path == '/api/artist-aliases':
+            raw = body.get('groups', body.get('aliases'))
+            if not isinstance(raw, (list, dict)):
+                raise ApiError(400, '名義の一覧が正しくありません')
+            groups = alias_groups(raw)
+            lib.set_setting('artist_aliases', groups)
+            return self._json({'groups': groups})
         if path == '/api/scan':
             lib.scan()
             return self._json(lib.status)
@@ -1274,6 +1338,60 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, 'ファイルが見つかりません')
             hook(paths[:5000])
             return self._json({'ok': True, 'count': count, 'folders': folders})
+        if path == '/api/port':
+            # 起動するポートを変える（次に開いたときから）
+            try:
+                p = int(body.get('port'))
+            except (TypeError, ValueError):
+                raise ApiError(400, 'ポートは数字で入れてください')
+            if not 1024 <= p <= 65535:
+                raise ApiError(400, 'ポートは 1024〜65535 で選んでください')
+            if p == MCP_HTTP.conf().get('port') and p != PORT:
+                raise ApiError(400, 'そのポートは「別の PC の AI から使う」で使っています')
+            if p != PORT and not portconf.free(p):
+                raise ApiError(400, f'ポート {p} はほかのソフトが使っています')
+            portconf.write(p)
+            # Antigravity CLI の登録は場所（URL）を書き込んでいるので、新しいポートに直す
+            try:
+                import mcp_setup
+                if p != PORT and mcp_setup.antigravity_status()['registered']:
+                    mcp_setup.antigravity_set(True, f'http://{HOST}:{p}')
+            except Exception as e:
+                print('Antigravity CLI の登録を直せませんでした:', e)
+            return self._json({'port': PORT, 'next': portconf.read()})
+        if path == '/api/ui-state':
+            data = body.get('data') if isinstance(body.get('data'), dict) else {}
+            with open(os.path.join(DATA, 'ui_state.json'), 'w', encoding='utf-8') as f:
+                json.dump({'data': {k: str(v) for k, v in data.items() if str(k).startswith('mp.')}, 'from': URL}, f, ensure_ascii=False)
+            return self._json({'ok': True})
+        if path == '/api/uninstall':
+            # Kanade を消す：この Kanade を指すショートカット・AI 連携の登録を外す。remove_folder なら、閉じたあとフォルダごと
+            import uninstall
+            r = uninstall.run(library_dirs())
+            later = bool(body.get('remove_folder')) and not r['folder_problem']
+            if later:
+                def bye():
+                    try:
+                        MCP_HTTP.stop()
+                    except Exception:
+                        pass
+                    uninstall.remove_folder_later()
+                    if hooks['quit']:
+                        hooks['quit']()
+                    else:
+                        os._exit(0)   # ブラウザで開いているとき（python server.py）
+                threading.Timer(1.0, bye).start()
+            return self._json({**r, 'removing_folder': later})
+        if path == '/api/autostart':
+            # Windows にサインインしたら開く（スタートアップのフォルダにショートカット）。minimized：そのときは最小化で開く
+            import autostart
+            if 'minimized' in body:
+                lib.set_setting('autostart_minimized', bool(body['minimized']))
+            try:
+                st = autostart.set_on(bool(body['on'])) if 'on' in body else autostart.status()
+            except Exception as e:
+                raise ApiError(500, f'自動で開く設定を変えられませんでした：{e}')
+            return self._json({**st, 'minimized': bool(lib.get_setting('autostart_minimized', False))})
         if path == '/api/open-browser':
             # 設定の「ブラウザで開く」：いつものブラウザでこの画面を開く
             webbrowser.open(URL)
@@ -1362,7 +1480,7 @@ class Handler(BaseHTTPRequestHandler):
             if 'port' in body:
                 p = int(body['port'])
                 if not 1024 <= p <= 65535 or p == PORT:
-                    raise ApiError(400, 'ポートは 1024〜65535（8765 以外）')
+                    raise ApiError(400, f'ポートは 1024〜65535（Kanade の {PORT} 以外）')
                 c['port'] = p
             if body.get('new_token'):
                 c['token'] = secrets.token_urlsafe(32)
@@ -1384,8 +1502,10 @@ class Handler(BaseHTTPRequestHandler):
                     mcp_setup.desktop_set(on)
                 elif target == 'code':
                     mcp_setup.code_set(on)
+                elif target == 'antigravity':
+                    mcp_setup.antigravity_set(on, URL)
                 else:
-                    raise ApiError(400, 'target は desktop か code')
+                    raise ApiError(400, 'target は desktop・code・antigravity のどれか')
             except RuntimeError as e:
                 raise ApiError(400, str(e))
             return self._json(mcp_setup.status())
@@ -1528,6 +1648,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'pictures': tags.list_pictures(t['path']), 'track': lib.refresh(t['path'])})
         if path == '/api/trash':
             removed, errors = lib.trash_tracks(body.get('ids') or [])
+            return self._json({'removed': removed, 'errors': errors})
+        if path == '/api/hide':
+            removed = lib.hide_tracks(body.get('ids') or [])
+            return self._json({'removed': removed})
+        if path == '/api/unhide':
+            hidden = lib.unhide_files(body.get('paths') or [])
+            lib.scan()
+            return self._json({'hidden_files': hidden, 'status': lib.status})
+        if path == '/api/trash-hidden':
+            removed, errors = lib.trash_hidden(body.get('paths') or [])
             return self._json({'removed': removed, 'errors': errors})
         if path in ('/api/organize/preview', '/api/organize/apply'):
             return self.organize(body, apply=path.endswith('apply'))

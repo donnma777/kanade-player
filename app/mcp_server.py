@@ -20,7 +20,17 @@ import unicodedata
 import urllib.error
 import urllib.request
 
-BASE_URL = os.environ.get('MP_URL', 'http://127.0.0.1:8765')   # 確かめ用に変えられる
+def _base_url():
+    if os.environ.get('MP_URL'):   # 確かめ用・別の PC から使うとき
+        return os.environ['MP_URL']
+    try:
+        import portconf   # 設定でポートを変えていれば、そのポート
+        return f'http://127.0.0.1:{portconf.read()}'
+    except Exception:
+        return 'http://127.0.0.1:8765'
+
+
+BASE_URL = _base_url()
 PROTOCOL = '2025-06-18'
 FIELDS = ['title', 'artist', 'album', 'albumartist', 'track', 'tracktotal', 'disc', 'disctotal', 'year', 'genre',
           'composer', 'lyricist', 'comment', 'grouping', 'bpm', 'copyright', 'publisher', 'originalartist',

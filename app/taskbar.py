@@ -11,6 +11,16 @@ ICON_DIR = os.path.join(os.path.dirname(BASE), 'data', 'taskbar')   # 一番上�
 user32 = ctypes.windll.user32
 ole32 = ctypes.windll.ole32
 comctl32 = ctypes.windll.comctl32
+gdi32 = ctypes.windll.gdi32
+dwmapi = ctypes.windll.dwmapi
+
+# タスクバーのサムネイル（マウスを乗せたときの小さい画面）を自分で描く：ジャケット・曲名・アーティスト
+WM_DWMSENDICONICTHUMBNAIL, WM_DWMSENDICONICLIVEPREVIEWBITMAP = 0x0323, 0x0326
+DWMWA_FORCE_ICONIC_REPRESENTATION, DWMWA_HAS_ICONIC_BITMAP = 7, 10
+gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+dwmapi.DwmSetIconicThumbnail.argtypes = [wintypes.HWND, wintypes.HBITMAP, wintypes.DWORD]
+dwmapi.DwmSetIconicLivePreviewBitmap.argtypes = [wintypes.HWND, wintypes.HBITMAP, ctypes.c_void_p, wintypes.DWORD]
+FONT_DIR = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts')
 
 WM_COMMAND = 0x0111
 THBN_CLICKED = 0x1800
@@ -105,6 +115,26 @@ class ThumbBar:
         _alive.append(self)
         comctl32.SetWindowSubclass(hwnd, self._proc, 0x4D50, 0)
         self.add()
+        # サムネイルは自分で描く（画面の縮小ではなく、ジャケットと曲名）
+        self.info = {}
+        on = wintypes.BOOL(1)
+        for attr in (DWMWA_FORCE_ICONIC_REPRESENTATION, DWMWA_HAS_ICONIC_BITMAP):
+            dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd), attr, ctypes.byref(on), ctypes.sizeof(on))
+
+    def set_info(self, title='', artist='', album='', art=None):
+        """再生中の曲が変わったとき（art はジャケットの画像のバイト列）。次にマウスを乗せたときに描き直す"""
+        self.info = {'title': title, 'artist': artist, 'album': album, 'art': art}
+        dwmapi.DwmInvalidateIconicBitmaps(wintypes.HWND(self.hwnd))
+
+    def _send_bitmap(self, w, h, live):
+        hbmp = _hbitmap(render_card(self.info, w, h, big=live))
+        try:
+            if live:
+                dwmapi.DwmSetIconicLivePreviewBitmap(wintypes.HWND(self.hwnd), hbmp, None, 0)
+            else:
+                dwmapi.DwmSetIconicThumbnail(wintypes.HWND(self.hwnd), hbmp, 0)
+        finally:
+            gdi32.DeleteObject(hbmp)
 
     def _create(self):
         p = ctypes.c_void_p()
@@ -154,6 +184,14 @@ class ThumbBar:
                 if cmd:
                     self.on_click(cmd)
                     return 0
+            elif msg == WM_DWMSENDICONICTHUMBNAIL:
+                self._send_bitmap((lp >> 16) & 0xFFFF, lp & 0xFFFF, False)   # 上の 16 ビットが幅、下が高さ（いちばん大きい大きさ）
+                return 0
+            elif msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP:
+                r = wintypes.RECT()
+                user32.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(r))
+                self._send_bitmap(max(r.right, 320), max(r.bottom, 200), True)
+                return 0
             elif msg == self.msg_created:
                 # エクスプローラーが起動し直したら、ボタンを付け直す
                 self.added = False
@@ -161,3 +199,119 @@ class ThumbBar:
         except Exception as e:
             print('タスクバーのボタン:', e)
         return comctl32.DefSubclassProc(hwnd, msg, wp, lp)
+
+
+# ---------- サムネイルの絵 ----------
+
+def _font(size, bold=False):
+    from PIL import ImageFont
+    for name in (('YuGothB.ttc', 'meiryob.ttc') if bold else ('YuGothM.ttc', 'meiryo.ttc')) + ('segoeui.ttf',):
+        p = os.path.join(FONT_DIR, name)
+        if os.path.isfile(p):
+            try:
+                return ImageFont.truetype(p, size)
+            except OSError:
+                pass
+    return ImageFont.load_default()
+
+
+def _fit(draw, text, font, width):
+    """幅に収まらなければ「…」で切る"""
+    if draw.textlength(text, font=font) <= width:
+        return text
+    while text and draw.textlength(text + '…', font=font) > width:
+        text = text[:-1]
+    return text + '…'
+
+
+def render_card(info, w, h, big=False):
+    """ジャケット（左）と曲名・アーティスト・アルバム（右）。曲がなければアイコンと「Kanade」"""
+    import io
+    from PIL import Image, ImageDraw
+    w, h = max(int(w), 60), max(int(h), 40)
+    im = Image.new('RGB', (w, h), (18, 19, 24))
+    d = ImageDraw.Draw(im)
+    pad = max(6, h // 14)
+    side = h - pad * 2
+    art = None
+    if info.get('art'):
+        try:
+            art = Image.open(io.BytesIO(info['art'])).convert('RGB')
+        except Exception:
+            art = None
+    if art is None:
+        try:
+            art = Image.open(os.path.join(BASE, 'static', 'icon.png')).convert('RGB')
+        except Exception:
+            art = None
+    if big:   # のぞき見（大きいプレビュー）：真ん中にジャケット、下に文字
+        side = min(int(h * 0.62), int(w * 0.6))
+        x0, y0 = (w - side) // 2, int(h * 0.08)
+        if art:
+            im.paste(art.resize((side, side), Image.LANCZOS), (x0, y0))
+        lines = [(info.get('title') or 'Kanade', True, max(16, h // 18)), (info.get('artist') or '', False, max(12, h // 26)),
+                 (info.get('album') or '', False, max(11, h // 30))]
+        y = y0 + side + max(8, h // 40)
+        for text, bold, size in lines:
+            if not text:
+                continue
+            f = _font(size, bold)
+            t = _fit(d, text, f, w - pad * 4)
+            d.text(((w - d.textlength(t, font=f)) / 2, y), t, font=f, fill=(240, 240, 245) if bold else (165, 170, 185))
+            y += size + max(4, size // 3)
+        return im
+    if art:
+        im.paste(art.resize((side, side), Image.LANCZOS), (pad, pad))
+    x = pad * 2 + side
+    tw = w - x - pad
+    if tw < 30:   # 細すぎるときはジャケットだけ
+        return im
+    title = info.get('title') or 'Kanade'
+    sub = [s for s in (info.get('artist'), info.get('album')) if s]
+    ts, ss = max(11, h // 7), max(9, h // 10)
+    ft, fs = _font(ts, True), _font(ss)
+    # 曲名は 2 行まで（長い曲名を折り返す）
+    rows, rest = [], title
+    for _ in range(2):
+        if not rest:
+            break
+        if d.textlength(rest, font=ft) <= tw or len(rows) == 1:
+            rows.append(_fit(d, rest, ft, tw))
+            rest = ''
+            break
+        n = len(rest)
+        while n > 1 and d.textlength(rest[:n], font=ft) > tw:
+            n -= 1
+        sp = rest.rfind(' ', 0, n + 1)   # 英語などは、単語の途中で切らない（空白で折り返す）
+        if sp > n // 3:
+            n = sp
+        rows.append(rest[:n].rstrip())
+        rest = rest[n:].lstrip()
+    block = len(rows) * (ts + 3) + len(sub) * (ss + 3)
+    y = max(pad, (h - block) // 2)
+    for r in rows:
+        d.text((x, y), r, font=ft, fill=(240, 240, 245))
+        y += ts + 3
+    for s in sub:
+        d.text((x, y), _fit(d, s, fs, tw), font=fs, fill=(165, 170, 185))
+        y += ss + 3
+    return im
+
+
+class _BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [('biSize', wintypes.DWORD), ('biWidth', ctypes.c_long), ('biHeight', ctypes.c_long), ('biPlanes', wintypes.WORD),
+                ('biBitCount', wintypes.WORD), ('biCompression', wintypes.DWORD), ('biSizeImage', wintypes.DWORD),
+                ('biXPelsPerMeter', ctypes.c_long), ('biYPelsPerMeter', ctypes.c_long), ('biClrUsed', wintypes.DWORD),
+                ('biClrImportant', wintypes.DWORD)]
+
+
+def _hbitmap(im):
+    """Pillow の画像 → 32 ビットの HBITMAP（上から下へ。不透明）"""
+    im = im.convert('RGBA')
+    w, h = im.size
+    bi = _BITMAPINFOHEADER(ctypes.sizeof(_BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+    bits = ctypes.c_void_p()
+    hbmp = gdi32.CreateDIBSection(None, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0)
+    data = im.tobytes('raw', 'BGRA')
+    ctypes.memmove(bits, data, len(data))
+    return hbmp

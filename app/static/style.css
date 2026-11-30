@@ -218,6 +218,11 @@ label.field input, label.field select { font-size: 13px; }
 .mcp-copy { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
 .mcp-copy code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--bg3); border-radius: 6px; padding: 5px 8px; font-size: 12px; user-select: all; }
 .mcp-manual code { display: block; white-space: pre; background: var(--bg3); border-radius: 6px; padding: 8px; margin-top: 6px; font-size: 11px; overflow-x: auto; }
+.mcp-chatgpt { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.mcp-chatgpt summary { cursor: pointer; font-weight: 600; }
+.mcp-chatgpt-body { padding-top: 8px; }
+.mcp-chatgpt ol { padding-left: 22px; }
+.mcp-chatgpt li { margin: 5px 0; }
 /* AI からの変更案 */
 .ai-btn { font-size: 12px; font-weight: 800; letter-spacing: .04em; color: var(--accent); border: 1px solid #7c9cff66; border-radius: 6px; padding: 3px 8px; }
 #aiDlg { width: min(900px, 96vw); max-height: 88vh; }
@@ -916,3 +921,115 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .about-links a:hover { border-color: var(--accent); }
 .about-links a b::after { content: ' ↗'; color: var(--muted); font-weight: 400; }
 .about-links small { color: var(--muted); font-size: 11px; }
+
+/* タグの候補（独立のタブ）：試しに入れる・項目ごとに選ぶ */
+.sugg-q { font-size: 12px; margin-bottom: 8px; }
+#sugg .cand { display: block; padding: 0; }
+#sugg .cand-head { display: flex; gap: 10px; padding: 8px; cursor: pointer; }
+#sugg .cand.using { border-color: var(--accent); }
+#sugg .cand.open { outline: 1px solid var(--accent); }
+#sugg .cand .usedn { color: var(--accent); font-weight: 600; font-size: 12px; }
+#sugg .cand .chev { font-size: 10px; color: var(--muted); white-space: nowrap; }
+#sugg .cand-detail { padding: 4px 10px 10px; border-top: 1px solid var(--line); }
+#sugg .cand-detail table, #trialSum table { border-collapse: collapse; width: 100%; font-size: 12px; }
+#sugg .cand-detail th, #trialSum th { text-align: left; font-weight: 400; color: var(--muted); padding: 3px 8px 3px 0; white-space: nowrap; width: 1%; }
+#sugg .cand-detail td, #trialSum td { padding: 3px 4px; word-break: break-all; vertical-align: middle; }
+#sugg .cand-detail td:last-child { text-align: right; width: 1%; white-space: nowrap; }
+#sugg .cand-detail tr.on td:nth-child(2) { color: var(--accent); font-weight: 600; }
+#sugg .cand-detail button.on, #sugg .cand-detail button.on:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+#sugg .cand-detail img, #trialSum img { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; display: block; }
+#trialSum { position: sticky; top: 0; z-index: 2; background: var(--bg2, var(--bg)); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+#trialSum .trial-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+#trialSum .trial-title button { padding: 2px 10px; font-size: 12px; white-space: nowrap; }
+#trialSum .trial-note { font-size: 11px; margin-top: 4px; }
+.sugg-top { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 4px 0 10px; font-size: 12px; }
+#trialSum tr + tr th, #trialSum tr + tr td { border-top: 1px solid var(--line); }
+#trialSum th { vertical-align: top; padding-top: 5px; }
+#trialSum td:last-child { width: 1%; }
+#trialSum .cvs { display: flex; align-items: center; gap: 6px; }
+#trialSum .old { color: var(--muted); text-decoration: line-through; }
+#trialSum .old.empty { text-decoration: none; }
+#trialSum .new { font-weight: 600; }
+#trialSum .from { color: var(--muted); font-size: 11px; }
+#trialSum button.x { padding: 0 6px; }
+.tag-form label.trial::after { content: attr(data-was); display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+/* アーティストの画面の名義 */
+.alias-line { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.alias-line span { padding: 1px 8px; border-radius: 10px; background: var(--bg3); }
+.alias-line span.cur { background: var(--accent); color: #fff; }
+.alias-line a { color: var(--accent); margin-left: 4px; }
+.alias-dlg { width: min(460px, 92vw); }
+.alias-dlg h3 { margin: 0 0 10px; }
+.alias-lb { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); margin: 8px 0 6px; }
+.alias-lb input { font-size: 14px; }
+.alias-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; margin-bottom: 8px; }
+.alias-chips .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 14px; background: var(--bg3); font-size: 13px; }
+.alias-chips .chip button { padding: 0 6px; border: 0; background: transparent; color: var(--muted); }
+.alias-dlg .row input { flex: 1; }
+.alias-dlg .sp { flex: 1; }
+
+/* 名義：代表名・名前・名義 */
+.alias-line span.nm { background: transparent; border: 1px solid var(--line); }
+.alias-line span.disp { font-weight: 600; }
+.alias-lb .muted { font-size: 11px; }
+.al-bulk { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+.al-bulk textarea { width: 100%; box-sizing: border-box; font-family: Consolas, monospace; font-size: 12px; }
+.al-bulk .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.al-bulk .sp, .org-actions .sp { flex: 1; }
+#alQ { width: 200px; }
+.al-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+.al-table th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.al-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.al-table td:nth-child(4), .al-table td:last-child { width: 1%; white-space: nowrap; }
+.al-table span.disp, .al-table span.al { display: inline-block; padding: 1px 8px; margin: 1px 4px 1px 0; border-radius: 10px; background: var(--bg3); }
+.al-table span.disp { font-weight: 600; }
+
+.al-view { margin: 10px 0 4px; display: inline-flex; }
+.al-view .cnt { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.al-h { margin: 16px 0 0; font-size: 13px; }
+.al-table.loose td:last-child { display: flex; gap: 6px; align-items: center; justify-content: flex-end; width: auto; }
+.al-table.loose select { font-size: 12px; max-width: 180px; }
+.al-table a { color: var(--text); }
+.al-table a:hover { color: var(--accent); }
+
+/* アーティストなどのページ：アルバム／曲の切り替え、開いたアルバムの「○○の曲だけ」 */
+.dhead .btns .seg.gview { display: inline-flex; margin-left: 8px; }
+.alb-pf { margin-top: 6px; }
+.alb-pf .pl-chip button { margin-left: 6px; }
+
+/* 名義：参加（ユニット・合作） */
+.alias-line.units { color: var(--muted); }
+.alias-line.units span { background: transparent; border: 1px dashed var(--line); }
+.alias-line .check.sm { font-size: 12px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+.al-table span.unit { background: transparent; border: 1px dashed var(--line); }
+.alias-chips .chip button[data-mv] { color: var(--accent); }
+
+/* 名義の切り替え（押すとその名義だけ）・合作の切り替え */
+.alias-line .nmchip { padding: 1px 8px; border-radius: 10px; background: var(--bg3); border: 1px solid transparent; font-size: 12px; color: var(--text); cursor: pointer; }
+.alias-line .nmchip.disp { font-weight: 600; }
+.alias-line .nmchip:hover { border-color: var(--accent); }
+.alias-line .nmchip.cur { background: var(--accent); color: #fff; }
+.alias-line .nmchip.all { background: transparent; border-color: var(--line); color: var(--accent); }
+.dhead .btns .collab-btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* 名義の編集：項目ごと ⇄ JSON */
+.alias-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.alias-top h3 { margin: 0; }
+#aliasJson { width: 100%; box-sizing: border-box; font-family: Consolas, monospace; font-size: 12px; }
+
+.alias-top-r { display: inline-flex; align-items: center; gap: 8px; }
+
+/* アーティスト一覧の切り替え（アルバムアーティスト・曲のアーティスト…）はスクロールしても上に残す。「A」などの見出しはその下に止める */
+.g-toggle { position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 10px 20px 8px; }
+.g-toggle + .glist .gsep { top: 46px; }
+
+/* アンインストールの画面：長い場所は折り返す */
+#uninstPlan code { word-break: break-all; }
+#uninstPlan ul { margin: 4px 0; padding-left: 20px; word-break: break-all; }
+
+/* 左のメニューで隠した項目・プレイリスト */
+.user-hidden { display: none !important; }
+.nav-opts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+#plNav .pl-hidden-note { font-size: 11px; color: var(--muted); background: transparent; border: 0; padding: 4px 12px; text-align: left; cursor: pointer; }
+#plNav .pl-hidden-note:hover { color: var(--accent); }
