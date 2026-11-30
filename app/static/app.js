@@ -103,7 +103,7 @@ const albumKey = t => aArtist(t) + '\u0000' + (t.album || '');
 // ジャケット：embed＝曲に埋め込み、folder＝フォルダの画像（cover.jpg など）
 const artUrl = (t, src, kind = 'thumb') => `/${kind}/${t.id}?src=${src}&v=${src === 'folder' ? t.fc_mtime : t.mtime}`;
 // 曲のジャケット：その曲の埋め込み → フォルダの画像
-const trackArt = (t, kind = 'thumb') => (!t ? null : t.has_cover ? artUrl(t, 'embed', kind) : t.folder_cover ? artUrl(t, 'folder', kind) : null);
+const trackArt = (t, kind = 'thumb') => (!t ? null : t.isVideo ? (t.art || null) : t.has_cover ? artUrl(t, 'embed', kind) : t.folder_cover ? artUrl(t, 'folder', kind) : null);
 // アルバムのジャケット：フォルダの画像 → 曲の埋め込み
 function albumArt(tracks, kind = 'thumb') {
   const f = tracks.find(t => t.folder_cover);
@@ -2600,25 +2600,32 @@ function shuffleRest() {
 
 // キャスト中は、音はテレビなどの機器から出る。操作はここで機器へ送り分ける
 const casting = () => !!S.cast;
-const curTime = () => (casting() ? S.castSt.time || 0 : audio.currentTime || 0);
-const curDur = () => (casting() ? S.castSt.duration || S.byId.get(S.queue[S.qi])?.duration || 0 : audio.duration || 0);
-const isPlaying = () => (casting() ? ['PLAYING', 'BUFFERING'].includes(S.castSt.state) : !audio.paused);
+// キューには曲と MV（id が 'v:…'）が入る。MV のときは動画で鳴らし、再生バーの操作も動画へ
+const curItem = () => S.byId.get(S.queue[S.qi]);
+const onVideo = () => !!curItem()?.isVideo;
+const med = () => (onVideo() ? $('#videoEl') : audio);
+const castOn = () => casting() && !onVideo();
+const curTime = () => (castOn() ? S.castSt.time || 0 : med().currentTime || 0);
+const curDur = () => (castOn() ? S.castSt.duration || curItem()?.duration || 0 : med().duration || 0);
+const isPlaying = () => (castOn() ? ['PLAYING', 'BUFFERING'].includes(S.castSt.state) : !med().paused);
 const castCtl = (action, value) => api('/api/cast/control', { action, value }).then(st => { S.castSt = st; }).catch(e => toast(e.message, true));
 
 function doPlay() {
-  if (!casting()) return audio.play();
+  if (!castOn()) return med().play();
   if (S.castSt.state === 'IDLE') playCurrent(true, S.castSt.time || 0);
   else castCtl('PLAY');
 }
-function doPause() { casting() ? castCtl('PAUSE') : audio.pause(); }
+function doPause() { castOn() ? castCtl('PAUSE') : med().pause(); }
 function seekTo(sec) {
-  if (casting()) { S.castSt.time = sec; castCtl('SEEK', sec); onProgress(sec, curDur()); }
-  else audio.currentTime = sec;
+  if (castOn()) { S.castSt.time = sec; castCtl('SEEK', sec); onProgress(sec, curDur()); }
+  else med().currentTime = sec;
 }
 
 function playCurrent(autoplay = true, startAt = 0) {
   const t = S.byId.get(S.queue[S.qi]);
   if (!t) return;
+  if (t.isVideo) { playVideoItem(t, autoplay, startAt); return; }
+  hideVideo();   // 曲に移ったら、動画は閉じる
   S.counted = false;
   S.playSeq = (S.playSeq || 0) + 1;
   if (!startAt && t.start_time) startAt = t.start_time;  // 曲ごとの開始時刻
@@ -2661,12 +2668,12 @@ function stepIndex(from) {
 function next(auto = false) {
   if (!S.queue.length) return;
   if (auto && S.repeat === 'one') {
-    if (casting()) playCurrent(true);
-    else { audio.currentTime = S.byId.get(S.queue[S.qi])?.start_time || 0; audio.play(); }
+    if (castOn()) playCurrent(true);
+    else { med().currentTime = curItem()?.start_time || 0; med().play(); }
     return;
   }
   const i = stepIndex(S.qi);
-  if (i < 0) { if (!auto) toast('キューの最後の曲です'); else { audio.pause(); setPlayingUI(false); } return; }
+  if (i < 0) { if (!auto) toast('キューの最後の曲です'); else { med().pause(); setPlayingUI(false); } return; }
   S.qi = i;
   playCurrent(true);
 }
@@ -2678,13 +2685,13 @@ function prev() {
 }
 
 function stop() {
-  if (casting()) { castCtl('PAUSE'); seekTo(0); return; }
-  audio.pause();
-  if (audio.src) audio.currentTime = 0;
+  if (castOn()) { castCtl('PAUSE'); seekTo(0); return; }
+  med().pause();
+  if (med().src) med().currentTime = 0;
 }
 
 function togglePlay() {
-  if (!audio.src && !casting() || S.qi < 0) {
+  if (!med().src && !casting() || S.qi < 0) {
     const ids = selectedIds();
     if (ids.length) playQueue(ids, 0);
     else if (S.visible.length) playQueue(S.visible, 0);
@@ -2772,6 +2779,7 @@ function restoreState() {
 function setVolume() {
   const v = +$('#volume').value / 100;
   audio.volume = v * v;
+  $('#videoEl').volume = v * v;
 }
 
 let seeking = false;
@@ -2784,7 +2792,7 @@ function onProgress(cur, d) {
   }
   $('#tDur').textContent = fmt(d);
   const t = S.byId.get(S.queue[S.qi]);
-  if (t && !S.counted && d > 0 && cur > Math.min(d * 0.5, 240)) {
+  if (t && !t.isVideo && !S.counted && d > 0 && cur > Math.min(d * 0.5, 240)) {
     S.counted = true;
     t.play_count = (t.play_count || 0) + 1;
     t.last_played = Date.now() / 1000;
@@ -3732,7 +3740,7 @@ async function getLyrics(t) {
 
 async function ensureLyrics() {
   const t = S.byId.get(S.queue[S.qi]);
-  if (!t || !lyricsWanted() || (S.lyr && S.lyr.tid === t.id)) { refreshLyricsUI(); return; }
+  if (!t || t.isVideo || !lyricsWanted() || (S.lyr && S.lyr.tid === t.id)) { refreshLyricsUI(); return; }
   S.lyr = { tid: t.id, loading: true };
   const { text } = await getLyrics(t);
   if (S.lyr?.tid !== t.id) return;
@@ -3810,7 +3818,7 @@ function renderQueueInto(el) {
     const cls = i === S.qi ? ' cur' : i < S.qi ? ' done' : '';
     return `<div class="qitem${cls}" data-i="${i}">
       <span class="qn">${i === S.qi ? '♪' : i + 1}</span>
-      <div class="qi"><div>${esc(tTitle(t))}</div><div class="a">${esc(tArtist(t))}</div></div>
+      <div class="qi"><div>${t.isVideo ? '<span class="q-mv" title="ミュージックビデオ">MV</span>' : ''}${esc(tTitle(t))}</div><div class="a">${esc(tArtist(t))}</div></div>
       <span class="muted">${fmt(t.duration)}</span>
       ${i === S.qi ? '' : '<button class="ghost" data-rm title="キューから外す">✕</button>'}</div>`;
   };
@@ -5154,6 +5162,7 @@ async function loadVideos(fresh = false) {
   try {
     const r = await api('/api/videos' + (fresh ? '?fresh=1' : ''));
     S.videos = r.videos;
+    for (const v of r.videos) S.byId.set('v:' + v.id, videoItem(v));   // キューに入れられるように
     // 曲 → MV（いくつかあれば、いちばんの MV を先に。あとは名前順）
     S.videosByTrack = new Map();
     for (const v of r.videos) if (v.track_id) (S.videosByTrack.get(v.track_id) || S.videosByTrack.set(v.track_id, []).get(v.track_id)).push(v);
@@ -5222,7 +5231,7 @@ function showVideos(c) {
     if (!card) return;
     const song = e.target.closest('.vsong[data-song]');
     if (song) { revealInSongs(+song.dataset.song); return; }
-    openVideo(card.dataset.v);
+    playQueue(S.vlist.map(x => 'v:' + x.id), +card.dataset.i);
   };
   grid.oncontextmenu = e => {
     const card = e.target.closest('.vcard');
@@ -5231,6 +5240,8 @@ function showVideos(c) {
     const v = S.videos.find(x => x.id === card.dataset.v);
     showMenu(e.clientX, e.clientY, [
       { label: '再生', fn: () => openVideo(v.id) },
+      { label: '次に再生', fn: () => addToQueue(['v:' + v.id], true) },
+      { label: 'キューに追加', fn: () => addToQueue(['v:' + v.id], false) },
       ...(S.byId.get(v.track_id) ? [{ label: '曲として再生', fn: () => playQueue([v.track_id], 0) },
         ...((S.videosByTrack.get(v.track_id) || []).length > 1 ? [{ label: v.primary ? '✓ この曲のいちばんの MV' : 'この曲のいちばんの MV にする', disabled: v.primary,
           fn: async () => { try { await api('/api/videos/primary', { track_id: v.track_id, id: v.id }); toast('いちばんの MV にしました'); await loadVideos(true); } catch (er) { toast(er.message, true); } } }] : []),
@@ -5247,23 +5258,64 @@ function showVideos(c) {
     ]);
   };
 }
-function openVideo(id) {
-  const v = S.videos.find(x => x.id === id);
-  if (!v) return;
-  if (isPlaying()) doPause();   // 曲は止める（動画の音と重ならないように）
+// MV を曲と同じ形に（キュー・再生バー・Windows のメディア表示で使う）
+function videoItem(v) {
   const t = S.byId.get(v.track_id);
-  $('#videoTitle').textContent = v.tags?.title || (t ? tTitle(t) : v.name);
-  $('#videoSub').textContent = ' ' + (v.tags?.artist || (t ? tArtist(t) : basename(v.folder)));
-  $('#videoSong').hidden = !t;
-  $('#videoSong').onclick = () => { closeVideo(); playQueue([t.id], 0); };
+  return { id: 'v:' + v.id, isVideo: true, vid: v.id, title: vLabel(v), artist: vArtist(v), album: 'ミュージックビデオ',
+    duration: S.byId.get('v:' + v.id)?.duration || v.duration || 0, file: v.name, track_id: v.track_id || null,
+    art: v.tags?.has_cover ? `/video-cover/${v.id}?m=${v.mtime}` : (t ? trackArt(t) : null) };
+}
+// MV を今すぐ再生（キューの今の位置のうしろに差し込む）
+function openVideo(id) {
+  const key = 'v:' + id;
+  if (!S.byId.has(key)) return;
+  if (S.qi < 0 || !S.queue.length) { S.queue = [key]; S.qi = 0; }
+  else if (S.queue[S.qi] !== key) { S.queue.splice(S.qi + 1, 0, key); S.qi++; }
+  playCurrent(true);
+}
+// キューの今のものが MV のとき
+function playVideoItem(t, autoplay = true, startAt = 0) {
+  const v = S.videos.find(x => x.id === t.vid);
+  if (!v) { toast('この MV が見つかりません（場所が変わったかもしれません）', true); return; }
+  if (casting()) toast('キャスト中ですが、MV はこのパソコンで流します');
+  audio.pause(); audio.removeAttribute('src'); audio.load();
+  S.counted = false;
+  S.playSeq = (S.playSeq || 0) + 1;
+  const tr = S.byId.get(v.track_id);
+  $('#videoTitle').textContent = v.tags?.title || (tr ? tTitle(tr) : v.name);
+  $('#videoSub').textContent = ' ' + (v.tags?.artist || (tr ? tArtist(tr) : basename(v.folder)));
+  $('#videoSong').hidden = !tr;
+  $('#videoSong').onclick = () => { S.queue.splice(S.qi + 1, 0, tr.id); S.qi++; playCurrent(true); };
   const el = $('#videoEl');
-  el.src = `/video/${v.id}`;
-  el.volume = Math.pow(+$('#volume').value / 100, 2);
+  if (el.getAttribute('src') !== `/video/${v.id}`) el.src = `/video/${v.id}`;
+  setVolume();
   if (PB.sinkId && el.setSinkId) el.setSinkId(PB.sinkId).catch(() => {});
+  if (startAt) el.addEventListener('loadedmetadata', () => { el.currentTime = startAt; }, { once: true });
   $('#videoView').hidden = false;
   setVideoMini(localStorage.getItem('mp.videoMini') === '1');   // 前に小さくして見ていたら小さいまま
   $('#videoPip').hidden = !(document.pictureInPictureEnabled && el.requestPictureInPicture);
-  el.play().catch(() => {});
+  if (autoplay) el.play().catch(() => {});
+  updateNow();
+  drawRows();
+  if (S.panel === 'queue') renderPanel();
+  if (S.view === 'nowplaying') render();
+  saveState();
+}
+// 曲に移ったとき・閉じたとき：動画を止めてしまう
+function hideVideo() {
+  const el = $('#videoEl');
+  if (!el.getAttribute('src') && $('#videoView').hidden) return;
+  el.pause(); el.removeAttribute('src'); el.load();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+  $('#videoView').hidden = true;
+}
+// ✕：画面を閉じる（キューの今の MV は止まったまま。▶ でまた開く）
+function closeVideo() {
+  $('#videoEl').pause();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+  $('#videoView').hidden = true;
 }
 // 小さくする：右下の小窓にして、ほかの操作をできるようにする（つまんで動かせる・角で大きさを変えられる）
 function setVideoMini(on) {
@@ -5294,13 +5346,15 @@ $('#videoView .video-bar').addEventListener('mousedown', e => {
 });
 // 曲を再生したら、流れている動画は一時停止（音が重ならないように）
 audio.addEventListener('play', () => { const v = $('#videoEl'); if (!$('#videoView').hidden && !v.paused) v.pause(); });
-function closeVideo() {
-  const el = $('#videoEl');
-  el.pause(); el.removeAttribute('src'); el.load();
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
-  $('#videoView').hidden = true;
-}
+// 動画の進み具合を、再生バーへ（曲と同じ）
+(() => {
+  const ve = $('#videoEl');
+  ve.addEventListener('timeupdate', () => { if (onVideo()) onProgress(ve.currentTime, ve.duration || 0); });
+  ve.addEventListener('durationchange', () => { if (!onVideo()) return; $('#tDur').textContent = fmt(ve.duration); const it = curItem(); if (it && ve.duration) it.duration = ve.duration; });
+  ve.addEventListener('play', () => { if (onVideo()) { setPlayingUI(true); $('#videoView').hidden = false; } });
+  ve.addEventListener('pause', () => { if (onVideo()) { setPlayingUI(false); saveState(); } });
+  ve.addEventListener('ended', () => { if (onVideo() && !sleepAfterTrack()) next(true); });
+})();
 $('#videoClose').onclick = closeVideo;
 
 // ミュージックビデオのタグ（MP4・M4V・MOV）。表示はタグがあればタグ、なければファイル名

@@ -898,3 +898,4 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .video-view.mini .video-bar b { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .video-view.mini #videoSub, .video-view.mini #videoSong { display: none; }
 .video-view.mini .video-bar button { padding: 3px 7px; font-size: 12px; }
+.q-mv { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 5px; margin-right: 5px; border-radius: 4px; background: var(--accent); color: #fff; vertical-align: 1px; }
