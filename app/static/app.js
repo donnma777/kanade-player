@@ -359,7 +359,7 @@ async function loadTracks() {
 // 左の「整理」の件数：片付けの候補＋タグが足りない曲
 let cleanupN = 0;
 function updateOrgBadge() {
-  const n = (cleanupN + S.tracks.filter(isUntagged).length) || '';
+  const n = (cleanupN + S.tracks.filter(isUntagged).length + aiPendingCount()) || '';
   $('#orgTabCnt').textContent = n;
 }
 function updateUntagged() { updateOrgBadge(); }
@@ -463,6 +463,9 @@ function updateChrome() {
   $('#btnBack').hidden = !S.history.length || localStorage.getItem('mp.showBack') !== '1';   // 戻るボタンは設定で出す
   $$('#nav button').forEach(b => b.classList.toggle('on', lib || mv ? b.dataset.nav === 'library' : b.dataset.nav === S.view));
   $('#btnSettings').classList.toggle('on', S.view === 'organize');
+  // 整理を開いているあいだは、左を設定と同じメニューに
+  document.body.classList.toggle('org-mode', S.view === 'organize');
+  $('#setSide').hidden = S.view !== 'organize';
   $$('#plNav button').forEach(b => b.classList.toggle('on', S.view === 'playlist' && +b.dataset.pl === S.arg));
   $('#vtabs').hidden = !lib && !mv;
   $$('#libSub button').forEach(b => b.classList.toggle('on', mv ? b.dataset.tab === 'videos' : lib && b.dataset.tab === S.tab));
@@ -2356,14 +2359,28 @@ async function loadAiProposals() {
   $('#aiCount').textContent = pending.length ? sum(pending, p => p.changes.length) : '';
   $('#aiCount2').textContent = $('#aiCount').textContent;
   $('#aiTabCnt').textContent = $('#aiCount').textContent;
-  if ($('#aiDlg').open) renderAiList();
+  $('#aiSideCnt').textContent = $('#aiCount').textContent;
+  updateOrgBadge();
+  if ($('#aiDlg').open || $('#orgAiList')) renderAiList();
+}
+function aiPendingCount() { return sum((S.aiProps || []).filter(p => p.status === 'pending'), p => p.changes.length); }
+// 整理の「AI の変更案」：ダイアログと同じ一覧をここにも出す
+function orgAi(body) {
+  S.mode = 'org';
+  body.innerHTML = `<div class="org-pad"><p class="org-lead">AI（Claude など）が MCP から送ってきたタグの変更案です。チェックした曲だけ、ファイルのタグに保存します。AI につなぐのは設定の「AI 連携」から。</p>
+    <div class="org-actions"><label class="check"><input type="checkbox" id="orgAiDone" ${S.aiShowDone ? 'checked' : ''}> 済んだものも見る</label></div>
+    <div id="orgAiList" class="ai-list"></div></div>`;
+  $('#orgAiDone').onchange = e => { S.aiShowDone = e.target.checked; $('#aiShowDone').checked = S.aiShowDone; renderAiList(); };
+  $('#orgAiList').onchange = aiOnChange;
+  $('#orgAiList').onclick = aiOnClick;
+  renderAiList();
 }
 function renderAiList() {
-  const showDone = $('#aiShowDone').checked;
+  const showDone = !!S.aiShowDone;
   const list = S.aiProps.filter(p => showDone || p.status === 'pending');
   const short = v => (v.length > 120 ? v.slice(0, 120) + '…' : v);
   const ST = { pending: '確認待ち', applied: '保存済み', partial: '一部を保存', rejected: '却下' };
-  $('#aiList').innerHTML = list.length ? list.map(p => `<div class="ai-prop" data-p="${p.id}">
+  const html = list.length ? list.map(p => `<div class="ai-prop" data-p="${p.id}">
     <div class="ai-head"><b>#${p.id}</b><span class="muted">${fmtDate(p.at, true)} · ${p.changes.length}曲 · ${ST[p.status] || p.status}</span>
       ${p.status === 'pending' ? `<span style="flex:1"></span><label class="check"><input type="checkbox" data-all checked> 全部</label>` : ''}</div>
     ${p.note ? `<div class="ai-note">${esc(p.note)}</div>` : ''}
@@ -2374,16 +2391,18 @@ function renderAiList() {
         ${d.from ? `<span class="from">${esc(short(d.from))}</span>` : '<i>（空）</i>'} → ${d.to ? `<span class="to">${esc(short(d.to))}</span>` : '<i>（消す）</i>'}</div>`).join('')}</td></tr>`).join('')}</table>
     ${p.status === 'pending' ? `<div class="row end"><button class="ghost" data-act="reject">却下</button><button class="primary" data-act="apply">チェックした曲を保存</button></div>` : ''}
   </div>`).join('') : `<div class="empty-msg">${showDone ? 'まだ変更案はありません。' : '確認待ちの変更案はありません。'}</div>`;
+  for (const el of [$('#aiList'), $('#orgAiList')]) if (el) el.innerHTML = html;   // ダイアログと整理の両方へ
 }
 $('#btnAi').onclick = async () => { $('#aiDlg').showModal(); await loadAiProposals(); renderAiList(); };
 $('#btnAiOpen').onclick = () => { $('#settings').close(); $('#btnAi').onclick(); };
 $('#aiClose').onclick = () => { $('#aiDlg').close(); loadAiProposals(); };
-$('#aiShowDone').onchange = renderAiList;
-$('#aiList').onchange = e => {
+$('#aiShowDone').onchange = e => { S.aiShowDone = e.target.checked; renderAiList(); };
+const aiOnChange = e => {
   const all = e.target.closest('[data-all]');
   if (all) e.target.closest('.ai-prop').querySelectorAll('[data-id]').forEach(c => { c.checked = all.checked; });
 };
-$('#aiList').onclick = async e => {
+$('#aiList').onchange = aiOnChange;
+const aiOnClick = async e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const box = b.closest('.ai-prop'), pid = +box.dataset.p;
@@ -2414,6 +2433,7 @@ $('#aiList').onclick = async e => {
   } catch (err) { toast('保存できませんでした: ' + err.message, true); }
   loadAiProposals();
 };
+$('#aiList').onclick = aiOnClick;
 loadAiProposals();
 
 // ---------- 形式の変換（右クリックの「形式を変換…」） ----------
@@ -4489,13 +4509,14 @@ const ORG_NOTES = {
   untagged: '曲名・アーティスト・アルバムが空の曲',
   rename: 'タグに合わせて、フォルダとファイルの名前を付け直す',
   backup: 'ライブラリを別のドライブなどへコピーしておく',
+  ai: 'AI（Claude など）が出したタグの変更案を、差分を見て承認する',
 };
 async function renderOrgCards() {
   const box = $('#orgCards');
   if (!ORG.problems) box.innerHTML = '<div class="muted">調べています…</div>';
   await loadOrganize();
   const counts = { cleanup: (ORG.problems || []).length, dupes: findDupes().length, variants: findVariants().length,
-    nocover: noCoverAlbums().length, untagged: S.tracks.filter(isUntagged).length };
+    nocover: noCoverAlbums().length, untagged: S.tracks.filter(isUntagged).length, ai: aiPendingCount() };
   box.innerHTML = ORG_TABS.map(([k, l]) => `<button class="org-card" data-org="${k}">
     <b>${l}${counts[k] != null ? `<span class="cnt${counts[k] ? ' warn' : ''}">${counts[k]}</span>` : ''}</b>
     <span class="muted">${ORG_NOTES[k] || ''}</span></button>`).join('');
@@ -4509,7 +4530,7 @@ async function renderOrgCards() {
 }
 const ORG_TABS = [
   ['cleanup', '片付け'], ['dupes', '重複かも'], ['variants', '表記ゆれ'],
-  ['nocover', 'ジャケットなし'], ['untagged', 'タグが足りない'], ['rename', 'ファイル名の整理'], ['backup', 'バックアップ'],
+  ['nocover', 'ジャケットなし'], ['untagged', 'タグが足りない'], ['ai', 'AI の変更案'], ['rename', 'ファイル名の整理'], ['backup', 'バックアップ'],
 ];
 const CLEAN_KINDS = [
   ['empty_dir', '空のフォルダ', '中に何も入っていません', true],
@@ -4603,7 +4624,7 @@ function showOrganize(c) {
   const counts = {
     cleanup: ORG.problems.length, dupes: findDupes().length, variants: findVariants().length,
     nocover: noCoverAlbums().length, untagged: S.tracks.filter(isUntagged).length,
-    rename: ORG.rename ? ORG.rename.items.length : null,
+    rename: ORG.rename ? ORG.rename.items.length : null, ai: aiPendingCount(),
   };
   c.innerHTML = `<div class="org">
     <div class="org-tabs">${ORG_TABS.map(([k, l]) => `<button data-o="${k}" class="${k === ORG.tab ? 'on' : ''}">${l}${counts[k] != null ? `<span class="cnt${counts[k] ? ' warn' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</div>
@@ -4617,7 +4638,7 @@ function showOrganize(c) {
     render();
   };
   const body = $('#orgBody');
-  ({ cleanup: orgCleanup, dupes: orgDupes, variants: orgVariants, nocover: orgNoCover, untagged: orgUntagged, rename: orgRename, backup: orgBackup })[ORG.tab](body);
+  ({ cleanup: orgCleanup, dupes: orgDupes, variants: orgVariants, nocover: orgNoCover, untagged: orgUntagged, ai: orgAi, rename: orgRename, backup: orgBackup })[ORG.tab](body);
 }
 
 function orgCleanup(body) {
@@ -5773,3 +5794,12 @@ matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyThem
 $('#showBack').onchange = e => { localStorage.setItem('mp.showBack', e.target.checked ? '1' : '0'); updateChrome(); };
 $('#btnOpenBrowser').onclick = () => api('/api/open-browser', {}).catch(e => toast(e.message, true));
 $('#btnCopyUrl').onclick = () => navigator.clipboard.writeText(location.origin + '/').then(() => toast('URL をコピーしました'));
+// 整理を開いているあいだの左のメニュー（設定と同じ）
+$('#setSide').onclick = e => {
+  const b = e.target.closest('[data-ss]');
+  if (!b) return;
+  const k = b.dataset.ss;
+  if (k === 'org') return;
+  if (k === 'close') { navigate(S.tab || 'albums'); return; }
+  openSettings(k);
+};

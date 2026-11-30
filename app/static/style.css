@@ -847,3 +847,12 @@ dialog code { background: var(--bg); border: 1px solid var(--line); border-radiu
 [data-theme="light"] #nav .subnav button.on, [data-theme="light"] #nav button.on, [data-theme="light"] #plNav button.on,
 [data-theme="light"] .vtabs button.on, [data-theme="light"] .queue-btn.on, [data-theme="light"] .org-tabs button.on { background: var(--sel); color: var(--accent2); font-weight: 600; }
 [data-theme="light"] .cast-btn.on, [data-theme="light"] .cast-btn:hover { background: var(--sel); color: var(--accent2); }
+/* 整理を開いているあいだの左のメニュー（設定と同じ並び） */
+.set-side { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; height: 100%; }
+.set-side[hidden] { display: none; }
+.set-side-title { font-size: 18px; font-weight: 700; margin: 4px 10px 12px; }
+.set-side button { text-align: left; padding: 9px 12px; font-size: 14px; border-radius: 8px; background: transparent; border-color: transparent; }
+.set-side button.on { background: var(--sel); }
+.set-side .set-side-close { margin-top: auto; text-align: center; }
+.set-side .cnt:not(:empty) { margin-left: 6px; border-radius: 9px; padding: 0 7px; font-size: 11px; background: #4a3a1c; color: #ffcf7a; }
+body.org-mode .side > :not(#setSide) { display: none !important; }
