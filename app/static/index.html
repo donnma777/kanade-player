@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kanade</title>
+<script>/* 画面の色（ちらつかないように、読み込む前に決める） */ (() => { const m = localStorage.getItem('mp.theme') || 'dark'; const light = m === 'light' || (m === 'system' && matchMedia('(prefers-color-scheme: light)').matches); document.documentElement.dataset.theme = light ? 'light' : 'dark'; })();</script>
 <link rel="icon" href="/static/icon.png">
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -46,7 +47,7 @@
         <button data-tab="folders">フォルダ</button>
         <button data-tab="videos" class="mv-tab" title="ミュージックビデオ">MV</button>
       </div>
-      <div class="search-box"><input id="search" type="search" placeholder="検索" title="曲名・アーティストなど。artist:… album:… year:… も使える（右のボタンで詳細検索）"><button id="btnAdvSearch" class="ghost" title="詳細検索（条件を選んで絞り込む）"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button></div>
+      <div class="search-box"><div id="searchTip" class="search-tip" hidden><b>書き方の例</b><span><code>夜 -ライブ</code> ライブを除く（頭に <code>-</code>）</span><span><code>artist:名前</code> <code>album:名前</code> 列を指定</span><span><code>year:2010-2015</code> <code>rating:4</code> 範囲・評価</span><span><code>hr</code> ハイレゾだけ　<code>a OR b</code> どちらか</span><span class="muted">右のボタンで「詳細検索」・くわしくは「?」</span></div><input id="search" type="search" placeholder="検索（-言葉 で除外）" title="曲名・アーティストなど。artist:… album:… year:… も使える（右のボタンで詳細検索）"><button id="btnAdvSearch" class="ghost" title="詳細検索（条件を選んで絞り込む）"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button></div>
       <button id="btnAi" class="ghost hdr-icon ai-btn" hidden title="AI からのタグの変更案（承認するまで保存されません）">AI<span class="badge" id="aiCount"></span></button>
       <button id="btnSettings" class="ghost hdr-icon" title="設定・整理（片付け・重複かも・表記ゆれ・タグが足りない曲・ファイル名の整理・バックアップ・再生・ライブラリのフォルダ・操作・AI 連携）">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -60,7 +61,7 @@
       <button data-act="tags">タグを編集</button>
       <span id="hint" class="hint"></span>
     </div>
-    <div id="content" class="content"></div>
+    <div class="content-wrap"><div id="content" class="content"></div><nav id="rail" class="rail" hidden aria-label="区切りへ飛ぶ"></nav></div>
     <div class="statusbar">
       <span id="status"></span>
       <button id="albSort" class="ghost sort-btn" hidden title="アルバムの並べ替え（空いているところの右クリックでも）"></button>
@@ -112,7 +113,7 @@
       <button id="btnLyr" class="ghost eq-btn" title="歌詞をバーに出す（時刻つきの歌詞のとき）">歌詞</button>
       <button id="btnEq" class="ghost eq-btn" title="イコライザー">EQ</button>
       <div class="vol-wrap" id="volWrap">
-        <button id="btnMute" class="ghost icon vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="19" height="19" id="volIcon"></svg></button>
+        <button id="btnMute" class="ghost icon vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="19" height="19" id="volIcon"></svg><span class="vol-level"><i id="volLevel"></i></span></button>
         <div class="vol-pop"><span id="volPct">80</span><input id="volume" type="range" min="0" max="100" value="80" title="音量"></div>
       </div>
     </div>
@@ -184,7 +185,7 @@
     <b>イコライザー</b>
     <label class="check"><input type="checkbox" id="eqOn"> 使う</label>
     <select id="eqPreset"></select>
-    <button id="eqReset" class="ghost">フラット</button>
+    <button id="eqReset" class="ghost" title="全部の帯を 0 dB に戻す">0 に戻す</button>
     <button id="eqClose" class="ghost" title="閉じる">✕</button>
   </div>
   <div class="eq" id="eqBands"></div>
@@ -230,7 +231,8 @@
   <section data-sec="ai" hidden>
     <h3>AI から操作する（MCP）</h3>
     <p class="muted">Claude などの AI から、曲を探す・タグを読む・タグの変更案を出す・再生・プレイリストを作る、ができるようになります。
-      タグは AI が直接書き換えず、右上の「AI」で差分を見て承認したものだけ保存されます。ファイルの削除・移動・整理は AI にはさせません。</p>
+      タグは AI が直接書き換えません。AI が出した<b>変更案</b>を、下のボタン（または右上の「AI」）で差分を見て、承認したものだけ保存します。ファイルの削除・移動・整理は AI にはさせません。</p>
+    <div class="row" style="margin:6px 0 0"><button id="btnAiOpen">AI からの変更案を見る<span class="badge" id="aiCount2"></span></button></div>
     <div id="mcpRows" class="mcp-rows"></div>
     <p class="muted" style="font-size:12px">登録したら、その AI を一度終了して開き直してください（Claude Desktop はタスクトレイのアイコンを右クリック →「終了」）。
       使うときはこのアプリを開いておいてください。</p>
@@ -242,6 +244,17 @@
   </section>
 
   <section data-sec="ops" hidden>
+    <h3>画面の色</h3>
+    <div class="row" style="margin-top:0"><select id="themeSel"><option value="dark">ダーク</option><option value="light">ライト</option><option value="system">Windows の設定に合わせる</option></select></div>
+    <p class="muted">大きいジャケットの画面・動画・ミニプレイヤーは、見やすさのためいつも暗い色です。</p>
+
+    <h3>ブラウザで開く</h3>
+    <p class="muted">同じ画面を、いつものブラウザ（Chrome・Edge など）でも開けます。このアプリを開いているあいだ、この PC の中からだけ使えます。</p>
+    <div class="row" style="margin-top:0"><code id="appUrl"></code><button id="btnOpenBrowser">ブラウザで開く ↗</button><button id="btnCopyUrl" class="ghost">URL をコピー</button></div>
+
+    <h3>上の「←」（戻る）ボタン</h3>
+    <label class="check"><input type="checkbox" id="showBack"> 出す（出さなくても、マウスの横のボタン・Alt+←・Backspace で戻れます）</label>
+
     <h3>マウスの横のボタン（戻る・進む）</h3>
     <div class="row" style="margin-top:0"><select id="mouseSide">
       <option value="nav">画面を戻る・進む（ブラウザと同じ）</option>

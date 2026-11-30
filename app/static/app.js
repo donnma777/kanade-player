@@ -460,7 +460,7 @@ function isLibraryView(v = S.view) {
 
 function updateChrome() {
   const lib = isLibraryView(), mv = S.view === 'videos';   // ミュージックビデオも上のタブの1つ（MV）
-  $('#btnBack').hidden = !S.history.length;
+  $('#btnBack').hidden = !S.history.length || localStorage.getItem('mp.showBack') !== '1';   // 戻るボタンは設定で出す
   $$('#nav button').forEach(b => b.classList.toggle('on', lib || mv ? b.dataset.nav === 'library' : b.dataset.nav === S.view));
   $('#btnSettings').classList.toggle('on', S.view === 'organize');
   $$('#plNav button').forEach(b => b.classList.toggle('on', S.view === 'playlist' && +b.dataset.pl === S.arg));
@@ -2351,8 +2351,10 @@ S.aiProps = [];
 async function loadAiProposals() {
   try { S.aiProps = (await api('/api/ai/proposals')).proposals; } catch { return; }
   const pending = S.aiProps.filter(p => p.status === 'pending');
-  $('#btnAi').hidden = !pending.length && !$('#aiDlg').open;
+  // 右上の「AI」：変更案が1つでもあるか、AI につないでいるときは出す（つないだのに入口が見つからない、とならないように）
+  $('#btnAi').hidden = !pending.length && !S.aiProps.length && !S.aiLinked && !$('#aiDlg').open;
   $('#aiCount').textContent = pending.length ? sum(pending, p => p.changes.length) : '';
+  $('#aiCount2').textContent = $('#aiCount').textContent;
   if ($('#aiDlg').open) renderAiList();
 }
 function renderAiList() {
@@ -2373,6 +2375,13 @@ function renderAiList() {
   </div>`).join('') : `<div class="empty-msg">${showDone ? 'まだ変更案はありません。' : '確認待ちの変更案はありません。'}</div>`;
 }
 $('#btnAi').onclick = async () => { $('#aiDlg').showModal(); await loadAiProposals(); renderAiList(); };
+$('#btnAiOpen').onclick = () => { $('#settings').close(); $('#btnAi').onclick(); };
+// AI につないでいるか（Claude Desktop・Claude Code の登録、HTTP の入口）。つないでいれば右上の「AI」をいつも出す
+S.aiLinked = false;
+Promise.all([api('/api/mcp/status').catch(() => null), api('/api/mcp/http').catch(() => null)]).then(([m, h]) => {
+  S.aiLinked = !!(m?.desktop?.registered || m?.code?.registered || h?.on);
+  if (S.aiLinked) $('#btnAi').hidden = false;
+});
 $('#aiClose').onclick = () => { $('#aiDlg').close(); loadAiProposals(); };
 $('#aiShowDone').onchange = renderAiList;
 $('#aiList').onchange = e => {
@@ -2827,6 +2836,7 @@ function updateVolIcon() {
   $('#btnMute').classList.toggle('muted', v === 0);
   $('#btnMute').title = v === 0 ? '消音中（押すと戻す）' : `音量 ${v}（押すと消音・ホイールで変える）`;
   $('#volPct').textContent = v;
+  $('#volLevel').style.width = v + '%';   // いつも見える細い目盛り（乗せると縦のつまみ）
 }
 function setVol(v) {
   $('#volume').value = Math.max(0, Math.min(100, Math.round(v)));
@@ -4004,7 +4014,7 @@ function renderTagPanelWith(tsBase, info, extra) {
     ${S.tagEdit ? '' : '<div class="view-note">見るだけの状態です。書き換えるときは下の「✎ 編集する」を押してください。</div>'}
     <fieldset class="tag-fs" ${S.tagEdit ? '' : 'disabled'}>
     <section class="tt" data-tsec="play" ${tab === 'play' ? '' : 'hidden'}>
-      <p class="muted tt-note">このアプリだけの設定です（ファイルは書き換えません）。変えるとすぐ保存します。${multi ? `選んだ ${ts.length}曲に同じ設定をします。` : ''}</p>
+      <p class="muted tt-note">このアプリだけの設定です（ファイルは書き換えません）。下の「保存」で決まります。${multi ? `<b>選んだ ${ts.length}曲すべて</b>に同じ設定をします。` : ''}</p>
       <div class="tag-form play-form">
         <label class="wide">音量調整 <span class="muted" id="volAdjVal">${fmtDb(same('vol_adj'))}</span>
           <input type="range" data-ps="vol_adj" min="-12" max="12" step="0.5" value="${same('vol_adj') ?? 0}"></label>
@@ -4026,19 +4036,7 @@ function renderTagPanelWith(tsBase, info, extra) {
       <div class="tag-form">${form(SORT_LAYOUT)}</div>
     </section>
     <section class="tt" data-tsec="lyrics" ${tab === 'lyrics' ? '' : 'hidden'}><div class="tag-form">${form([['lyrics', '歌詞', 'area']])}</div></section>
-<section class="tt" data-tsec="json" ${tab === 'json' ? '' : 'hidden'}>
-<p class="muted tt-note">タグをJSONで書き出してAIに渡したり、返ってきたJSONを貼って一括で反映できます。書かれていない項目は変わりません。空文字は消去です。</p>
-<div class="tag-form">
-<label class="wide">JSON<textarea id="tagJsonText" rows="14" placeholder="ここにJSONを貼るか、下のボタンで現在のタグを書き出してください"></textarea></label>
-</div>
-<div>
-<button id="tagJsonExport" class="link">現在のタグをJSONで書き出す</button>
-<button id="tagJsonCopyPrompt" class="link">AIへのお願い文つきでコピー</button>
-<button id="tagJsonPreviewBtn" class="link">差分を確認</button>
-<button id="tagJsonApply" class="link" disabled>この内容で保存</button>
-</div>
-<div id="tagJsonPreview"></div>
-</section>
+
     <section class="tt" data-tsec="file" ${tab === 'file' ? '' : 'hidden'}>
       ${multi ? '<p class="muted tt-note">1曲だけ選ぶと、ファイルの情報が出ます。</p>'
         : `<table class="info-table">${fileRows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table>`}
@@ -4049,6 +4047,8 @@ function renderTagPanelWith(tsBase, info, extra) {
         <div class="cv-label">ジャケット：${esc(albLabel)}</div>
         <div class="cv" data-cv>${albArt ? `<img src="${albArt}" alt="">` : 'なし'}</div>
         <div class="cv-btns"><button data-cv-act="pick">画像を選ぶ…</button><button class="ghost" data-cv-act="remove" ${albArt ? '' : 'disabled'}>外す</button></div>
+        <div class="cv-btns"><button class="ghost" data-cv-act="web" title="ブラウザで Google 画像検索を開きます。気に入った画像の URL をコピーして下に貼るか、画像をここへドラッグ">ネットで探す ↗</button></div>
+        <input class="cv-url" data-cv-url placeholder="画像の URL を貼って Enter">
         <label class="check sm"><input type="checkbox" data-opt="albEmbed" ${T.albEmbed ? 'checked' : ''}> 曲に埋め込む</label>
         <label class="check sm"><input type="checkbox" data-opt="albFolder" ${T.albFolder ? 'checked' : ''}> フォルダに画像を置く</label>
         <div class="note" data-note>${albNow ? `今は${albNow}` : ''}</div>
@@ -4057,11 +4057,13 @@ function renderTagPanelWith(tsBase, info, extra) {
         <div class="cv-label">この曲だけのジャケット</div>
         <div class="cv" data-cv>${own ? `<img src="${own}" alt="">` : '<span>アルバムと<br>同じ</span>'}</div>
         <div class="cv-btns"><button data-cv-act="pick">画像を選ぶ…</button><button class="ghost" data-cv-act="remove" ${own ? '' : 'disabled'} title="この曲に埋め込んだ画像を外して、アルバムのジャケットを使う">アルバムと同じにする</button></div>
+        <div class="cv-btns"><button class="ghost" data-cv-act="web" title="ブラウザで Google 画像検索を開きます">ネットで探す ↗</button></div>
+        <input class="cv-url" data-cv-url placeholder="画像の URL を貼って Enter">
         <div class="note" data-note>${own ? 'この曲に埋め込んであります' : ''}</div>
       </div>`}
       <input type="file" id="cvFile" accept="image/*" hidden>
     </div>
-    <div class="muted cv-hint">画像はドロップ・貼り付け（アルバムのほうへ）もできます。表示は、曲はその曲の画像 → アルバム、アルバムはフォルダの画像 → 曲の埋め込み、の順です。</div>
+    <div class="muted cv-hint">画像はドロップ・貼り付け（アルバムのほうへ）・URL・「ネットで探す」からも入れられます。表示は、曲はその曲の画像 → アルバム、アルバムはフォルダの画像 → 曲の埋め込み、の順です。</div>
     ${multi ? '' : `<div class="pics-head"><b>この曲に入っている画像（${pics.length}枚）</b>
         <span class="sp"></span><select id="picAddType">${Object.entries(PIC_TYPE_NAMES).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
         <button id="picAdd">追加…</button><input type="file" id="picFile" accept="image/*" hidden></div>
@@ -4075,8 +4077,22 @@ function renderTagPanelWith(tsBase, info, extra) {
         : '<p class="muted tt-note">画像は入っていません。</p>'}</div>`}
     </section>
     </fieldset>
+    <section class="tt" data-tsec="json" ${tab === 'json' ? '' : 'hidden'}>
+<p class="muted tt-note">タグをJSONで書き出してAIに渡したり、返ってきたJSONを貼って一括で反映できます。書かれていない項目は変わりません。空文字は消去です。</p>
+<div class="tag-form">
+<label class="wide">JSON<textarea id="tagJsonText" rows="14" placeholder="ここにJSONを貼るか、下のボタンで現在のタグを書き出してください"></textarea></label>
+</div>
+<div>
+<button id="tagJsonExport" class="link">現在のタグをJSONで書き出す</button>
+<button id="tagJsonCopyPrompt" class="link">AIへのお願い文つきでコピー</button>
+<button id="tagJsonPreviewBtn" class="link" ${S.tagEdit ? '' : 'hidden'}>差分を確認</button>
+<button id="tagJsonApply" class="link" ${S.tagEdit ? '' : 'hidden'} disabled title="下の「保存」とは別に、貼ったJSONの内容だけをすぐ書き込みます">JSONの内容を書き込む</button>
+</div>
+${S.tagEdit ? '' : '<p class="muted tt-note">書き出しとコピーは今のままで使えます。貼ったJSONを反映するときは、下の「✎ 編集する」を押してください。</p>'}
+<div id="tagJsonPreview"></div>
+</section>
     <div class="tag-actions">${S.tagEdit
-      ? '<button class="primary" id="tagSave">保存</button><button id="tagReset" class="ghost">やめる</button>'
+      ? '<button class="primary" id="tagSave">保存</button><button id="tagReset" class="ghost" title="変えたところを捨てて、見るだけに戻す">編集をやめる</button>'
       : `<button class="primary" id="tagEditBtn">✎ 編集する${multi ? `（${ts.length}曲）` : ''}</button>`}</div>`;
   if (!S.tagEdit) {
     $('#tagEditBtn').onclick = () => { S.tagEdit = true; renderPanel(); };
@@ -4087,7 +4103,11 @@ function renderTagPanelWith(tsBase, info, extra) {
     S.tagTab = b.dataset.tt;
     $$('.tag-tabs button', body).forEach(x => x.classList.toggle('on', x === b));
     $$('section.tt', body).forEach(s => { s.hidden = s.dataset.tsec !== S.tagTab; });
+    jsonTabSave();
   };
+  // JSON のタブでは、下の「保存」は出さない（JSON は「JSONの内容を書き込む」で別に書き込むので、二つあると紛らわしい）
+  const jsonTabSave = () => { const b = $('#tagSave'); if (b) b.hidden = S.tagTab === 'json'; };
+  jsonTabSave();
   if (!multi) bindPictures(body, tsBase[0]);
   // 評価
   $('.tag-stars', body).onclick = e => {
@@ -4098,7 +4118,7 @@ function renderTagPanelWith(tsBase, info, extra) {
     $('.tag-stars', body).innerHTML = starsHtml(r);
     setTrackSettings(T.ids, { rating: r });
   };
-  // 再生設定（変えたらすぐ保存）
+  // 再生設定：変えたものを覚えておき、下の「保存」でまとめて保存（何曲も選んでいるときにうっかり変わらないように）
   const play = $('[data-tsec="play"]', body);
   play.oninput = e => { if (e.target.dataset.ps === 'vol_adj') $('#volAdjVal').textContent = fmtDb(+e.target.value); };
   play.onchange = e => {
@@ -4110,8 +4130,8 @@ function renderTagPanelWith(tsBase, info, extra) {
       v = parseTime(v);
       if (Number.isNaN(v)) { toast('時刻は「1:23」のように入れてください', true); return; }
     }
-    ts.forEach(t => { t[k] = v; });
-    setTrackSettings(T.ids, { [k]: v }).then(() => { if (k === 'vol_adj') applyGain(); });
+    T.play = { ...(T.play || {}), [k]: v };
+    e.target.closest('label')?.classList.add('dirty');
   };
 
   body.oninput = e => {
@@ -4124,7 +4144,7 @@ function renderTagPanelWith(tsBase, info, extra) {
   if (S.tagEdit) {
     $('#tagSave').onclick = saveTags;
     // やめる：変えたところを捨てて、見るだけに戻す
-    $('#tagReset').onclick = () => { T.dirty.clear(); T.alb = T.trk = null; S.tagEdit = false; renderPanel(); };
+    $('#tagReset').onclick = () => { T.dirty.clear(); T.alb = T.trk = null; T.play = null; S.tagEdit = false; renderPanel(); };
   }
   let pickTarget = 'alb';
   $('#cvFile').onchange = e => { if (e.target.files[0]) setCoverFile(e.target.files[0], pickTarget); e.target.value = ''; };
@@ -4133,8 +4153,11 @@ function renderTagPanelWith(tsBase, info, extra) {
     col.onclick = e => {
       const act = e.target.closest('[data-cv-act]')?.dataset.cvAct;
       if (act === 'pick') { pickTarget = target; $('#cvFile').click(); }
+      if (act === 'web') api('/api/search-web', { site: 'googleimg', q: [target === 'trk' ? tTitle(ts[0]) : (ts[0].album || tTitle(ts[0])), aArtist(ts[0])].filter(Boolean).join(' ') }).catch(er => toast(er.message, true));
       if (act === 'remove') setCoverPending(target, 'remove');
     };
+    const urlIn = $('[data-cv-url]', col);
+    if (urlIn) urlIn.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); setCoverUrl(urlIn.value.trim(), target); } };
     col.onchange = e => {
       const opt = e.target.dataset.opt;
       if (opt) T[opt] = e.target.checked;
@@ -4147,7 +4170,10 @@ function renderTagPanelWith(tsBase, info, extra) {
       e.stopPropagation();   // 取り込み（アプリへのドロップ）にしない
       cv.classList.remove('drop');
       const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
-      if (f) setCoverFile(f, target);
+      if (f) { setCoverFile(f, target); return; }
+      // ブラウザから画像をドラッグしたとき（ファイルではなく URL が来る）
+      const u = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').split(/\r?\n/).find(x => /^https?:\/\//.test(x));
+      if (u) setCoverUrl(u.trim(), target);
     };
   }
   $('#suggBtn').onclick = () => loadSuggestions(ts[0]);
@@ -4232,6 +4258,12 @@ function bindPictures(body, t) {
   };
 }
 
+// URL の画像をジャケットに（保存するときにサーバーが取ってくる。JPEG・PNG だけ）
+function setCoverUrl(url, target = 'alb') {
+  if (!T || !S.tagEdit) { toast('「✎ 編集する」を押してから入れてください', true); return; }
+  if (!/^https?:\/\//.test(url)) { toast('http で始まる画像の URL を入れてください', true); return; }
+  setCoverPending(target, { url, user: true }, url, '保存するとこの URL の画像にします');
+}
 async function setCoverFile(file, target = 'alb') {
   if (!T || !S.tagEdit) return;  // 見るだけのときは変えない
   try {
@@ -4263,6 +4295,16 @@ async function saveTags() {
     calls.push({ ids: T.albumIds, fields: {}, ...(T.albEmbed ? { cover: T.alb } : {}), ...(T.albFolder ? { folder_cover: T.alb } : {}) });
   }
   if (T.trk) calls.push({ ids: [T.ids[0]], fields: {}, cover: T.trk });
+  // 再生設定（このアプリだけのデータ）
+  if (T.play && Object.keys(T.play).length) {
+    const ps = T.play;
+    if (T.ids.length > 1 && !(await ask(`選んだ ${T.ids.length}曲すべての再生設定を変えます。よろしいですか？`, '変える'))) return;
+    T.ids.forEach(id => { const t = S.byId.get(id); if (t) Object.assign(t, ps); });
+    await setTrackSettings(T.ids, ps);
+    if ('vol_adj' in ps) applyGain();
+    T.play = null;
+    if (!calls.length) { toast('再生設定を保存しました'); S.tagEdit = false; renderPanel(); return; }
+  }
   if (!calls.length) { toast('変えたところがありません'); return; }
   const btn = $('#tagSave');
   btn.disabled = true; btn.textContent = '保存しています…';
@@ -4389,6 +4431,7 @@ function showSettingsTab(tab) {
   if (tab === 'lib') renderManaged();
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
+  if (tab === 'ops') { $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
 }
 $('#setTabs').onclick = e => { const b = e.target.closest('[data-st]'); if (b) showSettingsTab(b.dataset.st); };
@@ -5029,7 +5072,7 @@ function setSleep(min, afterTrack = false) {
   if (min) SLEEP.timer = setTimeout(sleepNow, min * 60000);
   if (min || afterTrack) SLEEP.tick = setInterval(updateSleepBtn, 15000);
   updateSleepBtn();
-  toast(min ? `${min}分後に止めます` : afterTrack ? '今の曲が終わったら止めます' : 'スリープタイマーを取り消しました');
+  toast(min ? `${min}分後に止めます（⏾ から解除できます）` : afterTrack ? '今の曲が終わったら止めます（⏾ から解除できます）' : 'スリープタイマーを解除しました');
 }
 function updateSleepBtn() {
   const b = $('#btnSleep');
@@ -5059,10 +5102,12 @@ function sleepNow() {
 }
 function sleepMenuItems() {
   const left = SLEEP.at ? `（あと ${Math.max(1, Math.ceil((SLEEP.at - Date.now()) / 60000))}分）` : '';
+  const on = SLEEP.at || SLEEP.afterTrack;
   return [
+    // オンのときは、いちばん上に「解除」
+    ...(on ? [{ label: `⏹ タイマーを解除${left || '（今の曲が終わったら）'}`, fn: () => setSleep(0) }, { sep: true }] : []),
     ...[15, 30, 45, 60, 90, 120].map(m => ({ label: `${m}分後に止める`, fn: () => setSleep(m) })),
     { label: '今の曲が終わったら止める', fn: () => setSleep(0, true) },
-    ...(SLEEP.at || SLEEP.afterTrack ? [{ sep: true }, { label: `取り消す${left}`, fn: () => setSleep(0) }] : []),
   ];
 }
 $('#btnSleep').onclick = e => {
@@ -5291,6 +5336,8 @@ async function pollCd(force = false) {
   CD.drives = r.drives;
   if (!CD.dest) CD.dest = r.dest || '';
   CD.verify = CD.verify || r.verify;
+  CD.format = CD.format || r.format || 'flac';
+  CD.formats = r.formats || [['flac', 'FLAC']];
   $('#navCd').hidden = !r.drives.length;
   const d = r.drives.find(x => x.drive === CD.drive) || r.drives.find(x => x.disc) || r.drives[0];
   const changed = (d?.drive !== CD.drive) || (d?.disc_id || null) !== CD.disc_id;
@@ -5385,8 +5432,9 @@ function showCd(c) {
     </tbody></table>
     <div class="cd-save">
       <label class="field">保存先のフォルダ<span class="row" style="margin:0"><input id="cdDest" value="${esc(CD.dest)}" style="flex:1"><button id="cdPick" class="ghost">選ぶ…</button></span></label>
+      <label class="field">形式<select id="cdFormat">${(CD.formats || []).map(([k, l]) => `<option value="${k}"${k === CD.format ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <label class="check"><input type="checkbox" id="cdVerify"${CD.verify ? ' checked' : ''}> 2 回読んで確かめる（時間は倍。傷のある CD のときに）</label>
-      <p class="muted" style="margin:4px 0">FLAC（ロスレス）で保存します。名前の付け方は「整理 → ファイル名の整理」と同じです。<span id="cdPlan"></span></p>
+      <p class="muted" style="margin:4px 0">音質がいちばんいいのは FLAC（CD とまったく同じ音）です。MP3・Opus は小さくなる代わりに少し音が落ちます。名前の付け方は「整理 → ファイル名の整理」と同じです。<span id="cdPlan"></span></p>
       <div class="row end"><button id="cdRip" class="primary"${jobBusy() ? ' disabled' : ''}>選んだ ${CD.sel.size}曲を取り込む</button></div>
     </div></div>`;
   bindCd(c);
@@ -5400,7 +5448,7 @@ function planCd() {
     const el = $('#cdPlan');
     if (!el || !CD.meta) return;
     try {
-      const r = await api('/api/cd/plan', { meta: CD.meta, tracks: [...CD.sel].slice(0, 1), dest: CD.dest });
+      const r = await api('/api/cd/plan', { meta: CD.meta, tracks: [...CD.sel].slice(0, 1), dest: CD.dest, format: CD.format });
       const it = r.items[0];
       el.textContent = it ? `例：${it.path}${it.exists ? '（同じ名前のファイルがあるので飛ばします）' : ''}` : '';
     } catch (e) { el.textContent = e.message; }
@@ -5436,13 +5484,14 @@ function bindCd(c) {
     if (r.path) { CD.dest = r.path; $('#cdDest').value = r.path; planCd(); }
   });
   $('#cdVerify', c)?.addEventListener('change', e => { CD.verify = e.target.checked; });
+  $('#cdFormat', c)?.addEventListener('change', e => { CD.format = e.target.value; planCd(); });
   $('#cdRip', c)?.addEventListener('click', async () => {
     if (!CD.sel.size) { toast('取り込むトラックを選んでください', true); return; }
     const m = CD.meta;
     // 曲名が空のトラックは「Track 01」に
     const meta = { ...m, tracks: m.tracks.map(t => ({ ...t, title: t.title || `Track ${String(t.num).padStart(2, '0')}`, artist: t.artist || m.albumartist })) };
     try {
-      await api('/api/cd/rip', { drive: CD.drive, meta, tracks: [...CD.sel].sort((a, b) => a - b), dest: CD.dest, verify: CD.verify, cover_url: m.cover_url || '' });
+      await api('/api/cd/rip', { drive: CD.drive, meta, tracks: [...CD.sel].sort((a, b) => a - b), dest: CD.dest, verify: CD.verify, format: CD.format, cover_url: m.cover_url || '' });
       toast('取り込みを始めました。左下に進み具合が出ます');
       S.jobWatching = true;
       pollJob();
@@ -5651,7 +5700,81 @@ function bindTagJson(ts) {
       renderPanel();
     } catch (e) {
       toast('保存できませんでした: ' + e.message, true);
-      applyBtn.disabled = false; applyBtn.textContent = 'この内容で保存';
+      applyBtn.disabled = false; applyBtn.textContent = 'JSONの内容を書き込む';
     }
   };
 }
+
+// ---------- 右端のレール：区切りの見出し（.gsep）へ飛ぶ ----------
+(() => {
+  const c = $('#content'), rail = $('#rail');
+  let heads = [], timer = null;
+  const short = s => {
+    s = s.trim();
+    if (/^[A-Z#]$/.test(s)) return s;
+    if (/^.行$/.test(s)) return s[0];
+    const y = /^(\d{4})年(?:代)?$/.exec(s); if (y) return y[1];
+    const ym = /^(\d{4})年(\d{1,2})月$/.exec(s); if (ym) return `${ym[1].slice(2)}/${ym[2]}`;
+    return [...s][0] || '?';
+  };
+  function build() {
+    heads = [...c.querySelectorAll('.gsep')];
+    const show = heads.length >= 3;
+    rail.hidden = !show;
+    c.classList.toggle('has-rail', show);
+    if (!show) { rail.innerHTML = ''; return; }
+    // 入りきらないときは間引いて、間に点を置く
+    const fit = Math.max(3, Math.floor((rail.clientHeight || c.clientHeight) / 17));
+    const step = Math.ceil(heads.length / fit);
+    let html = '';
+    heads.forEach((h, i) => {
+      if (i % step === 0 || i === heads.length - 1) html += `<button data-i="${i}" title="${esc(h.textContent)}">${esc(short(h.textContent))}</button>`;
+      else if (i % step === 1) html += '<span class="dot"></span>';
+    });
+    rail.innerHTML = html;
+    mark();
+  }
+  function mark() {
+    if (rail.hidden) return;
+    const top = c.getBoundingClientRect().top + 12;
+    let cur = 0;
+    heads.forEach((h, i) => { if (h.getBoundingClientRect().top <= top) cur = i; });
+    // 間引いているときは、手前でいちばん近いボタンを光らせる
+    let on = null;
+    rail.querySelectorAll('button').forEach(b => { if (+b.dataset.i <= cur) on = b; });
+    rail.querySelectorAll('button.on').forEach(b => b.classList.remove('on'));
+    on?.classList.add('on');
+  }
+  rail.onclick = e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const h = heads[+b.dataset.i];
+    if (h) c.scrollTop += h.getBoundingClientRect().top - c.getBoundingClientRect().top - 2;
+  };
+  // なぞって飛ぶ（ボタンの上でボタンを押したまま動かす）
+  rail.onmousemove = e => { if (e.buttons === 1) rail.onclick(e); };
+  new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(build, 60); }).observe(c, { childList: true, subtree: true });
+  c.addEventListener('scroll', () => requestAnimationFrame(mark), { passive: true });
+  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(build, 100); });
+})();
+
+// ---------- 画面の色（ダーク／ライト／Windows に合わせる） ----------
+function applyTheme() {
+  const m = localStorage.getItem('mp.theme') || 'dark';
+  const light = m === 'light' || (m === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+}
+$('#themeSel').onchange = e => { localStorage.setItem('mp.theme', e.target.value); applyTheme(); };
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
+// 検索欄：空のまま押したら、よく使う書き方の早見を出す（「-」で除外などがヘルプの奥にしかなかったため）
+(() => {
+  const inp = $('#search'), tip = $('#searchTip');
+  const upd = () => { tip.hidden = !(document.activeElement === inp && !inp.value); };
+  inp.addEventListener('focus', upd);
+  inp.addEventListener('input', upd);
+  inp.addEventListener('blur', () => setTimeout(upd, 100));
+})();
+// 設定の「操作」：戻るボタン・ブラウザで開く
+$('#showBack').onchange = e => { localStorage.setItem('mp.showBack', e.target.checked ? '1' : '0'); updateChrome(); };
+$('#btnOpenBrowser').onclick = () => api('/api/open-browser', {}).catch(e => toast(e.message, true));
+$('#btnCopyUrl').onclick = () => navigator.clipboard.writeText(location.origin + '/').then(() => toast('URL をコピーしました'));

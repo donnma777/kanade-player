@@ -260,6 +260,44 @@ def suggest(track, siblings, roots):
     return {'query': {'title': title, 'artist': artist}, 'candidates': out, 'errors': errors}
 
 
+def _public_host(host):
+    """ネットの向こうの場所か（この PC・家の中のネットワーク・特別な番地は断る）"""
+    import ipaddress
+    import socket
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split('%')[0])
+        if not ip.is_global or ip.is_multicast:
+            return False
+    return bool(infos)
+
+
+def fetch_user_image(url):
+    """自分で貼った URL の画像（どのサイトでもよいが、この PC や家の中を指すものは断る。10MB まで）"""
+    u = urllib.parse.urlparse(url)
+    if u.scheme not in ('http', 'https') or not u.hostname:
+        raise ValueError('http か https の URL にしてください')
+    if not _public_host(u.hostname):
+        raise ValueError('この場所の画像は使えません（この PC や家の中のネットワークを指しています）')
+
+    class NoPrivateRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            h = urllib.parse.urlparse(newurl).hostname or ''
+            if not _public_host(h):
+                raise ValueError('この場所の画像は使えません')
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+    opener = urllib.request.build_opener(NoPrivateRedirect)
+    req = urllib.request.Request(url, headers={'User-Agent': UA})
+    with opener.open(req, timeout=15) as r:
+        data = r.read(10 * 1024 * 1024 + 1)
+    if len(data) > 10 * 1024 * 1024:
+        raise ValueError('画像が大きすぎます（10MB まで）')
+    return data
+
+
 def fetch_cover(url):
     host = urllib.parse.urlparse(url).hostname or ''
     if not any(host == h or host.endswith('.' + h) for h in COVER_HOSTS):

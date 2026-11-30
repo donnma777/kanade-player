@@ -1,4 +1,4 @@
-"""CD の取り込み：MusicBrainz で CD の情報を探し、トラックを読んで FLAC で保存する。"""
+"""CD の取り込み：MusicBrainz で CD の情報を探し、トラックを読んで保存する（FLAC・MP3・Opus・WAV）。"""
 import os
 import time
 import urllib.error
@@ -156,26 +156,68 @@ def save_flac(path, pcm, tags, cover=None):
         raise
 
 
+# 取り込みの形式：画面の選択肢 → (converter の形式, 変換の設定, 拡張子, 表示名)
+FORMATS = {
+    'flac': ('flac', {}, '.flac', 'FLAC（ロスレス・いちばんいい音。1 枚 250〜400MB）'),
+    'mp3_320': ('mp3', {'kbps': 320}, '.mp3', 'MP3 320kbps（1 枚 約 150MB）'),
+    'mp3_256': ('mp3', {'kbps': 256}, '.mp3', 'MP3 256kbps（1 枚 約 120MB）'),
+    'mp3_192': ('mp3', {'kbps': 192}, '.mp3', 'MP3 192kbps（1 枚 約 90MB）'),
+    'opus_160': ('opus', {'kbps': 160}, '.opus', 'Opus 160kbps（小さくていい音。1 枚 約 75MB）'),
+    'wav': ('wav', {}, '.wav', 'WAV（ロスレス・圧縮なし。1 枚 約 600MB。タグは一部だけ）'),
+}
+
+
+def save_other(path, pcm, fmt_key, tags_in, cover=None):
+    """FLAC 以外：いったん WAV に書いて、形式の変換と同じ仕組みで変える。タグとジャケットはあとから書く"""
+    import numpy as np
+    import soundfile as sf
+    import converter
+    import tags as tagmod
+    fmt, fopts, _ext, _label = FORMATS[fmt_key]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    wav = path + '.src.wav'
+    a = np.frombuffer(pcm, dtype='<i2').reshape(-1, 2)
+    try:
+        with sf.SoundFile(wav, 'w', 44100, 2, 'PCM_16', format='WAV') as f:
+            for i in range(0, len(a), 44100):
+                f.write(a[i:i + 44100])
+        converter.convert_one(wav, path, fmt, {'bits': 16, **fopts})
+        fields = {'title': tags_in.get('title'), 'artist': tags_in.get('artist'), 'album': tags_in.get('album'),
+                  'albumartist': tags_in.get('albumartist'), 'year': tags_in.get('date'), 'genre': tags_in.get('genre'),
+                  'track': tags_in.get('tracknumber'), 'tracktotal': tags_in.get('tracktotal'),
+                  'disc': tags_in.get('discnumber'), 'disctotal': tags_in.get('disctotal')}
+        fields = {k: str(v) for k, v in fields.items() if v not in (None, '')}
+        try:
+            tagmod.write(path, fields, (cover, suggest_mime(cover)) if cover else None)
+        except Exception as e:
+            print('タグを書けませんでした:', path, e)
+    finally:
+        try:
+            os.remove(wav)
+        except OSError:
+            pass
+
+
 def suggest_mime(b):
     return 'image/png' if b[:8] == b'\x89PNG\r\n\x1a\n' else 'image/jpeg'
 
 
-def plan_paths(meta, nums, dest_root, pattern, opts):
+def plan_paths(meta, nums, dest_root, pattern, opts, ext='.flac'):
     """保存先のパス（トラック番号 → パス）。organize と同じ名前の付け方"""
     out = {}
     names = {t['num']: t for t in meta['tracks']}
     for n in nums:
         t = names.get(n, {})
-        info = {'path': f'Track {n:02d}.flac', 'title': t.get('title') or f'Track {n:02d}',
+        info = {'path': f'Track {n:02d}{ext}', 'title': t.get('title') or f'Track {n:02d}',
                 'artist': t.get('artist') or meta.get('albumartist'), 'albumartist': meta.get('albumartist'),
                 'album': meta.get('album'), 'year': meta.get('year'), 'genre': meta.get('genre'),
                 'track': n, 'disc': meta.get('disc') or 1, 'disctotal': meta.get('disctotal') or 1}
         parts = organize.render(pattern, info, opts)
-        out[n] = os.path.join(dest_root, *parts) + '.flac'
+        out[n] = os.path.join(dest_root, *parts) + ext
     return out
 
 
-def rip(job, letter, toc, meta, nums, paths, verify=False, cover=None, overwrite=False):
+def rip(job, letter, toc, meta, nums, paths, verify=False, cover=None, overwrite=False, fmt='flac'):
     """job：jobs.state。nums：取り込むトラック番号。paths：トラック番号 → 保存先"""
     tracks = {t['num']: t for t in toc['tracks'] if t['audio']}
     names = {t['num']: t for t in meta['tracks']}
@@ -212,7 +254,10 @@ def rip(job, letter, toc, meta, nums, paths, verify=False, cover=None, overwrite
                 'musicbrainz_trackid': t.get('mb_recording'), 'label': meta.get('label'),
                 'catalognumber': meta.get('catalog'), 'barcode': meta.get('barcode'),
             }
-            save_flac(dst, pcm, tags, cover)
+            if fmt == 'flac':
+                save_flac(dst, pcm, tags, cover)
+            else:
+                save_other(dst, pcm, fmt, tags, cover)
             done_files.append(dst)
             report.append({'num': n, 'path': dst, 'crc': f'{crc:08X}', 'bad_sectors': bad, 'verified': same})
             if bad:

@@ -802,3 +802,48 @@ dialog code { background: var(--bg); border: 1px solid var(--line); border-radiu
 .vbadge { position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: 999px; background: var(--accent, #5b7cfa); color: #fff; font-size: 11px; font-weight: 700; }
 .vcard.vplaying .vthumb { outline: 2px solid var(--accent, #5b7cfa); outline-offset: 2px; }
 .vcard.vplaying .name { color: var(--accent); }.mv-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 右端のレール：区切り（A・B・C…）へ飛ぶ。出ているあいだはスクロールバーを隠す */
+.content-wrap { flex: 1; min-height: 0; display: flex; position: relative; }
+.content-wrap > .content { flex: 1; }
+.content.has-rail { scrollbar-width: none; }
+.content.has-rail::-webkit-scrollbar { display: none; }
+.rail { flex: none; width: 34px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1px; padding: 6px 0; overflow: hidden; user-select: none; }
+.rail button { all: unset; cursor: pointer; font-size: 11px; line-height: 1.25; padding: 1px 4px; border-radius: 6px; color: var(--muted); max-width: 30px; overflow: hidden; text-overflow: clip; white-space: nowrap; text-align: center; }
+.rail button:hover { color: var(--text); background: var(--bg3); }
+.rail button.on { color: var(--accent); font-weight: 700; }
+.rail .dot { width: 3px; height: 3px; border-radius: 50%; background: var(--muted); opacity: .5; margin: 2px 0; }
+.vol-btn { position: relative; }
+.vol-level { position: absolute; left: 7px; right: 7px; bottom: 2px; height: 2px; border-radius: 2px; background: var(--line); overflow: hidden; pointer-events: none; }
+.vol-level i { display: block; height: 100%; background: var(--accent); }
+
+/* ---------- ライトのテーマ（設定の「操作」→「画面の色」） ---------- */
+:root[data-theme="light"] {
+  --bg: #f5f6fa; --bg2: #ffffff; --bg3: #eceef4; --line: #d8dbe4;
+  --text: #1c2030; --muted: #5d6375; --accent: #3a5fe0; --accent2: #2c4fcc; --sel: #d9e3ff;
+  color-scheme: light;
+}
+[data-theme="light"] button:hover { border-color: #b9bfcc; background: #e6e9f1; }
+[data-theme="light"] #nav .subnav button,
+[data-theme="light"] .pl-card .note, [data-theme="light"] .pl-note, [data-theme="light"] .ai-note,
+[data-theme="light"] .trow > span:not(.c-title):not(.c-no):not(.r) { color: #4a5062; }
+[data-theme="light"] .pl-card:hover, [data-theme="light"] .card:hover, [data-theme="light"] .now:hover, [data-theme="light"] .vcard:hover { background: #e9ecf3; }
+[data-theme="light"] .info-table tr + tr, [data-theme="light"] .org-row { border-top-color: #e3e6ed; }
+[data-theme="light"] .btnlike:hover { border-color: #b9bfcc; }
+[data-theme="light"] .player { background: #ffffff; }
+[data-theme="light"] .menu, [data-theme="light"] .cast-pop, [data-theme="light"] .eq-pop { background: #ffffff; border-color: #d3d7e1; box-shadow: 0 10px 30px #0002; }
+[data-theme="light"] .menu .sep { background: #e1e4eb; }
+[data-theme="light"] .org-tabs .cnt.warn, [data-theme="light"] .org-cards .cnt.warn, [data-theme="light"] #setTabs .cnt:not(:empty) { background: #fff1d6; color: #8a5a00; }
+[data-theme="light"] .mcp-http .ok-text { color: #18864b; }
+[data-theme="light"] .err-text { color: #c62828; }
+[data-theme="light"] dialog::backdrop { background: #0004; }
+[data-theme="light"] #settings::backdrop { background: var(--bg); }
+[data-theme="light"] .vcard .name { color: var(--text); }
+[data-theme="light"] .vcard:hover .name { color: var(--accent); }
+.search-box { position: relative; }
+.search-tip { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 330px; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; font-size: 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px #0006; pointer-events: none; }
+.search-tip[hidden] { display: none; }
+.search-tip code { background: var(--bg3); border-radius: 4px; padding: 0 4px; }
+.cv-url { width: 100%; margin-top: 6px; font-size: 12px; }
+[data-theme="light"] #nav .subnav button.on, [data-theme="light"] #nav button.on, [data-theme="light"] #plNav button.on,
+[data-theme="light"] .vtabs button.on, [data-theme="light"] .queue-btn.on, [data-theme="light"] .org-tabs button.on { background: var(--sel); color: var(--accent2); font-weight: 600; }
+[data-theme="light"] .cast-btn.on, [data-theme="light"] .cast-btn:hover { background: var(--sel); color: var(--accent2); }

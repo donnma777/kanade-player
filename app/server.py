@@ -140,6 +140,8 @@ def cd_status():
     folders = lib.folders()
     return {'drives': out, 'dest': lib.get_setting('cd_dest', folders[0] if folders else ''),
             'verify': lib.get_setting('cd_verify', False),
+            'format': lib.get_setting('cd_format', 'flac'),
+            'formats': [[k, v[3]] for k, v in __import__('ripper').FORMATS.items()],
             'pattern': lib.get_setting('organize_pattern', organize.PRESETS['artist_album'])}
 
 
@@ -773,8 +775,10 @@ class Handler(BaseHTTPRequestHandler):
         nums = [int(n) for n in body.get('tracks') or [] if int(n) in audio]
         if not nums:
             raise ApiError(400, '取り込むトラックを選んでください')
-        paths = ripper.plan_paths(meta, nums, dest, pattern, opts)
+        fmt = body.get('format') if body.get('format') in ripper.FORMATS else 'flac'
+        paths = ripper.plan_paths(meta, nums, dest, pattern, opts, ripper.FORMATS[fmt][2])
         verify = bool(body.get('verify'))
+        lib.set_setting('cd_format', fmt)
         lib.set_setting('cd_dest', dest)
         lib.set_setting('cd_verify', verify)
         cover = None
@@ -790,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
             if WATCH:
                 WATCH.pause(3600)   # 書いている途中で読み込まないように（終わったら自分で読み込む）
             try:
-                r = ripper.rip(job, letter, toc, meta, nums, paths, verify, cover)
+                r = ripper.rip(job, letter, toc, meta, nums, paths, verify, cover, fmt=fmt)
             finally:
                 if WATCH:
                     WATCH.paused_until = 0
@@ -1162,7 +1166,8 @@ class Handler(BaseHTTPRequestHandler):
             meta = clean_cd_meta(body.get('meta') or {})
             dest, pattern, opts = cd_dest(body)
             nums = [int(n) for n in body.get('tracks') or []]
-            paths = ripper.plan_paths(meta, nums, dest, pattern, opts)
+            fmt = body.get('format') if body.get('format') in ripper.FORMATS else 'flac'
+            paths = ripper.plan_paths(meta, nums, dest, pattern, opts, ripper.FORMATS[fmt][2])
             return self._json({'dest': dest, 'pattern': pattern,
                                'items': [{'num': n, 'path': p, 'exists': os.path.exists(p)} for n, p in paths.items()]})
         if path == '/api/cd/rip':
@@ -1199,6 +1204,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, 'ファイルが見つかりません')
             hook(paths[:5000])
             return self._json({'ok': True, 'count': count, 'folders': folders})
+        if path == '/api/open-browser':
+            # 設定の「ブラウザで開く」：いつものブラウザでこの画面を開く
+            webbrowser.open(URL)
+            return self._json({'ok': True})
         if path == '/api/videos/primary':
             # この曲のいちばんの MV にする（id が空なら決めない）
             tid = int(body.get('track_id') or 0)
@@ -1640,7 +1649,8 @@ class Handler(BaseHTTPRequestHandler):
             data = base64.b64decode(c['data'])
         elif isinstance(c, dict) and c.get('url'):
             try:
-                data = suggest.fetch_cover(c['url'])
+                # user：自分で貼った URL（どのサイトでも。この PC・家の中は断る）／ほか：タグの候補（決まったサイトだけ）
+                data = (suggest.fetch_user_image if c.get('user') else suggest.fetch_cover)(c['url'])
             except Exception as e:
                 raise ApiError(400, f'ジャケットを取れませんでした: {e}')
         else:
