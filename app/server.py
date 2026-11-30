@@ -910,7 +910,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(cd_status())
         if path == '/api/app-info':
             # アプリのウィンドウで開いているか（外へのドラッグ・クリップボードが使えるか）
-            return self._json({'app': bool(hooks['drag_files'])})
+            from version import VERSION
+            return self._json({'app': bool(hooks['drag_files']), 'version': VERSION, 'data': DATA})
         if path == '/api/mcp/status':
             import mcp_setup
             return self._json(mcp_setup.status())

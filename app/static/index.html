@@ -19,6 +19,7 @@
       <button data-ss="lib">ライブラリ</button>
       <button data-ss="ops">操作</button>
       <button data-ss="ai">AI 連携<span class="cnt" id="aiSideCnt"></span></button>
+      <button data-ss="about">このアプリについて</button>
       <a class="set-browser" href="/" target="_blank" data-open-browser title="いつものブラウザ（Chrome・Edge など）で同じ画面を開く">ブラウザで開く ↗</a>
       <button data-ss="close" class="set-side-close">✕ 閉じる</button>
     </nav>
@@ -207,7 +208,7 @@
 <dialog id="settings">
   <div class="set-head">
     <h2>設定</h2>
-    <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="ops">操作</button><button data-st="ai">AI 連携<span class="cnt" id="aiTabCnt"></span></button></div>
+    <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="ops">操作</button><button data-st="ai">AI 連携<span class="cnt" id="aiTabCnt"></span></button><button data-st="about">このアプリについて</button></div>
     <a class="set-browser" href="/" target="_blank" data-open-browser title="いつものブラウザ（Chrome・Edge など）で同じ画面を開く">ブラウザで開く ↗</a>
     <button class="ghost set-close" data-close title="閉じる（Esc）">✕ 閉じる</button>
   </div>
@@ -255,6 +256,40 @@
       Tailscale でつながっている PC からだけ使う想定です。</p>
     <div id="mcpHttp" class="mcp-http"></div>
     <div class="row end"><button class="ghost" data-close>閉じる</button></div>
+  </section>
+
+  <section data-sec="about" hidden>
+    <div class="about-head">
+      <img src="/static/icon.png" alt="" width="56" height="56">
+      <div><div class="about-name">Kanade（奏）</div><div class="muted">PC の中だけで動く音楽プレイヤー · <span id="aboutVer">版</span></div></div>
+    </div>
+    <div class="row" style="margin:12px 0 0"><button id="btnUpdateCheck">新しい版があるか確かめる</button><span id="updateResult" class="muted"></span></div>
+    <p class="muted" style="font-size:11px">押したときだけ GitHub に、いちばん新しい版を聞きます（ほかの情報は送りません）。</p>
+
+    <h3>使い方・お知らせ</h3>
+    <div class="about-links">
+      <a href="https://donnma.com/tool/kanade/" target="_blank" rel="noopener"><b>使い方（解説ページ）</b><small>できること・入れ方・よくある質問</small></a>
+      <a href="https://github.com/donnma777/kanade-player/releases" target="_blank" rel="noopener"><b>新しい版・変わったこと</b><small>GitHub の Releases</small></a>
+      <a href="https://github.com/donnma777/kanade-player" target="_blank" rel="noopener"><b>GitHub</b><small>ソース・不具合の報告（Issues）</small></a>
+    </div>
+
+    <h3>作った人</h3>
+    <div class="about-links">
+      <a href="https://donnma.com/" target="_blank" rel="noopener"><b>どんまうんど</b><small>donnma.com（どんま）</small></a>
+      <a href="https://donnma.com/tool/" target="_blank" rel="noopener"><b>どんまうんど-Tools</b><small>配信オーバーレイ・画像づくりなど、ほかの無料ツール</small></a>
+      <a href="https://twitter.com/donnma777" target="_blank" rel="noopener"><b>X（@donnma777）</b><small>お知らせ</small></a>
+      <a href="https://donnma.com/form/" target="_blank" rel="noopener"><b>お問い合わせ</b><small>donnma.com のフォーム</small></a>
+    </div>
+
+    <h3>規約など</h3>
+    <div class="about-links">
+      <a href="https://donnma.com/tool/terms/" target="_blank" rel="noopener"><b>利用規約</b><small>どんまうんど-Tools の利用規約</small></a>
+      <a href="https://donnma.com/policy/" target="_blank" rel="noopener"><b>プライバシーポリシー</b><small>donnma.com</small></a>
+    </div>
+    <p class="muted">曲・設定・ライブラリはこの PC の中だけに置きます（<span id="aboutData"></span>）。ネットを使うのは、歌詞を探す・タグとジャケットの候補・CD の曲名を調べるとき（と、上の版の確認）だけです。</p>
+
+    <h3>使っているソフト</h3>
+    <p class="muted">Python、pywebview（Microsoft Edge WebView2）、mutagen、Pillow、NumPy、soundfile（libsndfile）、pyatv、zeroconf ほか。それぞれのライセンスに従って使っています。</p>
   </section>
 
   <section data-sec="ops" hidden>

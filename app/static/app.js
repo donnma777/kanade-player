@@ -1701,7 +1701,7 @@ function outGroups(ids) {
   if (!albs.length || albs.reduce((n, a) => n + a.tracks.length, 0) !== ids.length) return null;
   return albs.map(a => ({ name: a.album, artist: a.artist, ids: a.tracks.slice().sort(byAlbumOrder).map(t => t.id) }));
 }
-api('/api/app-info').then(r => { S.app = !!r.app; }).catch(() => {});
+api('/api/app-info').then(r => { S.app = !!r.app; S.version = r.version || ''; S.dataDir = r.data || ''; }).catch(() => {});
 function startDrag(e, ids, reorder) {
   if (S.app && ids.length) {
     e.preventDefault();   // ブラウザのドラッグはやめて、Windows のドラッグで始め直す
@@ -4465,6 +4465,7 @@ function showSettingsTab(tab) {
   if (tab === 'lib') renderCdDefaults();
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
+  if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
   if (tab === 'ops') { $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
@@ -6038,4 +6039,20 @@ $('#setSide').onclick = e => {
   if (k === 'org') return;
   if (k === 'close') { navigate(S.tab || 'albums'); return; }
   openSettings(k);
+};
+// 設定の「このアプリについて」：新しい版があるか（押したときだけ GitHub に聞く）
+$('#btnUpdateCheck').onclick = async () => {
+  const out = $('#updateResult');
+  out.textContent = '確かめています…';
+  try {
+    const r = await fetch('https://api.github.com/repos/donnma777/kanade-player/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) throw new Error(`GitHub：${r.status}`);
+    const j = await r.json();
+    const latest = String(j.tag_name || '').replace(/^v/, '');
+    const num = v => v.split('.').map(n => parseInt(n, 10) || 0);
+    const newer = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+    out.innerHTML = latest && newer(latest, S.version || '0')
+      ? `新しい版 <b>${esc(latest)}</b> があります。<a href="${esc(j.html_url)}" target="_blank" rel="noopener">ダウンロード ↗</a>（同じ場所に上書きで展開）`
+      : `いちばん新しい版です（${esc(S.version || latest)}）`;
+  } catch (e) { out.textContent = '確かめられませんでした：' + e.message; }
 };

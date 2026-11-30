@@ -906,3 +906,13 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .seg button { border: 0; border-radius: 0; background: transparent; padding: 5px 12px; font-size: 12px; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on { background: var(--sel); color: var(--text); font-weight: 600; }
+
+/* 設定の「このアプリについて」 */
+.about-head { display: flex; align-items: center; gap: 14px; }
+.about-head img { border-radius: 12px; }
+.about-name { font-size: 20px; font-weight: 700; }
+.about-links { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 8px 0; }
+.about-links a { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px; background: var(--bg3); color: var(--text); text-decoration: none; border: 1px solid transparent; }
+.about-links a:hover { border-color: var(--accent); }
+.about-links a b::after { content: ' ↗'; color: var(--muted); font-weight: 400; }
+.about-links small { color: var(--muted); font-size: 11px; }

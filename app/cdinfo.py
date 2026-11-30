@@ -10,7 +10,7 @@ import urllib.request
 import suggest
 
 APP = 'KanadeMusicPlayer'   # GnuDB の決まり：短い・ありふれた名前は使わない
-VERSION = '0.3'
+from version import VERSION
 GNUDB = 'https://gnudb.gnudb.org/~cddb/cddb.cgi'
 EMAIL_RE = re.compile(r'^[^@\s+]+@[^@\s+]+\.[^@\s+]+$')
 
