@@ -360,7 +360,8 @@ def main():
     except Exception:
         pass
 
-    startup = '--startup' in sys.argv   # Windows にサインインしたときに開いた（スタートアップのショートカット）
+    # Windows にサインインしたときに開いた（スタートアップのショートカット。Kanade.exe からは「startup」）
+    startup = '--startup' in sys.argv or sys.argv[1:] == ['startup']
     httpd = server.create_server()
     if httpd is None:
         # もう起動している（サインインのときなら、前に出さずにそのまま終わる）

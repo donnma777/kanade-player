@@ -27,7 +27,7 @@ SKIP = {'app/build_portable.py', 'app/make_icon.py'}
 # 起動用：Kanade.exe は python.org の署名つき pythonw.exe を名前だけ変えたもの
 # （スマートアプリコントロールは、ネットから落とした .bat・.cmd を実行させないため。署名は名前を変えても有効）。
 # 引数なしで起動されたときだけ、site-packages の sitecustomize.py（Python が起動のたびに読む）が app.py を動かす。
-BOOT_PY = """\"\"\"Kanade.exe（名前を変えた pythonw.exe）を引数なし（か --startup だけ）で開いたとき、app.py を動かす。
+BOOT_PY = """\"\"\"Kanade.exe（名前を変えた pythonw.exe）を引数なし（か startup だけ）で開いたとき、app.py を動かす。
 ほかの起動（python.exe・ほかの引数つき）では何もしない。\"\"\"
 import os
 import sys
@@ -53,9 +53,10 @@ def _unblock(base):
 
 
 def _boot():
-    # 引数なし、か「--startup」（Windows にサインインしたときに開く）だけのとき
+    # 引数なし、か「startup」（Windows にサインインしたときに開く）だけのとき
+    # （「--startup」は Python がオプションとして止めてしまうので使わない。「startup」はファイル名とみなされるが、ここで先に動かして終わる）
     args = getattr(sys, 'orig_argv', [])[1:]
-    if os.path.basename(sys.executable).lower() != 'kanade.exe' or args not in ([], ['--startup']):
+    if os.path.basename(sys.executable).lower() != 'kanade.exe' or args not in ([], ['startup']):
         return
     base = os.path.dirname(os.path.abspath(sys.executable))
     app = os.path.join(base, 'app', 'app.py')

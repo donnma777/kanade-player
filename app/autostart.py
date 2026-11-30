@@ -5,7 +5,10 @@ import subprocess
 
 from make_shortcut import BASE, ROOT, NAME, ps, q
 
-STARTUP_ARG = '--startup'   # これで開いたときは、ほかのことは同じで、ウィンドウを最小化して開ける（設定で選ぶ）
+# これで開いたときは、ほかのことは同じで、ウィンドウを最小化して開ける（設定で選ぶ）。
+# 配る用の Kanade.exe（中身は Python）は「--」で始まる引数を Python のオプションとして止めてしまうので、「startup」を渡す
+STARTUP_ARG = '--startup'
+STARTUP_ARG_EXE = 'startup'
 
 
 def startup_dir():
@@ -19,7 +22,7 @@ def link_path():
 def _target():
     exe = os.path.join(ROOT, 'Kanade.exe')   # 配る用の ZIP
     if os.path.isfile(exe):
-        return exe, STARTUP_ARG
+        return exe, STARTUP_ARG_EXE
     pyw = os.path.join(ROOT, '.venv', 'Scripts', 'pythonw.exe')   # setup.bat で入れたとき・開発用
     return pyw, f'"{os.path.join(BASE, "app.py")}" {STARTUP_ARG}'
 
