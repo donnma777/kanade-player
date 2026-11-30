@@ -879,14 +879,8 @@ function selectedIds() {
 function updateToolbar() {
   const n = selectedIds().length;
   $('#toolbar').classList.toggle('empty', !n);
-  const hints = {
-    list: 'ダブルクリックで再生・右クリックでメニュー・Ctrl / Shift で複数選択' + (S.reorder ? '・ドラッグで並べ替え' : ''),
-    grid: 'ダブルクリックで開く・右クリックでメニュー・プレイリストへドラッグで追加',
-    groups: 'クリックで開く・右クリックでメニュー',
-  };
-  $('#hint').textContent = n ? '' : S.view === 'videos' ? 'クリックで再生・右クリックでメニュー（曲と結び付ける）。曲と同じフォルダに同じ名前で置いた動画は、その曲の MV になります'
-    : S.view === 'playlists' ? 'クリックで開く・右クリックでメニュー（説明・条件で曲を追加など）'
-    : S.view === 'cd' ? '' : (hints[S.mode] || '');
+  // 操作の説明（ダブルクリックで再生 など）は出さない（ユーザーと決めた。見れば分かるため）
+  $('#hint').textContent = '';
 }
 
 function updateStatus() {
