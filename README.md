@@ -134,3 +134,7 @@ $env:MP_HTTP_HOST = '100.x.x.x'; $env:MP_HTTP_TOKEN = '<長いランダムな文
 
 - CD の取り込みの AccurateRip での確認（ドライブの読み取りのずれを測る必要がある）
 - 音から曲を調べる（AcoustID）
+
+## 利用規約
+
+無料で使えます。使うときは [どんまうんど-Tools の利用規約](https://donnma.com/tool/terms/) に従ってください（改変したものも含めて、再配布はご遠慮ください）。ライセンスは付けていません。
