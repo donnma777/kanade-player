@@ -165,12 +165,14 @@ function render() {
   $('#vol').parentNode.style.visibility = mode === 'remote' ? '' : 'hidden';   // この機械で聴くときは、機械の音量ボタンで
   if (mode === 'remote' && !volTouch) $('#vol').value = ST.volume ?? 80;
   const rate = mode === 'remote' ? (+ST.rate || 1) : (+localStorage.getItem('kanade.rate') || 1);
-  $('#rates').innerHTML = RATES.map(r => `<button data-rate="${r}" class="${Math.abs(r - rate) < 0.001 ? 'on' : ''}">${r}×</button>`).join('');
+  $('#rates').innerHTML = RATES.map(r => `<button data-rate="${r}" class="${Math.abs(r - rate) < 0.001 ? 'on' : ''}">${r}×</button>`).join('')
+    + (mode === 'remote' ? `<button data-kara class="${ST.karaoke ? 'on' : ''}">カラオケ</button>` : '');
   progress();
   renderQueue();
 }
 const RATES = [0.75, 1, 1.25, 1.5, 2];
 $('#rates').onclick = e => {
+  if (e.target.closest('[data-kara]')) { cmd('karaoke', !ST.karaoke); ST.karaoke = !ST.karaoke; render(); return; }
   const b = e.target.closest('[data-rate]'); if (!b) return;
   const r = +b.dataset.rate;
   if (mode === 'remote') { cmd('rate', r); ST.rate = r; }

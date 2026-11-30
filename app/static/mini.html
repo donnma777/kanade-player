@@ -196,12 +196,18 @@ es.onopen = () => cmd('lyrics', lyrOn);   // 本体に「歌詞を読んでお�
 es.addEventListener('state', e => { st = JSON.parse(e.data); base = Math.min(Date.now(), (st.at || Date.now() / 1000) * 1000); show(); });
 
 // 「⋯」のメニュー：シークバーと 前・再生・次 以外の操作はここ
-let sleepOpen = false;
+let sleepOpen = false, rateOpen = false;
 function buildMenu() {
   const m = $('#menu');
   const left = sleepLeft(), sleepOn = st.sleep_at || st.sleep_track;
   const rep = { off: 'なし', all: '全部', one: '1曲' }[st.repeat || 'off'];
   const sleepLabel = left ? `⏾ あと ${left}分` : st.sleep_track ? '⏾ 今の曲まで' : '⏾ スリープ';
+  if (rateOpen) {
+    // 再生の速さの選び方
+    m.innerHTML = `<div class="head"><button class="x" data-a="back" title="戻る">←</button><span>再生の速さ</span><button class="x" data-a="close" title="閉じる">✕</button></div>
+      <div class="chips">${[0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map(x => `<button class="chip${Math.abs(x - (+st.rate || 1)) < 0.001 ? ' on' : ''}" data-r="${x}">${x.toFixed(2).replace(/0$/, '')}×</button>`).join('')}</div>`;
+    return;
+  }
   if (sleepOpen) {
     // スリープタイマーの選び方
     m.innerHTML = `<div class="head"><button class="x" data-a="back" title="戻る">←</button><span>スリープタイマー${left ? `（あと ${left}分）` : st.sleep_track ? '（今の曲まで）' : ''}</span><button class="x" data-a="close" title="閉じる">✕</button></div>
@@ -215,6 +221,8 @@ function buildMenu() {
       <button class="chip${st.shuffle ? ' on' : ''}" data-a="shuffle">⤮ シャッフル</button>
       <button class="chip${st.repeat && st.repeat !== 'off' ? ' on' : ''}" data-a="repeat">↻ リピート：${rep}</button>
       <button class="chip" data-a="stop">■ 停止</button>
+      <button class="chip${(+st.rate || 1) !== 1 ? ' on' : ''}" data-a="rate">速さ ${(+st.rate || 1).toFixed(2).replace(/0$/, '')}×</button>
+      <button class="chip${st.karaoke ? ' on' : ''}" data-a="karaoke">カラオケ</button>
       <button class="chip${sleepOn ? ' on' : ''}" data-a="sleep">${sleepLabel}</button>
       <button class="chip" data-a="main">⤢ 大きい画面</button>
     </div>`;
@@ -234,7 +242,7 @@ $('#more').onclick = e => {
   e.stopPropagation();
   const m = $('#menu');
   if (!m.hidden) { m.hidden = true; return; }
-  sleepOpen = false;
+  sleepOpen = false; rateOpen = false;
   m.hidden = false;
   buildMenu();
 };
@@ -242,9 +250,12 @@ $('#menu').onclick = e => {
   e.stopPropagation();
   const s = e.target.closest('[data-s]');
   if (s) { $('#menu').hidden = true; cmd('sleep', s.dataset.s === 'track' ? 'track' : +s.dataset.s); return; }
+  const r = e.target.closest('[data-r]');
+  if (r) { rateOpen = false; cmd('rate', +r.dataset.r); st.rate = +r.dataset.r; buildMenu(); return; }
   const a = e.target.closest('[data-a]')?.dataset.a;
   if (!a) return;
-  if (a === 'sleep' || a === 'back') { sleepOpen = a === 'sleep'; buildMenu(); return; }
+  if (a === 'rate') { rateOpen = true; buildMenu(); return; }
+  if (a === 'sleep' || a === 'back') { sleepOpen = a === 'sleep'; rateOpen = false; buildMenu(); return; }
   if (a === 'close') { $('#menu').hidden = true; return; }
   if (a === 'main') { $('#menu').hidden = true; cmd('open_main'); return; }
   // 切り替え（歌詞・シャッフル・リピート・停止）は、パネルを開いたまま様子を見せる
@@ -254,7 +265,7 @@ $('#menu').onclick = e => {
     cmd('lyrics', lyrOn);
     show();
     buildMenu();
-  } else cmd(a);   // shuffle・repeat・stop（本体から様子が返ってきたら作り直す）
+  } else cmd(a);   // shuffle・repeat・stop・karaoke（本体から様子が返ってきたら作り直す）
 };
 document.addEventListener('click', e => { if (!e.target.closest('#menu')) $('#menu').hidden = true; });
 

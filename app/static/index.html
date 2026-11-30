@@ -125,6 +125,7 @@
       <button id="btnLyr" class="ghost eq-btn" title="歌詞をバーに出す（時刻つきの歌詞のとき）">歌詞</button>
       <button id="btnEq" class="ghost eq-btn" title="イコライザー">EQ</button>
       <button id="btnRate" class="ghost eq-btn" title="再生の速さ（Ctrl+Shift+＞ ＜）。曲を変えても同じ速さのまま">1.0×</button>
+      <button id="btnKara" class="ghost eq-btn" title="カラオケ：真ん中にあるボーカルを小さくする（Ctrl+K）">カラオケ</button>
       <div class="vol-wrap" id="volWrap">
         <button id="btnMute" class="ghost icon vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="19" height="19" id="volIcon"></svg><span class="vol-level"><i id="volLevel"></i></span></button>
         <div class="vol-pop"><span id="volPct">80</span><input id="volume" type="range" min="0" max="100" value="80" title="音量"></div>
@@ -168,6 +169,8 @@
       <div class="vol-pop"><input id="bigVol" type="range" min="0" max="100" value="80" title="音量"><span id="bigVolPct">80</span></div>
     </div>
     <button id="bigEq" class="ghost" title="イコライザー">EQ</button>
+    <button id="bigRate" class="ghost" title="再生の速さ">1.0×</button>
+    <button id="bigKara" class="ghost" title="カラオケ（ボーカルを小さくする）">カラオケ</button>
     <button id="bigSleep" class="ghost" title="スリープタイマー">⏾</button>
     <button id="bigLyr" class="ghost" title="歌詞を出す・隠す">歌詞</button>
     <button id="bigJk" class="ghost" title="ジャケットを大きく出して、曲名・操作・歌詞をその上に重ねる（J）">ジャケット</button>
@@ -384,6 +387,7 @@
       <tr><td><kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>前の曲・次の曲</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>音量を上げる・下げる</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td><td>消音・元の音量に戻す</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>カラオケ（真ん中のボーカルを小さくする）の入・切</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>&gt;</kbd> <kbd>&lt;</kbd></td><td>再生の速さを上げる・下げる（0.5×〜2.0×。再生バーの「1.0×」でも）</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd>・<kbd>R</kbd></td><td>シャッフル・リピート</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd>・<kbd>Q</kbd></td><td>歌詞・キュー</td></tr>

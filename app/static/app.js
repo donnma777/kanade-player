@@ -3001,8 +3001,9 @@ function applyRate() {
     el.defaultPlaybackRate = r;   // 曲を変えても（src を入れ直しても）この速さ
     el.playbackRate = r;
   }
-  const b = $('#btnRate');
-  if (b) { b.textContent = `${r.toFixed(r % 1 && r * 100 % 10 ? 2 : 1)}×`; b.classList.toggle('on', r !== 1); }
+  for (const b of [$('#btnRate'), $('#bigRate')]) {
+    if (b) { b.textContent = `${r.toFixed(r % 1 && r * 100 % 10 ? 2 : 1)}×`; b.classList.toggle('on', r !== 1); }
+  }
 }
 function setRate(r) {
   PB.rate = Math.max(0.5, Math.min(2, Math.round((+r || 1) * 100) / 100));
@@ -3015,6 +3016,28 @@ function stepRate(dir) {
   const i = RATES.findIndex(x => x >= r - 0.001);
   setRate(RATES[Math.max(0, Math.min(RATES.length - 1, (i < 0 ? RATES.length - 1 : i) + dir))]);
   toast(`再生の速さ ${(+PB.rate).toFixed(2).replace(/0$/, '')}×`);
+}
+
+// ---------- カラオケ（真ん中のボーカルを小さくする） ----------
+function applyKaraoke(quiet) {
+  const on = !!PB.karaoke;
+  if (G) {
+    const now = G.ctx.currentTime;
+    G.dry.gain.setTargetAtTime(on ? 0 : 1, now, quiet ? 0.001 : 0.05);
+    G.wet.gain.setTargetAtTime(on ? 1.3 : 0, now, quiet ? 0.001 : 0.05);   // 打ち消した分、少し大きく
+  }
+  for (const id of ['#btnKara', '#bigKara']) $(id)?.classList.toggle('on', on);
+}
+function setKaraoke(on) {
+  PB.karaoke = on === undefined || on === null ? !PB.karaoke : !!on;
+  savePB();
+  if (PB.karaoke) ensureGraph();
+  applyKaraoke();
+  pushRemote(true);
+  if (PB.karaoke && !localStorage.getItem('mp.karaTold')) {
+    localStorage.setItem('mp.karaTold', '1');
+    toast('カラオケ：真ん中にあるボーカルを小さくします。ボーカルが左右に広がっている曲・モノラルの曲では、うまく消えません。ミュージックビデオ・キャストでは効きません');
+  }
 }
 
 // ---------- 曲のつなぎ（クロスフェード） ----------
@@ -3243,7 +3266,7 @@ function pushRemote(force = false) {
       casting: !!casting(),
       lyric: S.miniLine?.[0] || '', lyric_next: S.miniLine?.[1] || '',
       has_lyrics: !!(S.lyr && S.lyr.tid === t?.id && S.lyr.lines),
-      shuffle: !!S.shuffle, repeat: S.repeat || 'off', rate: +PB.rate || 1,
+      shuffle: !!S.shuffle, repeat: S.repeat || 'off', rate: +PB.rate || 1, karaoke: !!PB.karaoke,
       queue: S.queue.slice(0, 2000), qi: S.qi,   // スマホの画面のキュー
       cid: CID,
       sleep_at: typeof SLEEP !== 'undefined' && SLEEP.at ? SLEEP.at / 1000 : 0, sleep_track: typeof SLEEP !== 'undefined' && SLEEP.afterTrack,
@@ -3277,6 +3300,7 @@ function remoteCmd(cmd, arg) {
     toast(cmd === 'play_ids' ? `${who} ${ids.length}曲を再生しました` : `${who} ${ids.length}曲を${arg.next ? '次に再生' : 'キューに追加'}しました`);
   }
   else if (cmd === 'rate' && Number.isFinite(+arg)) setRate(+arg);
+  else if (cmd === 'karaoke') setKaraoke(typeof arg === 'boolean' ? arg : undefined);
   else if (cmd === 'play_at' && Number.isInteger(+arg) && +arg >= 0 && +arg < S.queue.length) { S.qi = +arg; playCurrent(true); }
   else if (cmd === 'repeat') $('#btnRepeat').click();
   else if (cmd === 'sleep') arg === 'track' ? setSleep(0, true) : setSleep(Math.max(0, Math.min(600, +arg || 0)));
@@ -3350,7 +3374,7 @@ const EQ_PRESETS = {
   classical: ['クラシック', [3, 2, 1, 0, 0, 0, -1, -1, 1, 2]],
   loudness: ['小さい音でも聴きやすく', [5, 4, 1, 0, -1, 0, -1, 0, 3, 5]],
 };
-const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), resume: false, xfade: 0, xfAlbum: true, rate: 1 },
+const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), resume: false, xfade: 0, xfAlbum: true, rate: 1, karaoke: false },
   JSON.parse(localStorage.getItem('mp.playback') || '{}'));
 const savePB = () => localStorage.setItem('mp.playback', JSON.stringify(PB));
 let G = null; // { ctx, filters, gain }
@@ -3369,12 +3393,29 @@ function ensureGraph() {
       return b;
     });
     const gain = ctx.createGain();
-    const inG = ctx.createGain(), outG = ctx.createGain();
-    [src, inG, ...filters, gain, ctx.destination].reduce((a, b) => (a.connect(b), b));
+    const inG = ctx.createGain(), outG = ctx.createGain(), pre = ctx.createGain();
+    src.connect(inG); inG.connect(pre);
+    [...filters, gain, ctx.destination].reduce((a, b) => (a.connect(b), b));
     // クロスフェードで終わりかけの曲を鳴らす（同じ EQ・音量・再生機器を通る）
     ctx.createMediaElementSource($('#audioFade')).connect(outG);
-    outG.connect(filters[0]);
-    G = { ctx, filters, gain, inG, outG };
+    outG.connect(pre);
+    // カラオケ：真ん中の音（ボーカルが多い）を、左 − 右 で打ち消す。低い音（ベース・バスドラム）は元の音を残して混ぜる
+    // dry（そのまま）と wet（カラオケ）の音量を交差させて切り替える（音が途切れないように）
+    const dry = ctx.createGain(), wet = ctx.createGain();
+    pre.connect(dry); dry.connect(filters[0]);
+    const split = ctx.createChannelSplitter(2), right = ctx.createGain(), side = ctx.createGain();
+    right.gain.value = -1;
+    side.channelCount = 1; side.channelCountMode = 'explicit';
+    pre.connect(split);
+    split.connect(side, 0); split.connect(right, 1); right.connect(side);
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 120;
+    const merge = ctx.createChannelMerger(2), kOut = ctx.createGain();
+    side.connect(hp); hp.connect(merge, 0, 0); hp.connect(merge, 0, 1);
+    merge.connect(kOut); pre.connect(lp); lp.connect(kOut);
+    kOut.connect(wet); wet.connect(filters[0]);
+    G = { ctx, filters, gain, inG, outG, dry, wet };
+    applyKaraoke(true);
     applyEq();
     applyGain();
     applySink(true);
@@ -3482,6 +3523,13 @@ function toggleEq(open = $('#eqPop').hidden) {
   if (open) renderEqPanel();
 }
 $('#btnEq').onclick = () => { $('#eqPop').classList.remove('in-big'); toggleEq(); };
+$('#btnKara').onclick = () => setKaraoke();
+$('#bigKara').onclick = () => setKaraoke();
+$('#bigRate').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); rateMenu(r.left - 40, r.bottom + 6); };
+applyKaraoke(true);
+function rateMenu(x, y) {
+  showMenu(x, y, RATES.map(v => ({ label: `${v === +PB.rate ? '✓ ' : '　'}${v.toFixed(2).replace(/0$/, '')}×`, fn: () => setRate(v) })));
+}
 $('#btnRate').onclick = e => {
   const r = e.currentTarget.getBoundingClientRect();
   showMenu(r.left, r.top - 8 - RATES.length * 30, RATES.map(x => ({ label: `${x === +PB.rate ? '✓ ' : '　'}${x.toFixed(2).replace(/0$/, '')}×`, fn: () => setRate(x) })));
@@ -6747,7 +6795,8 @@ document.addEventListener('keydown', e => {
     if (e.shiftKey && c === 'Period') return k(() => stepRate(1));    // Ctrl+Shift+＞ 速く
     if (e.shiftKey && c === 'Comma') return k(() => stepRate(-1));    // Ctrl+Shift+＜ 遅く
     if (c === 'Comma') return k(() => openSettings());
-    if (c === 'KeyM' && e.shiftKey) return k(() => $('#btnMute').click());   // 消音・元に戻す（Ctrl+M はミニプレイヤー）
+    if (c === 'KeyM' && e.shiftKey) return k(() => $('#btnMute').click());
+    if (c === 'KeyK' && !e.shiftKey && !typing) return k(() => setKaraoke());   // 消音・元に戻す（Ctrl+M はミニプレイヤー）
     if (typing || e.shiftKey) return;   // ここから下は、文字を打つ欄では効かせない（Ctrl+← などは欄の中の操作）
     if (c === 'ArrowRight') return k(() => next(false));
     if (c === 'ArrowLeft') return k(prev);
