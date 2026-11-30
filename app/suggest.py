@@ -12,7 +12,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 
-UA = 'Kanade/0.1 (+https://github.com/donnma777/kanade-player)'
+UA = 'Kanade/0.3 (+https://github.com/donnma777/kanade-player)'
 TIMEOUT = 8
 COVER_HOSTS = ('mzstatic.com', 'coverartarchive.org', 'archive.org')
 GENERIC_DIRS = {'music', 'ミュージック', 'download', 'downloads', 'ダウンロード', 'desktop',

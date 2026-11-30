@@ -10,7 +10,7 @@ import urllib.request
 import suggest
 
 API = 'https://lrclib.net/api'
-UA = 'Kanade/0.1 (+https://github.com/donnma777/kanade-player)'
+UA = 'Kanade/0.3 (+https://github.com/donnma777/kanade-player)'
 MISS_DAYS = 7  # 見つからなかった曲は、この日数は探し直さない
 
 

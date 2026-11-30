@@ -14,7 +14,7 @@ import zipfile
 
 BASE = os.path.dirname(os.path.abspath(__file__))   # app フォルダ
 REPO = os.path.dirname(BASE)                          # リポジトリの一番上
-VERSION = '0.2.0'
+VERSION = '0.3.0'
 PY = '.'.join(map(str, sys.version_info[:3]))
 PY_TAG = f'{sys.version_info[0]}{sys.version_info[1]}'
 EMBED_URL = f'https://www.python.org/ftp/python/{PY}/python-{PY}-embed-amd64.zip'
