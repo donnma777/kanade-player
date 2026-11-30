@@ -1,0 +1,275 @@
+"""タグの候補を出す。ファイル名・同じフォルダの曲・iTunes Search API・MusicBrainz から。"""
+import json
+import os
+import re
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
+
+UA = 'Kanade/0.1 (+https://github.com/donnma777/kanade-player)'
+TIMEOUT = 8
+COVER_HOSTS = ('mzstatic.com', 'coverartarchive.org', 'archive.org')
+GENERIC_DIRS = {'music', 'ミュージック', 'download', 'downloads', 'ダウンロード', 'desktop',
+                'デスクトップ', 'new folder', '新しいフォルダー', 'unknown', 'misc', 'その他'}
+
+_mb_lock = threading.Lock()
+_mb_last = 0.0
+
+
+def norm(s):
+    s = unicodedata.normalize('NFKC', str(s or '')).lower()
+    return re.sub(r'[\s\-_・~〜!！?？.,、。\'"()\[\]（）「」『』]+', '', s)
+
+
+def sim(a, b):
+    a, b = norm(a), norm(b)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if a in b or b in a:
+        return 0.85
+    return SequenceMatcher(None, a, b).ratio()
+
+
+def _get_json(url, headers=None):
+    req = urllib.request.Request(url, headers={'User-Agent': UA, **(headers or {})})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        return json.loads(r.read().decode('utf-8'))
+
+
+# ---------- ファイル名から ----------
+
+def parse_filename(path):
+    stem = os.path.splitext(os.path.basename(path))[0]
+    s = unicodedata.normalize('NFKC', stem).replace('_', ' ').strip()
+    out = {}
+    m = re.match(r'^(?:(\d{1,2})[-.])?(\d{1,3})\s*(?:[-.)]\s*|\s+)(.+)$', s)
+    if m and int(m.group(2)) < 200:
+        if m.group(1):
+            out['disc'] = str(int(m.group(1)))
+        out['track'] = str(int(m.group(2)))
+        s = m.group(3).strip()
+    parts = [p.strip() for p in re.split(r'\s+-\s+|\s+–\s+', s) if p.strip()]
+    if len(parts) >= 2:
+        out['artist'] = parts[0]
+        out['title'] = ' - '.join(parts[1:])
+    else:
+        out['title'] = s
+    return out
+
+
+def _folder_guess(path, roots):
+    """アーティスト/アルバム/曲 の並びならフォルダ名を使う"""
+    d = os.path.dirname(os.path.abspath(path))
+    roots = [os.path.normcase(os.path.abspath(r)) for r in roots]
+    out = {}
+    if os.path.normcase(d) in roots:
+        return out
+    album = os.path.basename(d)
+    if album and album.lower() not in GENERIC_DIRS:
+        m = re.match(r'^(.+?)\s+-\s+(.+)$', album)
+        if m:
+            out['albumartist'], out['album'] = m.group(1).strip(), m.group(2).strip()
+        else:
+            out['album'] = album
+        parent = os.path.dirname(d)
+        pname = os.path.basename(parent)
+        if 'albumartist' not in out and os.path.normcase(parent) not in roots \
+                and pname and pname.lower() not in GENERIC_DIRS:
+            out['albumartist'] = pname
+    return out
+
+
+def local_candidate(track, siblings, roots):
+    guess = parse_filename(track['path'])
+    fields = {}
+    for k, v in _folder_guess(track['path'], roots).items():
+        fields[k] = v
+    # 同じフォルダのほかの曲で多い値
+    from_sib = []
+    for k in ('album', 'albumartist', 'year', 'genre', 'disctotal'):
+        vals = [str(s[k]) for s in siblings if s['id'] != track['id'] and s.get(k)]
+        if vals:
+            v, n = Counter(vals).most_common(1)[0]
+            if n * 2 >= len(vals):
+                fields[k] = v
+                from_sib.append(k)
+    artists = [s['artist'] for s in siblings if s['id'] != track['id'] and s.get('artist')]
+    if artists:
+        v, n = Counter(artists).most_common(1)[0]
+        if n * 2 >= len(artists):
+            fields['artist'] = v
+    fields.update({k: v for k, v in guess.items() if v})
+    if 'albumartist' in fields and 'artist' not in fields:
+        fields['artist'] = fields['albumartist']
+    if siblings and 'tracktotal' not in fields and len(siblings) > 1 and 'track' in fields:
+        nums = [s['track'] for s in siblings if s.get('track')]
+        fields['tracktotal'] = str(max([len(siblings), *nums]))
+    if not fields:
+        return None
+    label = 'ファイル名' + ('・同じフォルダの曲' if from_sib else '') + 'から'
+    return {'source': 'local', 'source_label': label, 'score': 50, 'fields': fields,
+            'cover_url': None, 'thumb': None}
+
+
+# ---------- iTunes ----------
+
+def search_itunes(title, artist):
+    term = f'{artist} {title}'.strip()
+    if not term:
+        return []
+    q = urllib.parse.urlencode({'term': term, 'media': 'music', 'entity': 'song',
+                                'country': 'JP', 'lang': 'ja_jp', 'limit': 15})
+    data = _get_json('https://itunes.apple.com/search?' + q)
+    out = []
+    for r in data.get('results', []):
+        if r.get('kind') != 'song':
+            continue
+        art = r.get('artworkUrl100') or ''
+        out.append({
+            'source': 'itunes', 'source_label': 'iTunes',
+            'fields': {
+                'title': r.get('trackName', ''), 'artist': r.get('artistName', ''),
+                'album': r.get('collectionName', ''),
+                'albumartist': r.get('collectionArtistName') or r.get('artistName', ''),
+                'track': str(r.get('trackNumber') or ''), 'tracktotal': str(r.get('trackCount') or ''),
+                'disc': str(r.get('discNumber') or ''), 'disctotal': str(r.get('discCount') or ''),
+                'year': (r.get('releaseDate') or '')[:4], 'genre': r.get('primaryGenreName', ''),
+            },
+            'length': (r.get('trackTimeMillis') or 0) / 1000,
+            'thumb': art or None,
+            'cover_url': art.replace('100x100bb', '600x600bb') if art else None,
+        })
+    return out
+
+
+# ---------- MusicBrainz ----------
+
+def _mb_quote(s):
+    return '"' + re.sub(r'(["\\])', r'\\\1', s) + '"'
+
+
+def search_musicbrainz(title, artist):
+    global _mb_last
+    if not title:
+        return []
+    q = f'recording:{_mb_quote(title)}'
+    if artist:
+        q += f' AND artist:{_mb_quote(artist)}'
+    url = 'https://musicbrainz.org/ws/2/recording?' + urllib.parse.urlencode(
+        {'query': q, 'fmt': 'json', 'limit': 10})
+    for attempt in range(2):
+        with _mb_lock:  # 1秒に1回まで
+            wait = 1.1 - (time.time() - _mb_last)
+            if wait > 0:
+                time.sleep(wait)
+            _mb_last = time.time()
+        try:
+            data = _get_json(url)
+            break
+        except urllib.error.HTTPError as e:
+            # 混んでいると 503 が返るので、少し待って1回だけやり直す
+            if e.code != 503 or attempt:
+                raise
+            time.sleep(1.5)
+    out = []
+    for rec in data.get('recordings', []):
+        credit = ''.join(a.get('name', '') + a.get('joinphrase', '') for a in rec.get('artist-credit', []))
+        releases = rec.get('releases') or []
+        releases.sort(key=lambda r: (r.get('status') != 'Official',
+                                     (r.get('release-group') or {}).get('primary-type') != 'Album',
+                                     r.get('date') or '9999'))
+        for rel in releases[:2]:
+            media = (rel.get('media') or [{}])[0]
+            tr = (media.get('track') or [{}])[0]
+            rel_credit = ''.join(a.get('name', '') + a.get('joinphrase', '')
+                                 for a in rel.get('artist-credit', [])) or credit
+            out.append({
+                'source': 'musicbrainz', 'source_label': 'MusicBrainz',
+                'fields': {
+                    'title': rec.get('title', ''), 'artist': credit, 'album': rel.get('title', ''),
+                    'albumartist': rel_credit,
+                    'track': str(tr.get('number') or '') if str(tr.get('number') or '').isdigit() else '',
+                    'tracktotal': str(media.get('track-count') or rel.get('track-count') or ''),
+                    'disc': str(media.get('position') or ''),
+                    'disctotal': '', 'year': (rel.get('date') or '')[:4], 'genre': '',
+                },
+                'length': (rec.get('length') or 0) / 1000,
+                'thumb': f'https://coverartarchive.org/release/{rel["id"]}/front-250',
+                'cover_url': f'https://coverartarchive.org/release/{rel["id"]}/front-500',
+            })
+    return out
+
+
+# ---------- まとめ ----------
+
+def _score(c, title, artist, duration):
+    f = c['fields']
+    s = 0.55 * sim(title, f['title'])
+    s += 0.25 * sim(artist, f['artist']) if artist else 0.12
+    if duration and c.get('length'):
+        diff = abs(duration - c['length'])
+        s += 0.2 * max(0.0, 1 - max(0.0, diff - 2) / 15)
+    else:
+        s += 0.08
+    return round(s * 100)
+
+
+def suggest(track, siblings, roots):
+    guess = parse_filename(track['path'])
+    title = track.get('title') or guess.get('title', '')
+    artist = track.get('artist') or guess.get('artist', '') or track.get('albumartist') or ''
+    results, errors = [], []
+    local = local_candidate(track, siblings, roots)
+
+    def run(fn):
+        try:
+            return fn(title, artist)
+        except Exception as e:
+            errors.append(f'{fn.__name__.replace("search_", "")}: {e}')
+            return []
+
+    with ThreadPoolExecutor(2) as ex:
+        for rs in ex.map(run, [search_itunes, search_musicbrainz]):
+            results.extend(rs)
+    # アーティストつきで見つからなければ曲名だけで
+    if artist and not results and title:
+        try:
+            results.extend(search_itunes(title, ''))
+        except Exception:
+            pass
+    for c in results:
+        c['score'] = _score(c, title, artist, track.get('duration'))
+        c.pop('length', None)
+    seen, uniq = set(), []
+    for c in sorted(results, key=lambda c: -c['score']):
+        key = (c['source'], norm(c['fields']['title']), norm(c['fields']['artist']), norm(c['fields']['album']))
+        if key not in seen:
+            seen.add(key)
+            uniq.append(c)
+    out = uniq[:12]
+    if local:
+        out.append(local)
+    return {'query': {'title': title, 'artist': artist}, 'candidates': out, 'errors': errors}
+
+
+def fetch_cover(url):
+    host = urllib.parse.urlparse(url).hostname or ''
+    if not any(host == h or host.endswith('.' + h) for h in COVER_HOSTS):
+        raise ValueError('この場所の画像は使えません')
+    req = urllib.request.Request(url, headers={'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        final = urllib.parse.urlparse(r.geturl()).hostname or ''
+        if not any(final == h or final.endswith('.' + h) for h in COVER_HOSTS):
+            raise ValueError('この場所の画像は使えません')
+        data = r.read(10 * 1024 * 1024 + 1)
+    if len(data) > 10 * 1024 * 1024:
+        raise ValueError('画像が大きすぎます')
+    return data

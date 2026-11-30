@@ -1,0 +1,5657 @@
+'use strict';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const audio = $('#audio');
+const ROW = 34;
+const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
+
+const LIB_TABS = ['songs', 'albums', 'artists', 'genres', 'years', 'folders'];
+const TAB_NAMES = { songs: '曲', albums: 'アルバム', artists: 'アーティスト', genres: 'ジャンル', years: '年', folders: 'フォルダ' };
+const TAB_GROUP = { artists: 'artist', genres: 'genre', years: 'year', folders: 'folder' };
+const GROUP_NAMES = { artist: 'アーティスト', genre: 'ジャンル', year: '年', folder: 'フォルダ' };
+const VIEW_TITLES = { recent: '最近追加', top: 'よく聴く', untagged: 'タグが足りない曲', nowplaying: '再生中' };
+
+const S = {
+  tracks: [], byId: new Map(), pls: [],
+  tab: localStorage.getItem('mp.tab') || 'albums',
+  view: null, arg: null, history: [],
+  search: '', sort: { key: null, dir: 1 },
+  mode: 'list',            // list / grid / groups / now
+  visible: [], sel: new Set(), anchor: -1, listBody: null,
+  gridAlbums: [], selAlb: new Set(), albAnchor: -1,
+  groupItems: [],
+  queue: [], qi: -1, shuffle: false, repeat: 'off', counted: false,
+  panel: null, drag: null,
+};
+if (!LIB_TABS.includes(S.tab)) S.tab = 'albums';
+S.view = S.tab;
+
+// ---------- 共通 ----------
+
+async function api(path, body) {
+  const opt = { headers: {} };
+  if (body !== undefined) {
+    opt.method = 'POST';
+    opt.headers['Content-Type'] = 'application/json';
+    opt.headers['X-MP'] = '1';
+    opt.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `エラー（${r.status}）`);
+  return j;
+}
+
+let toastTimer;
+function toast(msg, err = false) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.className = 'toast' + (err ? ' err' : '');
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, err ? 6000 : 2500);
+}
+
+function ask(text, yes = 'OK', input = null) {
+  const d = $('#ask');
+  const inp = $('#askInput');
+  $('#askText').textContent = text;
+  $('#askYes').textContent = yes;
+  inp.hidden = input === null;
+  if (input !== null) inp.value = input;
+  d.showModal();
+  if (input !== null) { inp.focus(); inp.select(); }
+  return new Promise(res => {
+    const done = v => {
+      d.close();
+      $('#askYes').onclick = $('#askNo').onclick = inp.onkeydown = null;
+      res(v);
+    };
+    $('#askYes').onclick = () => done(input === null ? true : inp.value.trim());
+    $('#askNo').onclick = () => done(input === null ? false : null);
+    inp.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); done(inp.value.trim()); } };
+    d.oncancel = () => done(input === null ? false : null);
+  });
+}
+const askText = (text, value = '', yes = 'OK') => ask(text, yes, value);
+
+const fmt = sec => {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+};
+const fmtDb = v => (v ? `${v > 0 ? '+' : ''}${(+v).toFixed(1)} dB` : 'なし');
+const fmtPrecise = sec => {
+  const s = Math.max(0, +sec || 0);
+  const m = Math.floor(s / 60), r = s - m * 60;
+  return `${m}:${r < 10 ? '0' : ''}${Number.isInteger(r) ? r : r.toFixed(1)}`;
+};
+const fmtSize = b => {
+  const mb = (b || 0) / 1024 ** 2;
+  return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb >= 10 ? Math.round(mb) + ' MB' : mb.toFixed(1) + ' MB';
+};
+const sum = (arr, f) => arr.reduce((s, x) => s + (f(x) || 0), 0);
+const stem = f => f.replace(/\.[^.]+$/, '');
+const dirname = p => p.replace(/[\\/][^\\/]*$/, '');
+const basename = p => p.replace(/^.*[\\/]/, '');
+const tTitle = t => t.title || stem(t.file);
+const tArtist = t => t.artist || t.albumartist || '';
+const aArtist = t => t.albumartist || t.artist || '';
+const albumKey = t => aArtist(t) + '\u0000' + (t.album || '');
+// ジャケット：embed＝曲に埋め込み、folder＝フォルダの画像（cover.jpg など）
+const artUrl = (t, src, kind = 'thumb') => `/${kind}/${t.id}?src=${src}&v=${src === 'folder' ? t.fc_mtime : t.mtime}`;
+// 曲のジャケット：その曲の埋め込み → フォルダの画像
+const trackArt = (t, kind = 'thumb') => (!t ? null : t.has_cover ? artUrl(t, 'embed', kind) : t.folder_cover ? artUrl(t, 'folder', kind) : null);
+// アルバムのジャケット：フォルダの画像 → 曲の埋め込み
+function albumArt(tracks, kind = 'thumb') {
+  const f = tracks.find(t => t.folder_cover);
+  if (f) return artUrl(f, 'folder', kind);
+  const e = tracks.find(t => t.has_cover);
+  return e ? artUrl(e, 'embed', kind) : null;
+}
+const isUntagged = t => !t.title || !t.artist || !t.album;
+const normStr = s => String(s || '').normalize('NFKC').toLowerCase();
+const GROUPERS = {
+  artist: aArtist,
+  genre: t => t.genre || '',
+  year: t => String(t.year || '').slice(0, 4),
+  folder: t => dirname(t.path),
+};
+const groupLabel = (type, v) => v || { artist: '不明なアーティスト', genre: 'ジャンルなし', year: '年なし', folder: '' }[type];
+
+function hay(t) {
+  if (t._hay === undefined) t._hay = normStr([t.title, t.artist, t.albumartist, t.album, t.genre, t.year, t.file].join(' '));
+  return t._hay;
+}
+// ---------- 検索 ----------
+// ふつうの言葉は曲名・アーティスト・アルバムなどをまとめて探す。「列:値」でその列だけ。
+// 「-」を頭に付けると「含まない」。空白を含む値は "…" で囲む。
+//   artist:DECO  album:"VOCALOID COLLECTION"  year:2010-2015  year:>=2018  rating:4（★4以上）
+//   plays:>10  format:flac  hr（ハイレゾだけ）  -genre:アニメ
+const SEARCH_FIELDS = {
+  title: { names: ['title', '曲名', 'タイトル'], get: t => [t.title, t.titlesort, t.file] },
+  artist: { names: ['artist', 'アーティスト'], get: t => [t.artist, t.albumartist, t.artistsort, t.albumartistsort] },
+  albumartist: { names: ['albumartist', 'aa', 'アルバムアーティスト'], get: t => [t.albumartist, t.albumartistsort] },
+  album: { names: ['album', 'アルバム'], get: t => [t.album, t.albumsort] },
+  genre: { names: ['genre', 'ジャンル'], get: t => [t.genre] },
+  composer: { names: ['composer', '作曲', '作曲者'], get: t => [t.composer] },
+  file: { names: ['file', 'ファイル'], get: t => [t.file] },
+  folder: { names: ['folder', 'フォルダ'], get: t => [dirname(t.path)] },
+  format: { names: ['format', '形式'], exact: true, get: t => [t.format] },
+  year: { names: ['year', '年'], num: t => parseInt(t.year, 10) },
+  rating: { names: ['rating', '評価'], num: t => t.rating || 0, atLeast: true },
+  plays: { names: ['plays', '回数'], num: t => t.play_count || 0, atLeast: true },
+  bits: { names: ['bits', 'bit'], num: t => t.bits || 0, atLeast: true },
+  khz: { names: ['khz'], num: t => (t.sample_rate || 0) / 1000, atLeast: true },
+  // 何日前か（played:<30 ＝ 30 日以内に再生、added:<7 ＝ 7 日以内に追加）。再生したことがなければ ∞
+  played: { names: ['played', '再生した日'], num: t => (t.last_played ? (Date.now() / 1000 - t.last_played) / 86400 : Infinity) },
+  added: { names: ['added', '追加した日'], num: t => (t.added ? (Date.now() / 1000 - t.added) / 86400 : Infinity) },
+};
+const SEARCH_FLAGS = {
+  hr: t => isHiRes(t), 'ハイレゾ': t => isHiRes(t), lossless: t => !!t.lossless, 'ロスレス': t => !!t.lossless,
+  nocover: t => !t.has_cover && !t.folder_cover, 'ジャケットなし': t => !t.has_cover && !t.folder_cover,
+};
+const FIELD_BY_NAME = {};
+for (const [k, f] of Object.entries(SEARCH_FIELDS)) for (const n of f.names) FIELD_BY_NAME[normStr(n)] = k;
+
+// 「年:2010-2015」「>=4」などを判定の関数に
+function numTest(v, atLeast) {
+  let m;
+  if ((m = /^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)$/.exec(v))) return x => x >= +m[1] && x <= +m[2];
+  if ((m = /^(>=|<=|>|<|=)?\s*(\d+(?:\.\d+)?)$/.exec(v))) {
+    const n = +m[2], op = m[1] || (atLeast ? '>=' : '=');
+    return { '>=': x => x >= n, '<=': x => x <= n, '>': x => x > n, '<': x => x < n, '=': x => x === n }[op];
+  }
+  return null;
+}
+// 検索の言葉を分ける（"…" は 1 つ）
+function searchTokens(q) {
+  const out = [];
+  const re = /(-?)(?:([^\s:"]+):)?(?:"([^"]*)"?|(\S+))/g;
+  let m;
+  while ((m = re.exec(q))) {
+    const neg = !!m[1], key = m[2], val = m[3] ?? m[4] ?? '';
+    out.push({ neg, key, val });
+  }
+  return out;
+}
+let searchCache = { q: null, tests: [] };
+function searchTests(q) {
+  if (searchCache.q === q) return searchCache.tests;
+  // 「OR」で区切ると「どれかに当てはまる」（詳細検索の「いずれか」）
+  const groups = [[]];
+  for (const tk of searchTokens(q)) {
+    if (!tk.key && !tk.neg && tk.val === 'OR') groups.push([]);
+    else groups[groups.length - 1].push(tk);
+  }
+  let tests;
+  if (groups.length > 1) {
+    const gs = groups.filter(g => g.length).map(g => tokenTests(g));
+    tests = gs.length ? [t => gs.some(g => g.every(f => f(t)))] : [];
+  } else tests = tokenTests(groups[0]);
+  searchCache = { q, tests };
+  return tests;
+}
+function tokenTests(tokens) {
+  const tests = [];
+  for (const { neg, key, val } of tokens) {
+    let test = null;
+    // 「artist:」まで打ったところ（値がまだない）は、まだ絞らない
+    if (!key && /:$/.test(val) && FIELD_BY_NAME[normStr(val.slice(0, -1))]) continue;
+    const k = key && FIELD_BY_NAME[normStr(key)];
+    if (k) {
+      const f = SEARCH_FIELDS[k], v = normStr(val);
+      if (!v) continue;
+      if (f.num) {
+        const nt = numTest(v, f.atLeast);
+        test = nt ? t => nt(f.num(t)) : () => false;
+      } else if (f.exact) test = t => f.get(t).some(x => normStr(x) === v);
+      // 「artist:^DECO」＝で始まる、「artist:=DECO*27」＝と同じ
+      else if (v.startsWith('^') && v.length > 1) { const w = v.slice(1); test = t => f.get(t).some(x => normStr(x).startsWith(w)); }
+      else if (v.startsWith('=') && v.length > 1) { const w = v.slice(1); test = t => f.get(t).some(x => normStr(x) === w); }
+      else test = t => f.get(t).some(x => normStr(x).includes(v));
+    } else if (!key && SEARCH_FLAGS[normStr(val)]) {
+      test = SEARCH_FLAGS[normStr(val)];
+    } else {
+      // 知らない「列:」は、言葉ごと探す
+      const w = normStr(key ? `${key}:${val}` : val);
+      if (!w) continue;
+      test = t => hay(t).includes(w);
+    }
+    tests.push(neg ? t => !test(t) : test);
+  }
+  return tests;
+}
+function matches(t) {
+  if (!S.search) return true;
+  return searchTests(S.search).every(f => f(t));
+}
+// 検索欄に条件を足す（右クリックの「絞り込む」）
+function addSearch(cond) {
+  const box = $('#search');
+  const cur = box.value.trim();
+  if (searchTokens(cur).some(x => `${x.neg ? '-' : ''}${x.key ? x.key + ':' : ''}${/\s/.test(x.val) ? `"${x.val}"` : x.val}` === cond)) return;
+  box.value = (cur ? cur + ' ' : '') + cond;
+  box.dispatchEvent(new Event('input'));
+}
+const qv = v => (/[\s"]/.test(v) ? `"${String(v).replace(/"/g, '')}"` : v);
+
+function byAlbumOrder(a, b) {
+  return collator.compare(sortAArtist(a), sortAArtist(b)) || collator.compare(sortAlbum(a), sortAlbum(b))
+    || (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0) || collator.compare(sortTitle(a), sortTitle(b));
+}
+// 並べ替えの読み（タグの「並べ替え」）。なければ名前そのもの
+const sortTitle = t => t.titlesort || tTitle(t);
+const sortArtist = t => t.artistsort || tArtist(t);
+const sortAlbum = t => t.albumsort || t.album || '';
+const sortAArtist = t => (t.albumartist ? t.albumartistsort || t.albumartist : t.artistsort || t.artist || '');
+const byStr = f => (a, b) => collator.compare(f(a) || '', f(b) || '') || byAlbumOrder(a, b);
+const byNum = f => (a, b) => (f(a) || 0) - (f(b) || 0) || byAlbumOrder(a, b);
+const fmtDate = (s, withTime) => (s ? new Date(s * 1000).toLocaleString('ja-JP', withTime
+  ? { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }
+  : { year: 'numeric', month: '2-digit', day: '2-digit' }) : '');
+const kbps = t => (t.duration ? Math.round((t.size || 0) * 8 / t.duration / 1000) : 0);
+const numPair = (n, total) => (n ? `${n}${total ? '/' + total : ''}` : '');
+
+// 曲の一覧の列。w は幅、num は右寄せ、miss は値がないとき「（なし）」と出す
+// ハイレゾ：ロスレス（FLAC・WAV・ALAC など）で、CD（44.1kHz/16bit）を超えるもの
+const isHiRes = t => !!t.lossless && ((t.sample_rate || 0) > 48000 || (t.bits || 0) > 16);
+const qualityText = t => [t.bits ? `${t.bits}bit` : '', t.sample_rate ? `${+(t.sample_rate / 1000).toFixed(1)}kHz` : ''].filter(Boolean).join(' / ');
+const qualityNum = t => (t.lossless ? 1e9 : 0) + (t.bits || 0) * 1e6 + (t.sample_rate || 0);
+const COLUMNS = [
+  // アルバム（同じアルバムの曲をまとめて左に。曲が多ければジャケットも。Media Go のように）
+  { k: 'jacket', label: 'アルバム', menu: 'アルバム（まとめて・ジャケットつき）', w: '132px', sort: (a, b) => byAlbumOrder(a, b) },
+  // 1 行ずつの小さいジャケット（初めは出さない）
+  { k: 'thumb', label: '', menu: 'ジャケット（1曲ずつ）', w: '26px', sort: byNum(t => (t.has_cover || t.folder_cover ? 0 : 1)) },
+  { k: 'hr', label: 'HR', w: '30px', val: t => (isHiRes(t) ? 'HR' : ''), sort: (a, b) => isHiRes(b) - isHiRes(a) || qualityNum(b) - qualityNum(a) },
+  { k: 'no', label: '#', w: '44px', num: true, sort: (a, b) => (a.track || 0) - (b.track || 0) },
+  { k: 'title', label: 'タイトル', w: 'minmax(160px, 3fr)', fixed: true, val: tTitle, miss: t => !t.title, sort: byStr(sortTitle) },
+  { k: 'artist', label: 'アーティスト', w: 'minmax(100px, 2fr)', val: tArtist, miss: t => !tArtist(t), sort: byStr(sortArtist) },
+  { k: 'album', label: 'アルバム', w: 'minmax(100px, 2fr)', val: t => t.album, miss: t => !t.album, sort: byStr(sortAlbum) },
+  { k: 'albumartist', label: 'アルバムアーティスト', w: 'minmax(100px, 1.5fr)', val: t => t.albumartist, sort: byStr(sortAArtist) },
+  { k: 'composer', label: '作曲者', w: 'minmax(90px, 1.5fr)', val: t => t.composer, sort: byStr(t => t.composer) },
+  { k: 'genre', label: 'ジャンル', w: 'minmax(70px, 1fr)', val: t => t.genre, sort: byStr(t => t.genre) },
+  { k: 'year', label: '年', w: '52px', num: true, val: t => String(t.year || '').slice(0, 4), sort: byNum(t => parseInt(t.year, 10)) },
+  { k: 'track', label: 'トラック', w: '64px', num: true, val: t => numPair(t.track, t.tracktotal), sort: (a, b) => (a.track || 0) - (b.track || 0) },
+  { k: 'disc', label: 'ディスク', w: '60px', num: true, val: t => numPair(t.disc, t.disctotal), sort: byNum(t => t.disc) },
+  { k: 'duration', label: '時間', w: '56px', num: true, val: t => fmt(t.duration), sort: byNum(t => t.duration) },
+  { k: 'rating', label: '評価', w: '86px', val: t => t.rating || 0, sort: byNum(t => t.rating) },
+  { k: 'plays', label: '回数', w: '54px', num: true, val: t => t.play_count || '', sort: byNum(t => t.play_count) },
+  { k: 'last_played', label: '最後に再生', w: '128px', num: true, val: t => fmtDate(t.last_played, true), sort: byNum(t => t.last_played) },
+  { k: 'added', label: '追加日', w: '92px', num: true, val: t => fmtDate(t.added), sort: byNum(t => t.added) },
+  { k: 'format', label: '形式', w: '56px', val: t => (t.format || '').toUpperCase(), sort: byStr(t => t.format) },
+  { k: 'quality', label: '音質', w: '118px', num: true, val: qualityText, sort: (a, b) => qualityNum(a) - qualityNum(b) },
+  { k: 'bitrate', label: 'ビットレート', w: '84px', num: true, val: t => (kbps(t) ? `${kbps(t)} kbps` : ''), sort: byNum(kbps) },
+  { k: 'size', label: 'サイズ', w: '72px', num: true, val: t => fmtSize(t.size), sort: byNum(t => t.size) },
+  { k: 'rg', label: 'ReplayGain', w: '84px', num: true, val: t => (t.rg_track != null ? `${t.rg_track > 0 ? '+' : ''}${t.rg_track.toFixed(1)} dB` : ''), sort: byNum(t => t.rg_track) },
+  { k: 'file', label: 'ファイル名', w: 'minmax(120px, 2fr)', val: t => t.file, sort: byStr(t => t.file) },
+  { k: 'folder', label: 'フォルダ', w: 'minmax(120px, 2fr)', val: t => dirname(t.path), sort: byStr(t => dirname(t.path)) },
+];
+const COL = Object.fromEntries(COLUMNS.map(c => [c.k, c]));
+const SORTERS = Object.fromEntries(COLUMNS.map(c => [c.k, c.sort]));
+// 初めの列：Media Go のように ジャケット（アルバム）→ 番号 → タイトル…
+const DEFAULT_COLS = ['jacket', 'no', 'title', 'artist', 'duration', 'plays'];
+// ジャケットはいつもいちばん左（左にかぶせて描くため）
+const fixCols = cols => [...(cols.includes('jacket') ? ['jacket'] : []), ...cols.filter(k => k !== 'jacket' && COL[k])];
+let shownCols = (() => {
+  try {
+    let v = JSON.parse(localStorage.getItem('mp.cols'));
+    if (Array.isArray(v) && v.includes('title')) {
+      // ジャケット列ができる前に保存した列には、一度だけジャケットを足す
+      if (!localStorage.getItem('mp.cols.jk')) {
+        localStorage.setItem('mp.cols.jk', '1');
+        v = fixCols(['jacket', ...v]);
+        localStorage.setItem('mp.cols', JSON.stringify(v));
+      }
+      return fixCols(v);
+    }
+  } catch { /* 壊れていたら初めの形 */ }
+  localStorage.setItem('mp.cols.jk', '1');
+  return DEFAULT_COLS.slice();
+})();
+function saveCols(cols) {
+  shownCols = fixCols(cols);
+  localStorage.setItem('mp.cols', JSON.stringify(shownCols));
+  render();
+}
+// 列の幅（見出しの右端をドラッグで変えたもの。px）
+const colW = JSON.parse(localStorage.getItem('mp.colw') || '{}');
+const colsTemplate = () => shownCols.map(k => (colW[k] ? colW[k] + 'px' : COL[k].w)).join(' ') + ' 28px';  // 最後は「⋯」の分
+
+function columnMenu(x, y) {
+  showMenu(x, y, [
+    ...COLUMNS.filter(c => !c.fixed).map(c => ({
+      label: `${shownCols.includes(c.k) ? '✓' : '　'} ${c.menu || (c.label === '#' ? '番号（#）' : c.label)}`,
+      fn: () => {
+        if (shownCols.includes(c.k)) { saveCols(shownCols.filter(k => k !== c.k)); return; }
+        // 足すときは、COLUMNS の並びで手前にある列のうしろへ（入れ替えた順番はそのまま）
+        const order = COLUMNS.map(x => x.k);
+        const before = order.slice(0, order.indexOf(c.k)).reverse().find(k => shownCols.includes(k));
+        const cols = shownCols.slice();
+        cols.splice(before ? cols.indexOf(before) + 1 : 0, 0, c.k);
+        saveCols(cols);
+      },
+    })),
+    { sep: true },
+    { label: '初めの列に戻す（幅も）', fn: () => { for (const k in colW) delete colW[k]; localStorage.removeItem('mp.colw'); saveCols(DEFAULT_COLS.slice()); } },
+  ]);
+}
+
+// ---------- 読み込み ----------
+
+async function loadTracks() {
+  const [j, p] = await Promise.all([api('/api/tracks'), api('/api/playlists')]);
+  S.tracks = j.tracks;
+  S.byId = new Map(S.tracks.map(t => [t.id, t]));
+  S.pls = p.playlists;
+  const cur = S.queue[S.qi];
+  S.queue = S.queue.filter(id => S.byId.has(id));
+  S.qi = S.queue.indexOf(cur);
+  [...S.sel].forEach(id => { if (!S.byId.has(id)) S.sel.delete(id); });
+  updateUntagged();
+  renderPlNav();
+  render();
+  if (S.panel) renderPanel();
+}
+
+// 左の「整理」の件数：片付けの候補＋タグが足りない曲
+let cleanupN = 0;
+function updateOrgBadge() {
+  const n = (cleanupN + S.tracks.filter(isUntagged).length) || '';
+  $('#orgTabCnt').textContent = n;
+}
+function updateUntagged() { updateOrgBadge(); }
+
+function replaceTracks(list) {
+  for (const t of list) {
+    const i = S.tracks.findIndex(x => x.id === t.id);
+    if (i >= 0) S.tracks[i] = t; else S.tracks.push(t);
+    S.byId.set(t.id, t);
+  }
+  updateUntagged();
+}
+
+let pollTimer = null;
+async function pollStatus() {
+  clearTimeout(pollTimer);
+  let st;
+  try { st = await api('/api/status'); } catch { return; }
+  const el = $('#scanStatus');
+  if (st.scanning) {
+    const p = st.total ? Math.round(st.done / st.total * 100) : 0;
+    el.innerHTML = `読み込み中… ${st.done} / ${st.total}<div class="progress"><div style="width:${p}%"></div></div>`;
+    pollTimer = setTimeout(pollStatus, 800);
+    S.wasScanning = true;
+  } else {
+    el.textContent = '';
+    updateCleanup(st.problems);
+    if (S.wasScanning) {
+      S.wasScanning = false;
+      await loadOrganize();
+      await loadTracks();
+      loadVideos(true);
+      toast(`読み込みました（${S.tracks.length}曲）` +
+        (st.cleaned ? `\n空のフォルダ・ファイル ${st.cleaned}件をごみ箱へ移しました` : '') +
+        (st.problems ? `\n片付けの候補が ${st.problems}件あります（左の「整理」）` : ''));
+    }
+  }
+}
+
+// ---------- 画面の切り替え ----------
+
+// push=true：今の画面を「戻る」の履歴に積む（ブラウザのように。進む履歴は消える）。同じ画面へは積まない
+async function navigate(view, arg = null, push = true, scroll = 0) {
+  if (!(await confirmDiscard())) return;
+  if (push && view === S.view && arg === S.arg) push = false;
+  if (push) {
+    S.history.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop });
+    if (S.history.length > 100) S.history.shift();
+    S.fwd = [];
+  }
+  if (LIB_TABS.includes(view)) {
+    S.tab = view;
+    localStorage.setItem('mp.tab', view);
+  }
+  S.view = view; S.arg = arg;
+  S.plFilter = null;   // プレイリストの中の絞り込み（アルバム・アーティストなどのタブから）は、画面を移ったら外す
+  S.sort = { key: null, dir: 1 };
+  S.sel.clear(); S.anchor = -1;
+  S.selAlb.clear(); S.albAnchor = -1;
+  $('#content').scrollTop = 0;
+  if (view === 'organize') await loadOrganize();
+  render();
+  if (scroll) $('#content').scrollTop = scroll;   // 戻る・進むでは見ていた場所へ
+  if (S.panel === 'tags') { S.tagEdit = false; renderPanel(); }
+}
+
+// 戻る・進む（ボタン・マウスの横のボタン・Alt+←→・Backspace）
+const historyOk = h => h.view !== 'playlist' || S.pls.some(p => p.id === h.arg);   // 消したプレイリストは飛ばす
+function goHistory(dir) {
+  const from = dir < 0 ? S.history : (S.fwd ||= []), to = dir < 0 ? (S.fwd ||= []) : S.history;
+  let h;
+  while ((h = from.pop()) && !historyOk(h));
+  if (!h) return;
+  to.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop });
+  navigate(h.view, h.arg, false, h.scroll);
+}
+const goBack = () => goHistory(-1), goForward = () => goHistory(1);
+// マウスの「戻る」(button 3)・「進む」(button 4)。WebView2 自身のページ移動は止める
+for (const ev of ['mousedown', 'auxclick']) window.addEventListener(ev, e => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, true);
+window.addEventListener('mouseup', e => {
+  if (e.button !== 3 && e.button !== 4) return;
+  e.preventDefault();
+  if (!$('#menu').hidden) hideMenu();
+  if (document.querySelector('dialog[open]')) return;
+  if (PB.mouseSide === 'track') { e.button === 3 ? prev() : next(false); return; }
+  e.button === 3 ? goBack() : goForward();
+}, true);
+document.addEventListener('keydown', e => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  if (e.target.closest?.('input[type=text], input[type=search], textarea')) return;
+  e.preventDefault();
+  e.key === 'ArrowLeft' ? goBack() : goForward();
+});
+
+function isLibraryView(v = S.view) {
+  return LIB_TABS.includes(v) || ['album', 'group', 'folder'].includes(v);
+}
+
+function updateChrome() {
+  const lib = isLibraryView(), mv = S.view === 'videos';   // ミュージックビデオも上のタブの1つ（MV）
+  $('#btnBack').hidden = !S.history.length;
+  $$('#nav button').forEach(b => b.classList.toggle('on', lib || mv ? b.dataset.nav === 'library' : b.dataset.nav === S.view));
+  $('#btnSettings').classList.toggle('on', S.view === 'organize');
+  $$('#plNav button').forEach(b => b.classList.toggle('on', S.view === 'playlist' && +b.dataset.pl === S.arg));
+  $('#vtabs').hidden = !lib && !mv;
+  $$('#libSub button').forEach(b => b.classList.toggle('on', mv ? b.dataset.tab === 'videos' : lib && b.dataset.tab === S.tab));
+  $$('#vtabs button').forEach(b => b.classList.toggle('on', mv ? b.dataset.tab === 'videos' : b.dataset.tab === S.tab));
+}
+
+function render() {
+  S.listBody = null;
+  S.mode = 'list';
+  S.visible = [];
+  S.gridAlbums = [];
+  S.groupItems = [];
+  updateChrome();
+  const c = $('#content');
+  c.innerHTML = '';
+  c.oncontextmenu = null;
+  if (!S.tracks.length &&!['nowplaying', 'playlist', 'organize'].includes(S.view)) {
+    $('#viewTitle').textContent = 'ミュージック';
+    c.innerHTML = `<div class="empty-msg">曲がまだありません。<br><button class="primary" id="emptySettings">フォルダを選ぶ</button></div>`;
+    $('#emptySettings').onclick = openSettings;
+  } else {
+    const v = S.view;
+    if (v === 'songs') showSongs(c, S.tracks.filter(matches).sort(byAlbumOrder), 'ミュージック');
+    else if (v === 'albums') { $('#viewTitle').textContent = 'ミュージック'; showGrid(c, S.tracks, ALBSORT.by, true); }
+    else if (TAB_GROUP[v]) showGroups(c, TAB_GROUP[v]);
+    else if (v === 'album') showAlbum(c);
+    else if (v === 'group') showGroup(c);
+    else if (v === 'folder') showFolder(c);
+    else if (v === 'recent') showSongs(c, S.tracks.filter(matches).sort((a, b) => (b.added || 0) - (a.added || 0)), VIEW_TITLES.recent);
+    else if (v === 'top') showSongs(c, S.tracks.filter(t => t.play_count > 0 && matches(t)).sort((a, b) => b.play_count - a.play_count || (b.last_played || 0) - (a.last_played || 0)), VIEW_TITLES.top, { numMode: 'index', emptyText: 'まだ再生した曲がありません。' });
+    else if (v === 'untagged') showSongs(c, S.tracks.filter(t => isUntagged(t) && matches(t)).sort(byAlbumOrder), VIEW_TITLES.untagged, { emptyText: 'タグが足りない曲はありません。' });
+    else if (v === 'playlist') showPlaylist(c);
+    else if (v === 'nowplaying') showNowPlaying(c);
+    else if (v === 'organize') showOrganize(c);
+    else if (v === 'cd') showCd(c);
+    else if (v === 'videos') showVideos(c);
+    else if (v === 'playlists') showPlaylists(c);
+  }
+  $('#zoomBox').hidden = S.mode !== 'grid';
+  updateAlbSortBtn();
+  updateToolbar();
+  updateStatus();
+  paintPlaying();
+}
+
+function sorted(list) {
+  const { key, dir } = S.sort;
+  if (!key) return list.map(t => t.id);
+  return list.slice().sort((a, b) => SORTERS[key](a, b) * dir).map(t => t.id);
+}
+
+function showSongs(c, list, title, opts = {}) {
+  $('#viewTitle').textContent = title;
+  renderList(c, sorted(list), opts);
+}
+
+function detailHead({ kind, title, sub, cover, buttons }) {
+  // 上の見出しは種類（アルバム・プレイリストなど）、名前はここに出す
+  $('#viewTitle').textContent = kind;
+  return `<div class="dhead">
+    ${cover !== undefined ? `<div class="art">${cover ? `<img src="${cover}" alt="">` : '♪'}</div>` : ''}
+    <div class="meta">
+      <div class="t" title="${esc(title)}">${esc(title)}</div>
+      <div class="s">${sub}</div>
+      <div class="btns">${buttons}</div>
+    </div></div>`;
+}
+
+function headButtons(extra = '') {
+  return `<button class="primary" data-h="play">▶ 再生</button><button data-h="shuffle">⤮ シャッフル</button>${extra}`;
+}
+
+function bindHead(c, ids, handlers = {}) {
+  c.querySelector('.dhead').onclick = e => {
+    const h = e.target.closest('[data-h]')?.dataset.h;
+    if (!h) return;
+    if (h === 'play') playQueue(ids, 0);
+    else if (h === 'shuffle') {
+      S.shuffle = true; updateModeButtons();
+      playQueue(ids, Math.floor(Math.random() * ids.length));
+    } else handlers[h]?.();
+  };
+}
+
+// ---------- 曲の一覧（見える行だけ描く） ----------
+
+function renderList(container, ids, opts = {}) {
+  S.mode = 'list';
+  S.visible = ids;
+  S.reorder = !!opts.reorder && !S.sort.key && !S.search;
+  const arrow = k => (S.sort.key === k ? (S.sort.dir > 0 ? ' ▲' : ' ▼') : '');
+  container.insertAdjacentHTML('beforeend', `
+    <div class="tlist" style="--cols:${colsTemplate()}">
+      <div class="thead" title="右クリックで、出す列を選べます">
+        ${shownCols.map(k => `<span class="${COL[k].num ? 'num' : ''}" data-k="${k}"${k === 'jacket' ? '' : ' draggable="true"'}>${COL[k].label}${arrow(k)}${k === 'jacket' ? '' : `<i class="col-rz" data-rz="${k}" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></i>`}</span>`).join('')}
+        <button class="ghost col-btn" data-cols title="出す列を選ぶ">⋯</button>
+      </div>
+      <div class="tbody"><div class="spacer"></div></div>
+    </div>`);
+  const tl = container.lastElementChild;
+  const body = $('.tbody', tl);
+  const head = $('.thead', tl);
+  head.onclick = e => {
+    if (e.target.closest('[data-cols]')) {
+      const r = e.target.closest('[data-cols]').getBoundingClientRect();
+      columnMenu(r.right - 220, r.bottom + 4);
+      return;
+    }
+    const k = e.target.closest('[data-k]')?.dataset.k;
+    if (!k) return;
+    S.sort = S.sort.key === k ? (S.sort.dir > 0 ? { key: k, dir: -1 } : { key: null, dir: 1 }) : { key: k, dir: 1 };
+    render();
+  };
+  head.oncontextmenu = e => { e.preventDefault(); columnMenu(e.clientX, e.clientY); };
+  // 見出しの右端をドラッグして列の幅を変える
+  let rzJustDone = false;
+  // 幅を変えたあとのクリックと、つまみの上のクリックでは並べ替えない
+  head.addEventListener('click', e => {
+    if (rzJustDone || e.target.closest('[data-rz]')) { e.stopImmediatePropagation(); rzJustDone = false; }
+  }, true);
+  head.onmousedown = e => {
+    const h = e.target.closest('[data-rz]');
+    if (!h || e.button !== 0) return;
+    e.preventDefault();   // 列の入れ替え（ドラッグ）を始めない
+    const k = h.dataset.rz, sp = h.parentElement;
+    const x0 = e.clientX, w0 = sp.getBoundingClientRect().width;
+    document.body.classList.add('col-resizing');
+    const move = ev => {
+      colW[k] = Math.max(24, Math.round(w0 + ev.clientX - x0));
+      tl.style.setProperty('--cols', colsTemplate());
+    };
+    const up = ev => {
+      removeEventListener('mousemove', move);
+      removeEventListener('mouseup', up);
+      document.body.classList.remove('col-resizing');
+      if (Math.abs(ev.clientX - x0) > 2) rzJustDone = true;
+      localStorage.setItem('mp.colw', JSON.stringify(colW));
+    };
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', up);
+  };
+  head.ondblclick = e => {
+    const h = e.target.closest('[data-rz]');
+    if (!h) return;
+    delete colW[h.dataset.rz];
+    localStorage.setItem('mp.colw', JSON.stringify(colW));
+    $$('.tlist').forEach(x => x.style.setProperty('--cols', colsTemplate()));
+  };
+  // 見出しをドラッグして列の順番を入れ替える（ジャケットはいつも左）
+  let colDrag = null, dropAt = null;
+  const clearMark = () => $$('[data-k].col-drop-l, [data-k].col-drop-r', head).forEach(x => x.classList.remove('col-drop-l', 'col-drop-r'));
+  head.ondragstart = e => {
+    const sp = e.target.closest('[data-k]');
+    if (!sp || sp.dataset.k === 'jacket') { e.preventDefault(); return; }
+    colDrag = sp.dataset.k;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', colDrag);
+    e.stopPropagation();
+  };
+  head.ondragover = e => {
+    if (!colDrag) return;
+    e.preventDefault();
+    const sp = e.target.closest('[data-k]');
+    clearMark();
+    if (!sp || sp.dataset.k === 'jacket') { dropAt = null; return; }
+    const r = sp.getBoundingClientRect(), right = e.clientX > r.left + r.width / 2;
+    sp.classList.add(right ? 'col-drop-r' : 'col-drop-l');
+    dropAt = { k: sp.dataset.k, right };
+  };
+  head.ondragleave = e => { if (!head.contains(e.relatedTarget)) clearMark(); };
+  head.ondrop = e => {
+    if (!colDrag) return;
+    e.preventDefault();
+    clearMark();
+    const from = colDrag;
+    colDrag = null;
+    if (!dropAt || dropAt.k === from) return;
+    const cols = shownCols.filter(k => k !== from);
+    cols.splice(cols.indexOf(dropAt.k) + (dropAt.right ? 1 : 0), 0, from);
+    saveCols(cols);
+  };
+  head.ondragend = () => { colDrag = null; clearMark(); };
+  if (!ids.length) {
+    body.innerHTML = `<div class="empty-msg">${esc(opts.emptyText || (S.search ? '見つかりませんでした。' : '曲がありません。'))}</div>`;
+    return;
+  }
+  $('.spacer', body).style.height = ids.length * ROW + 'px';
+  S.listBody = body;
+  S.numMode = opts.numMode || 'track';
+  let raf = 0;
+  body.onscroll = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(drawRows); };
+  body.onmousedown = e => { if (e.shiftKey) e.preventDefault(); };
+  body.onclick = e => {
+    const r = e.target.closest('.trow');
+    const star = e.target.closest('.c-rating [data-r]');
+    if (r && star) {
+      // ★を押したら評価（同じ★をもう一度押すと 0 に）
+      const t = S.byId.get(S.visible[+r.dataset.i]);
+      setTrackSettings([t.id], { rating: (t.rating || 0) === +star.dataset.r ? 0 : +star.dataset.r });
+      return;
+    }
+    if (r) clickRow(+r.dataset.i, e);
+    const jk = e.target.closest('.jk');
+    if (jk) selectRun(+jk.dataset.run, e);
+  };
+  body.ondblclick = e => {
+    const r = e.target.closest('.trow');
+    if (r) playQueue(S.visible, +r.dataset.i);
+    const jk = e.target.closest('.jk');
+    if (jk) { const run = S.runs[+jk.dataset.run]; playQueue(S.visible.slice(run.start, run.end), 0); }
+  };
+  body.oncontextmenu = async e => {
+    const jk = e.target.closest('.jk');
+    if (jk) {
+      e.preventDefault();
+      const run = S.runs[+jk.dataset.run];
+      if (!S.sel.has(S.visible[run.start])) await selectRun(+jk.dataset.run, {});
+      showMenu(e.clientX, e.clientY, trackMenu(selectedIds(), { inPlaylist: S.view === 'playlist' }));
+      return;
+    }
+    const r = e.target.closest('.trow');
+    if (!r) return;
+    e.preventDefault();
+    const i = +r.dataset.i;
+    if (!S.sel.has(S.visible[i])) { S.anchor = i; await setSel(new Set([S.visible[i]])); }
+    showMenu(e.clientX, e.clientY, trackMenu(selectedIds(), { inPlaylist: S.view === 'playlist' }));
+  };
+  body.ondragstart = e => {
+    const r = e.target.closest('.trow');
+    if (!r) return;
+    const i = +r.dataset.i;
+    if (!S.sel.has(S.visible[i])) {
+      if (tagDirty()) { e.preventDefault(); toast('タグの変更を保存してから動かしてください'); return; }
+      S.sel = new Set([S.visible[i]]); S.anchor = i;
+      drawRows(); afterSelect();
+    }
+    startDrag(e, selectedIds(), S.reorder);
+  };
+  body.ondragover = e => {
+    if (!S.drag?.reorder) return;
+    const r = e.target.closest('.trow');
+    e.preventDefault();
+    e.dataTransfer.dropEffect = S.drag.native ? 'copy' : 'move';   // Windows のドラッグはコピーだけ許しているので
+    $$('.trow.drop-before, .trow.drop-after', body).forEach(x => x.classList.remove('drop-before', 'drop-after'));
+    if (r) {
+      const after = e.offsetY > ROW / 2;
+      r.classList.add(after ? 'drop-after' : 'drop-before');
+      S.dropAt = +r.dataset.i + (after ? 1 : 0);
+    } else S.dropAt = S.visible.length;
+  };
+  body.ondrop = e => {
+    if (!S.drag?.reorder) return;
+    e.preventDefault();
+    const moving = new Set(S.drag.ids);
+    const before = S.visible.slice(0, S.dropAt).filter(id => !moving.has(id));
+    const after = S.visible.slice(S.dropAt).filter(id => !moving.has(id));
+    setPlaylistItems(S.arg, [...before, ...S.drag.ids, ...after]);
+  };
+  drawRows();
+}
+
+const starsHtml = r => [1, 2, 3, 4, 5].map(i => `<i data-r="${i}" class="${i <= (r || 0) ? 'on' : ''}">★</i>`).join('');
+
+// 評価・曲ごとの再生設定（このアプリのデータベースだけに入れる）
+async function setTrackSettings(ids, values) {
+  try {
+    const r = await api('/api/tracks/settings', { ids, values });
+    replaceTracks(r.tracks);
+    drawRows();
+    if (S.view === 'nowplaying' && ids.includes(S.queue[S.qi])) render();
+    return r;
+  } catch (e) { toast(e.message, true); }
+}
+
+// 「1:23」「1:23.5」「83」 → 秒
+function parseTime(s) {
+  s = String(s || '').trim();
+  if (!s) return null;
+  const p = s.split(':').map(Number);
+  if (p.some(isNaN)) return NaN;
+  return p.reduce((a, b) => a * 60 + b, 0);
+}
+
+function drawRows() {
+  const body = S.listBody;
+  if (!body || !body.isConnected) return;
+  const spacer = body.firstElementChild;
+  const top = body.scrollTop, h = body.clientHeight || 800;
+  const a = Math.max(0, Math.floor(top / ROW) - 8);
+  const b = Math.min(S.visible.length, Math.ceil((top + h) / ROW) + 8);
+  const playing = S.queue[S.qi];
+  let html = '';
+  for (let i = a; i < b; i++) {
+    const t = S.byId.get(S.visible[i]);
+    if (!t) continue;
+    const no = S.numMode === 'track' ? (t.track || '') : i + 1;
+    const cls = 'trow' + (S.sel.has(t.id) ? ' sel' : '') + (t.id === playing ? ' playing' : '');
+    const cells = shownCols.map(k => {
+      const c = COL[k];
+      if (k === 'no') return `<span class="c-no">${t.id === playing ? '♪' : no}</span>`;
+      if (k === 'rating') return `<span class="c-rating stars">${starsHtml(t.rating)}</span>`;
+      if (k === 'jacket') return '<span class="c-jacket"></span>';
+      if (k === 'thumb') { const a = trackArt(t) || albumArt([t]); return `<span class="c-thumb">${a ? `<img loading="lazy" src="${a}" alt="" draggable="false">` : ''}</span>`; }
+      if (k === 'hr') return `<span class="c-hr">${isHiRes(t) ? `<b class="hr" title="ハイレゾ（${esc(qualityText(t))}）">HR</b>` : ''}</span>`;
+      const miss = c.miss && c.miss(t);
+      const v = miss ? '（なし）' : String(c.val(t) ?? '');
+      const tip = k === 'title' ? t.file : v;
+      return `<span class="c-${k}${c.num ? ' r' : ''}${miss ? ' missing' : ''}" title="${esc(tip)}">${esc(v)}</span>`;
+    }).join('');
+    html += `<div class="${cls}" data-i="${i}" draggable="true" style="top:${i * ROW}px">${cells}</div>`;
+  }
+  if (shownCols.includes('jacket')) html += jacketHtml(a, b);
+  spacer.innerHTML = html;
+}
+
+// ジャケットを押したら、そのアルバムの曲をまとめて選ぶ（Ctrl で足す）
+async function selectRun(r, e) {
+  const run = S.runs?.[r];
+  if (!run) return;
+  const next = new Set(e.ctrlKey || e.metaKey ? S.sel : []);
+  for (let i = run.start; i < run.end; i++) next.add(S.visible[i]);
+  S.anchor = run.start;
+  await setSel(next);
+}
+
+// 続けて並んでいる同じアルバムの曲を 1 つにまとめ、左にジャケット・アルバム名を出す
+function albumRuns() {
+  if (S.runsFor === S.visible) return S.runs;
+  const runs = [];
+  let prev = null;
+  S.visible.forEach((id, i) => {
+    const t = S.byId.get(id);
+    const k = t ? albumKey(t) : '';
+    if (k !== prev) { runs.push({ start: i, end: i + 1 }); prev = k; } else runs[runs.length - 1].end = i + 1;
+  });
+  S.runs = runs; S.runsFor = S.visible;
+  return runs;
+}
+function jacketHtml(a, b) {
+  const runs = albumRuns();
+  // a〜b にかかるまとまりを探す（二分探索）
+  let lo = 0, hi = runs.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (runs[m].start <= a) lo = m; else hi = m - 1; }
+  let html = '';
+  for (let r = lo; r < runs.length && runs[r].start < b; r++) {
+    const { start, end } = runs[r];
+    const ts = S.visible.slice(start, end).map(id => S.byId.get(id)).filter(Boolean);
+    const t = ts[0];
+    if (!t) continue;
+    const n = end - start, art = albumArt(ts);
+    const hr = ts.some(isHiRes) ? '<b class="hr">HR</b>' : '';
+    // ジャケットは、入りきるだけ曲があるアルバムだけ（Media Go と同じ）。少ないときは名前だけ
+    const withArt = n * ROW >= 190;
+    const lines = withArt ? 2 : Math.max(1, Math.min(3, n * 2 - 1));   // 名前に使える行数
+    const sel = ts.every(x => S.sel.has(x.id));
+    html += `<div class="jk${sel ? ' sel' : ''}${withArt ? '' : ' text'}" data-run="${r}" style="top:${start * ROW}px;height:${n * ROW}px">
+      <div class="jk-in">${withArt ? (art ? `<img loading="lazy" src="${art}" alt="" draggable="false">` : '<span class="noart">♪</span>') : ''}
+        <div class="jk-t" style="-webkit-line-clamp:${lines}" title="${esc(t.album || '')}">${hr}${esc(t.album || '（アルバムなし）')}</div>
+        ${withArt || n >= 3 ? `<div class="jk-s">${esc(aArtist(t) || '')}</div>` : ''}
+      </div></div>`;
+  }
+  return html;
+}
+
+async function clickRow(i, e) {
+  const id = S.visible[i];
+  const next = new Set(e.ctrlKey || e.metaKey || (e.shiftKey && e.ctrlKey) ? S.sel : []);
+  if (e.shiftKey && S.anchor >= 0) {
+    const [a, b] = [Math.min(S.anchor, i), Math.max(S.anchor, i)];
+    for (let k = a; k <= b; k++) next.add(S.visible[k]);
+  } else if (e.ctrlKey || e.metaKey) {
+    next.has(id) ? next.delete(id) : next.add(id);
+    S.anchor = i;
+  } else {
+    next.add(id);
+    S.anchor = i;
+  }
+  await setSel(next);
+}
+
+async function setSel(next) {
+  const same = next.size === S.sel.size && [...next].every(id => S.sel.has(id));
+  if (same) return;
+  if (!(await confirmDiscard())) return;
+  S.sel = next;
+  drawRows();
+  afterSelect();
+}
+
+function afterSelect() {
+  updateToolbar();
+  updateStatus();
+  // 選び直したら「見るだけ」に戻す（うっかり別の曲を書き換えないように）
+  if (S.panel === 'tags') { S.tagEdit = false; renderPanel(); }
+}
+
+function selectedInOrder() {
+  const inView = S.visible.filter(id => S.sel.has(id));
+  return inView.length === S.sel.size ? inView : [...S.sel];
+}
+
+function selectedIds() {
+  if (S.mode === 'grid') {
+    return S.gridAlbums.filter(a => S.selAlb.has(a.key))
+      .flatMap(a => a.tracks.slice().sort(byAlbumOrder).map(t => t.id));
+  }
+  if (S.mode === 'list') return selectedInOrder();
+  return [];
+}
+
+function updateToolbar() {
+  const n = selectedIds().length;
+  $('#toolbar').classList.toggle('empty', !n);
+  const hints = {
+    list: 'ダブルクリックで再生・右クリックでメニュー・Ctrl / Shift で複数選択' + (S.reorder ? '・ドラッグで並べ替え' : ''),
+    grid: 'ダブルクリックで開く・右クリックでメニュー・プレイリストへドラッグで追加',
+    groups: 'クリックで開く・右クリックでメニュー',
+  };
+  $('#hint').textContent = n ? '' : S.view === 'videos' ? 'クリックで再生・右クリックでメニュー（曲と結び付ける）。曲と同じフォルダに同じ名前で置いた動画は、その曲の MV になります'
+    : S.view === 'playlists' ? 'クリックで開く・右クリックでメニュー（説明・条件で曲を追加など）'
+    : S.view === 'cd' ? '' : (hints[S.mode] || '');
+}
+
+function updateStatus() {
+  const info = (label, ts) => `${label}（${ts.length}曲・${fmt(sum(ts, t => t.duration))}・${fmtSize(sum(ts, t => t.size))}）`;
+  let txt = '';
+  if (S.view === 'videos') {
+    const linked = S.videos.filter(v => v.track_id).length;
+    txt = `ミュージックビデオ：${S.videos.length}本（曲と結び付いている ${linked}本・${fmtSize(sum(S.videos, v => v.size))}）`;
+  } else if (S.mode === 'grid') {
+    const sel = S.gridAlbums.filter(a => S.selAlb.has(a.key));
+    const base = sel.length ? sel : S.gridAlbums;
+    txt = info(`${sel.length ? '選択したアルバム' : 'アルバム'}：${base.length}`, base.flatMap(a => a.tracks));
+  } else if (S.mode === 'list') {
+    const ids = S.sel.size ? selectedInOrder() : S.visible;
+    txt = info(S.sel.size ? '選択した曲' : '曲', ids.map(id => S.byId.get(id)).filter(Boolean));
+  } else if (S.mode === 'groups') {
+    txt = `${S.groupItems.length}件`;
+  }
+  $('#status').textContent = txt;
+}
+
+// ---------- アルバムの並び ----------
+
+function groupAlbums(list) {
+  const m = new Map();
+  for (const t of list) {
+    const k = albumKey(t);
+    let a = m.get(k);
+    if (!a) m.set(k, a = { key: k, album: t.album || '', artist: aArtist(t), tracks: [], year: '', sa: sortAArtist(t), sal: sortAlbum(t), added: 0 });
+    a.tracks.push(t);
+    if ((t.added || 0) > a.added) a.added = t.added;
+    if (!a.year && t.year) a.year = String(t.year).slice(0, 4);
+  }
+  const albums = [...m.values()];
+  for (const a of albums) a.art = albumArt(a.tracks);
+  return albums;
+}
+
+// アルバム一覧の並び（Media Go のように、アーティスト・年・アルバム名・追加日。逆順も）
+const ALBSORT = Object.assign({ by: 'artist', rev: false }, JSON.parse(localStorage.getItem('mp.albsort') || '{}'));
+const ALBSORT_LABEL = { artist: 'アーティスト順', year: '年順', album: 'アルバム名順', added: '追加日順' };
+const byArtistAlbum = (a, b) => collator.compare(a.sa, b.sa) || collator.compare(a.sal, b.sal);
+const ALBSORT_FN = {
+  artist: byArtistAlbum,
+  year: (a, b) => collator.compare(b.year, a.year) || byArtistAlbum(a, b),     // 新しい年から
+  album: (a, b) => collator.compare(a.sal, b.sal) || collator.compare(a.sa, b.sa),
+  added: (a, b) => b.added - a.added || byArtistAlbum(a, b),                    // 新しく入れたものから
+};
+if (ALBSORT.sep === undefined) ALBSORT.sep = true;
+
+// アーティスト・ジャンル・年・フォルダの並び（タブごとに覚える）
+const GSORT_LABEL = {
+  artists: { name: '名前順', tracks: '曲数順', albums: 'アルバム数順', added: '追加日順' },
+  genres: { name: '名前順', tracks: '曲数順', albums: 'アルバム数順', added: '追加日順' },
+  years: { year: '年順', tracks: '曲数順', albums: 'アルバム数順' },
+  folders: { name: '場所順', tracks: '曲数順', added: '追加日順' },
+};
+const GSORT = JSON.parse(localStorage.getItem('mp.gsort') || '{}');
+for (const v in GSORT_LABEL) GSORT[v] = Object.assign({ by: Object.keys(GSORT_LABEL[v])[0], rev: false, sep: true }, GSORT[v]);
+// ミュージックビデオの並び・区切り・表示するもの（すべて／曲と結び付いている／いない）
+const VSORT_LABEL = { name: '名前順', artist: 'アーティスト順', song: '結び付いた曲の順', added: '追加日順', size: '大きさ順' };
+const VSORT = Object.assign({ by: 'name', rev: false, sep: true, show: 'all' }, JSON.parse(localStorage.getItem('mp.vsort') || '{}'));
+const VSHOW_LABEL = { all: 'すべて表示', linked: '曲と結び付いている MV だけ', unlinked: '結び付いていない MV だけ' };
+// 今の画面の並べ替え（なければ null）
+function curSort() {
+  if (S.view === 'videos') return { labels: VSORT_LABEL, st: VSORT, save: () => localStorage.setItem('mp.vsort', JSON.stringify(VSORT)),
+    extra: Object.entries(VSHOW_LABEL).map(([k, l]) => ({ label: `${VSORT.show === k ? '●' : '　'} ${l}`, k })) };
+  if (S.mode === 'grid' && S.view === 'albums') return { labels: ALBSORT_LABEL, st: ALBSORT, save: () => localStorage.setItem('mp.albsort', JSON.stringify(ALBSORT)) };
+  if (S.mode === 'groups' && GSORT_LABEL[S.view]) return { labels: GSORT_LABEL[S.view], st: GSORT[S.view], save: () => localStorage.setItem('mp.gsort', JSON.stringify(GSORT)) };
+  return null;
+}
+// 区切りが意味を持つ並び（曲数順などは区切らない）
+const sepUseful = by => !['tracks', 'albums', 'size'].includes(by);
+function updateAlbSortBtn() {
+  const cs = curSort();
+  $('#albSort').hidden = !cs;
+  if (cs) $('#albSort').textContent = `${cs.labels[cs.st.by] || ''}${cs.st.rev ? '（逆）' : ''} ▾`;
+}
+function albSortMenu(x, y) {
+  const cs = curSort();
+  if (!cs) return;
+  const st = cs.st;
+  const set = (k, v) => { st[k] = v; cs.save(); render(); };
+  showMenu(x, y, [
+    ...Object.entries(cs.labels).map(([k, label]) => ({ label: `${st.by === k ? '●' : '　'} ${label}に並べ替え`, fn: () => set('by', k) })),
+    { sep: true },
+    { label: `${st.rev ? '✓' : '　'} 逆の順番`, fn: () => set('rev', !st.rev) },
+    { label: `${st.sep ? '✓' : '　'} 区切りを表示${S.view === 'years' ? '（年代）' : S.view === 'folders' ? '（親フォルダ）' : S.view === 'videos' && st.by === 'artist' ? '（アーティストごと）' : '（A・B・C…）'}`,
+      fn: () => set('sep', !st.sep), disabled: !sepUseful(st.by) },
+    ...(cs.extra ? [{ sep: true }, ...cs.extra.map(x => ({ label: x.label, fn: () => set('show', x.k) }))] : []),
+  ]);
+}
+// アーティストなどの1件の、見出し・キーで飛ぶときの文字
+function groupSection(g, type, by) {
+  if (!g.value) return groupLabel(type, '') || '不明';
+  if (by === 'added') { const d = new Date(g.added * 1000); return g.added ? `${d.getFullYear()}年${d.getMonth() + 1}月` : '不明'; }
+  if (type === 'year') return `${Math.floor(+g.value / 10) * 10}年代`;
+  if (type === 'folder') {
+    // 親フォルダを、全部に共通する上のフォルダからの相対で（長いパスにしない）
+    const d = dirname(g.value), root = S.groupRoot || '';
+    const rel = d.startsWith(root) ? d.slice(root.length).replace(/^[\\/]+/, '') : d;
+    return rel ? `${basename(root) || root}\\${rel}` : (basename(root) || root || d);
+  }
+  return initialOf(g.sname);
+}
+
+// 区切りの見出し：A〜Z、数字・記号は #、かなは「あ・か・さ…」の行、漢字などは「その他」
+const KANA_ROWS = 'あかさたなはまやらわ';
+const KANA_HEADS = 'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん';
+function initialOf(s) {
+  const c = (s || '').trim().normalize('NFKC').charAt(0).toUpperCase();
+  if (!c) return '#';
+  if (/[A-Z]/.test(c)) return c;
+  if (/[0-9\p{P}\p{S}]/u.test(c)) return '#';
+  // カタカナ → ひらがな、濁点・小さい字を外す
+  let h = c.replace(/[ァ-ヶ]/, k => String.fromCharCode(k.charCodeAt(0) - 0x60)).normalize('NFD').charAt(0);
+  h = { 'ぁ': 'あ', 'ぃ': 'い', 'ぅ': 'う', 'ぇ': 'え', 'ぉ': 'お', 'っ': 'つ', 'ゃ': 'や', 'ゅ': 'ゆ', 'ょ': 'よ', 'ゎ': 'わ', 'ゔ': 'う' }[h] || h;
+  const p = KANA_HEADS.indexOf(h);
+  if (p >= 0) return KANA_ROWS[Math.min(9, Math.floor(p / 5))] + '行';
+  return 'その他';
+}
+// 並び順ごとの見出しと、キーで飛ぶときに見る文字
+function albSection(a, by) {
+  if (!a.album) return 'アルバムなし';
+  if (by === 'year') return a.year ? a.year + '年' : '年なし';
+  if (by === 'added') { const d = new Date(a.added * 1000); return a.added ? `${d.getFullYear()}年${d.getMonth() + 1}月` : '不明'; }
+  return initialOf(by === 'album' ? a.sal : a.sa);
+}
+const normJ = s => (s || '').normalize('NFKC').toUpperCase();
+// 読み（並べ替えのタグ）と、見えている名前の両方で探す
+const albJumpTexts = (a, by) => by === 'year' ? [a.year || '']
+  : by === 'album' ? [normJ(a.sal), normJ(a.album)] : [normJ(a.sa), normJ(a.artist)];
+
+const ROMA_ROW = { A: 'あ行', I: 'あ行', U: 'あ行', E: 'あ行', O: 'あ行', K: 'か行', G: 'か行', S: 'さ行', Z: 'さ行', J: 'さ行', T: 'た行', D: 'た行', C: 'た行',
+  N: 'な行', H: 'は行', B: 'は行', P: 'は行', F: 'は行', M: 'ま行', Y: 'や行', R: 'ら行', W: 'わ行' };
+// 打った文字を画面のまん中に少しだけ出す（見つからないときは薄く）
+function jumpHint(text, ok) {
+  let el = $('#jumpHint');
+  if (!el) { el = document.createElement('div'); el.id = 'jumpHint'; document.body.append(el); }
+  el.textContent = text;
+  el.classList.toggle('miss', !ok);
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 700);
+}
+
+// アルバム一覧でキーを打つと、その文字から始まるところへ飛ぶ（続けて打てば「DE」→ DECO*27 など）
+// 日本語入力がオンだと e.key が「Process」になるので、押したキーの位置（e.code）から文字を出す
+let jumpBuf = '', jumpAt = 0;
+document.addEventListener('keydown', e => {
+  if (!curSort() || e.ctrlKey || e.metaKey || e.altKey) return;
+  const m = /^(?:Key([A-Z])|Digit([0-9])|Numpad([0-9]))$/.exec(e.code || '');
+  if (!m) return;
+  const t = e.target;
+  if (t.closest?.('textarea, select, dialog, [contenteditable]') || !$('#menu').hidden) return;
+  if (t.matches?.('input') && !['range', 'checkbox', 'radio', 'button'].includes(t.type)) return;   // 文字を打つ欄では飛ばない
+  const ch = m[1] || m[2] || m[3];
+  const now = Date.now();
+  jumpBuf = (now - jumpAt < 900 ? jumpBuf : '') + ch;
+  jumpAt = now;
+  e.preventDefault();
+  if (S.mode === 'groups') { jumpGroup(); return; }
+  if (S.view === 'videos') { jumpVideo(); return; }
+  const by = ALBSORT.by, list = S.gridAlbums;
+  const find = f => list.findIndex(f);
+  // ① 並び順の名前（読み・表示名）が打った文字で始まる
+  let i = find(a => albJumpTexts(a, by).some(x => x.startsWith(jumpBuf)));
+  // ② ローマ字の頭文字でかなの行へ（T → た行、K → か行…。読みのタグがある曲）
+  const row = ROMA_ROW[jumpBuf[0]];
+  if (i < 0 && row && by !== 'year' && by !== 'added') i = find(a => a.album && albSection(a, by) === row);
+  // ③ アルバム名でも探す
+  if (i < 0) i = find(a => [normJ(a.sal), normJ(a.album)].some(x => x.startsWith(jumpBuf)));
+  jumpHint(jumpBuf, i >= 0);
+  if (i < 0) return;
+  const card = $(`.grid .card[data-i="${i}"]`);
+  if (!card) return;
+  // 見出しの先頭なら見出しごと見せる
+  const prev = card.previousElementSibling;
+  const target = prev?.classList.contains('gsep') ? prev : card;
+  const box = $('#content');
+  box.scrollTop += target.getBoundingClientRect().top - box.getBoundingClientRect().top - 4;
+  S.albAnchor = i;
+  setSelAlb(new Set([list[i].key]));
+});
+function scrollToItem(el) {
+  const prev = el.previousElementSibling;
+  const target = prev?.classList.contains('gsep') ? prev : el;
+  const box = $('#content');
+  box.scrollTop += target.getBoundingClientRect().top - box.getBoundingClientRect().top - 4;
+}
+// ミュージックビデオでキーを打ったとき（名前・アーティスト・結び付いた曲名で探す）
+function jumpVideo() {
+  const list = S.vlist || [];
+  const texts = v => { const t = S.byId.get(v.track_id); return VSORT.by === 'artist' ? [normJ(vArtist(v))] : VSORT.by === 'song' && t ? [normJ(tTitle(t))] : [normJ(vLabel(v))]; };
+  let i = list.findIndex(v => texts(v).some(x => x.startsWith(jumpBuf)));
+  const row = ROMA_ROW[jumpBuf[0]];
+  if (i < 0 && row && ['name', 'song'].includes(VSORT.by)) i = list.findIndex(v => vSection(v, VSORT.by) === row);
+  jumpHint(jumpBuf, i >= 0);
+  const card = i >= 0 && $(`.vgrid .vcard[data-i="${i}"]`);
+  if (card) scrollToItem(card);
+}
+// アーティスト・ジャンル・年・フォルダでキーを打ったとき
+function jumpGroup() {
+  const type = TAB_GROUP[S.view], by = GSORT[S.view].by, list = S.groupItems;
+  const texts = g => [normJ(g.sname), normJ(g.name)];
+  let i = list.findIndex(g => g.value && texts(g).some(x => x.startsWith(jumpBuf)));
+  const row = ROMA_ROW[jumpBuf[0]];
+  if (i < 0 && row && type !== 'year' && type !== 'folder') i = list.findIndex(g => g.value && initialOf(g.sname) === row);
+  jumpHint(jumpBuf, i >= 0);
+  if (i < 0) return;
+  const el = $(`.glist .gitem[data-i="${i}"]`);
+  if (!el) return;
+  scrollToItem(el);
+  el.focus({ preventScroll: true });
+}
+$('#albSort').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); albSortMenu(r.left, r.top - 150); };
+
+function showGrid(c, tracks, sortBy = 'artist', sortable = false) {
+  S.mode = 'grid';
+  // 検索に当たった曲があるアルバムを出す（再生はアルバム全部）
+  const keys = new Set(tracks.filter(matches).map(albumKey));
+  const albums = groupAlbums(tracks.filter(t => keys.has(albumKey(t))));
+  const fn = ALBSORT_FN[sortBy] || byArtistAlbum;
+  const rev = sortable && ALBSORT.rev ? -1 : 1;
+  albums.sort((a, b) => (!a.album - !b.album) || rev * fn(a, b));   // 「アルバムなし」はいつも最後
+  // 空いているところの右クリックで並べ替え
+  if (sortable) c.oncontextmenu = e => { if (!e.target.closest('.card')) { e.preventDefault(); albSortMenu(e.clientX, e.clientY); } };
+  S.gridAlbums = albums;
+  if (!albums.length) { c.insertAdjacentHTML('beforeend', '<div class="empty-msg">見つかりませんでした。</div>'); return; }
+  const seps = sortable && ALBSORT.sep;
+  let lastSec = null;
+  const sepHtml = a => {
+    if (!seps) return '';
+    const s = albSection(a, sortBy);
+    if (s === lastSec) return '';
+    lastSec = s;
+    return `<div class="gsep">${esc(s)}</div>`;
+  };
+  c.insertAdjacentHTML('beforeend', `<div class="grid${seps ? ' has-sep' : ''}" style="--cover:${$('#zoom').value}px">${albums.map((a, i) => `${sepHtml(a)}
+    <div class="card" data-i="${i}" draggable="true" title="${esc(a.album || '（アルバムなし）')}\n${esc(a.artist || '不明なアーティスト')}">
+      <div class="art">${a.art ? `<img loading="lazy" src="${a.art}" alt="" draggable="false">` : '♪'}
+        <span class="cnt">${a.tracks.length}曲</span><span class="now-mark" title="再生中">♪</span><button class="pbtn" title="再生">▶</button></div>
+      <div class="name">${a.tracks.some(isHiRes) ? '<b class="hr" title="ハイレゾの曲があります">HR</b>' : ''}${esc(a.album || '（アルバムなし）')}</div>
+      <div class="sub">${esc(a.artist || '不明なアーティスト')}</div>
+    </div>`).join('')}</div>`);
+  const grid = c.lastElementChild;
+  const albumIds = a => a.tracks.slice().sort(byAlbumOrder).map(t => t.id);
+  grid.onmousedown = e => { if (e.shiftKey) e.preventDefault(); };
+  grid.onclick = e => {
+    const card = e.target.closest('.card');
+    if (!card) { if (!e.ctrlKey && !e.shiftKey) setSelAlb(new Set()); return; }
+    const i = +card.dataset.i;
+    if (e.target.closest('.pbtn')) { playQueue(albumIds(albums[i]), 0); return; }
+    clickAlbum(i, e);
+  };
+  grid.ondblclick = e => {
+    const card = e.target.closest('.card');
+    if (card && !e.target.closest('.pbtn')) navigate('album', albums[+card.dataset.i].key);
+  };
+  grid.oncontextmenu = async e => {
+    const card = e.target.closest('.card');
+    if (!card) return;
+    e.preventDefault();
+    const i = +card.dataset.i;
+    if (!S.selAlb.has(albums[i].key)) { S.albAnchor = i; await setSelAlb(new Set([albums[i].key])); }
+    const ids = selectedIds();
+    const one = S.selAlb.size === 1 ? albums[i] : null;
+    showMenu(e.clientX, e.clientY, [
+      ...(one ? [{ label: 'アルバムを開く', fn: () => navigate('album', one.key) }, { sep: true }] : []),
+      ...trackMenu(ids),
+    ]);
+  };
+  grid.ondragstart = e => {
+    const card = e.target.closest('.card');
+    if (!card) return;
+    const a = albums[+card.dataset.i];
+    if (!S.selAlb.has(a.key)) {
+      if (tagDirty()) { e.preventDefault(); return; }
+      S.selAlb = new Set([a.key]); S.albAnchor = +card.dataset.i;
+      paintAlbumSel(); afterSelect();
+    }
+    startDrag(e, selectedIds(), false);
+  };
+}
+
+async function clickAlbum(i, e) {
+  const key = S.gridAlbums[i].key;
+  const next = new Set(e.ctrlKey || e.metaKey ? S.selAlb : []);
+  if (e.shiftKey && S.albAnchor >= 0) {
+    const [a, b] = [Math.min(S.albAnchor, i), Math.max(S.albAnchor, i)];
+    for (let k = a; k <= b; k++) next.add(S.gridAlbums[k].key);
+  } else if (e.ctrlKey || e.metaKey) {
+    next.has(key) ? next.delete(key) : next.add(key);
+    S.albAnchor = i;
+  } else {
+    next.add(key);
+    S.albAnchor = i;
+  }
+  await setSelAlb(next);
+}
+
+async function setSelAlb(next) {
+  const same = next.size === S.selAlb.size && [...next].every(k => S.selAlb.has(k));
+  if (same) return;
+  if (!(await confirmDiscard())) return;
+  S.selAlb = next;
+  paintAlbumSel();
+  afterSelect();
+}
+
+function paintAlbumSel() {
+  $$('.grid .card').forEach(c => c.classList.toggle('sel', S.selAlb.has(S.gridAlbums[+c.dataset.i]?.key)));
+}
+
+$('#zoom').value = localStorage.getItem('mp.zoom') || 120;
+$('#zoom').addEventListener('input', () => {
+  $$('.grid').forEach(g => g.style.setProperty('--cover', $('#zoom').value + 'px'));
+  localStorage.setItem('mp.zoom', $('#zoom').value);
+});
+// Ctrl＋ホイールでジャケットの大きさを変える（アルバムの並び）。マウスの下のアルバムが動かないように、スクロールも合わせる
+$('#content').addEventListener('wheel', e => {
+  if (!e.ctrlKey || !$('#content .grid')) return;
+  e.preventDefault();   // 画面全体の拡大はしない
+  const z = $('#zoom'), box = $('#content');
+  const v0 = +z.value, v = Math.max(+z.min, Math.min(+z.max, v0 + (e.deltaY < 0 ? 12 : -12)));
+  if (v === v0) return;
+  const card = e.target.closest('.card');
+  const before = card ? card.getBoundingClientRect().top : 0;
+  z.value = v;
+  z.dispatchEvent(new Event('input'));
+  if (card) box.scrollTop += card.getBoundingClientRect().top - before;
+  zoomHint((v - z.min) / (z.max - z.min));
+}, { passive: false });
+// 大きさの目安：数字ではなく、小さい ▫━━━▣ の帯で見せる（少しで消える）
+function zoomHint(k) {
+  let el = $('#zoomHint');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'zoomHint';
+    el.innerHTML = '<span class="s">▫</span><div class="bar"><div></div></div><span class="l">▣</span>';
+    document.body.append(el);
+  }
+  el.querySelector('.bar > div').style.width = Math.round(k * 100) + '%';
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 800);
+}
+
+// ---------- アーティスト・ジャンル・年・フォルダ ----------
+
+function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・onPick：プレイリストの中で使うとき
+  S.mode = 'groups';
+  $('#viewTitle').textContent = 'ミュージック';
+  const m = new Map();
+  for (const t of tracksIn || S.tracks) {
+    if (!matches(t)) continue;
+    const k = GROUPERS[type](t);
+    let g = m.get(k);
+    if (!g) m.set(k, g = { value: k, tracks: [], albums: new Set(), added: 0 });
+    g.tracks.push(t);
+    g.albums.add(albumKey(t));
+    if ((t.added || 0) > g.added) g.added = t.added;
+  }
+  const list = [...m.values()];
+  for (const g of list) {
+    g.art = albumArt(g.tracks);
+    g.name = type === 'folder' ? basename(g.value) : groupLabel(type, g.value);
+    g.sname = type === 'artist' ? sortAArtist(g.tracks[0]) : g.name;   // アーティストは読みで
+  }
+  // 並べ替え（右クリック・下のボタン）。「不明」はいつも最後
+  const st = GSORT[S.view] || { by: 'name', rev: false, sep: false };
+  const byName = type === 'year' ? (a, b) => (b.value || '0').localeCompare(a.value || '0')
+    : type === 'folder' ? (a, b) => collator.compare(a.value, b.value)
+    : (a, b) => collator.compare(a.sname, b.sname);
+  const fn = { tracks: (a, b) => b.tracks.length - a.tracks.length || byName(a, b),
+    albums: (a, b) => b.albums.size - a.albums.size || byName(a, b),
+    added: (a, b) => b.added - a.added || byName(a, b) }[st.by] || byName;
+  const rev = st.rev ? -1 : 1;
+  list.sort((a, b) => (!a.value) - (!b.value) || rev * fn(a, b));
+  S.groupItems = list;
+  if (type === 'folder') {
+    // 全部の親フォルダに共通する部分
+    const parts = list.filter(g => g.value).map(g => dirname(g.value).split(/[\\/]/));
+    let n = parts.length ? Math.min(...parts.map(p => p.length)) : 0;
+    for (let k = 0; k < n; k++) if (parts.some(p => p[k] !== parts[0][k])) { n = k; break; }
+    S.groupRoot = parts.length ? parts[0].slice(0, n).join('\\') : '';
+  }
+  c.oncontextmenu =e => { if (!e.target.closest('.gitem')) { e.preventDefault(); albSortMenu(e.clientX, e.clientY); } };
+  if (!list.length) { c.innerHTML = '<div class="empty-msg">見つかりませんでした。</div>'; return; }
+  const seps = st.sep && sepUseful(st.by);
+  let lastSec = null;
+  const sepHtml = g => {
+    if (!seps) return '';
+    const s = groupSection(g, type, st.by);
+    if (s === lastSec) return '';
+    lastSec = s;
+    return `<div class="gsep">${esc(s)}</div>`;
+  };
+  c.innerHTML = `<div class="glist${seps ? ' has-sep' : ''}">${list.map((g, i) => {
+    const name = g.name;
+    const sub = type === 'folder' ? (seps ? '' : dirname(g.value)) : `アルバム ${g.albums.size}枚 · ${g.tracks.length}曲`;
+    return `${sepHtml(g)}<button class="gitem" data-i="${i}" title="${esc(type === 'folder' ? g.value : name)}">
+      <span class="gthumb">${g.art ? `<img loading="lazy" src="${g.art}" alt="">` : '♪'}</span>
+      <span class="gtext"><b>${esc(name)}<span class="now-mark">♪</span></b><small>${esc(sub)}${type === 'folder' ? `${sub ? ' · ' : ''}${g.tracks.length}曲` : ''}</small></span></button>`;
+  }).join('')}</div>`;
+  const el = $('.glist', c);
+  el.onclick = e => {
+    const b = e.target.closest('.gitem');
+    if (!b) return;
+    const g = list[+b.dataset.i];
+    if (onPick) { onPick(type, g.value); return; }
+    navigate(type === 'folder' ? 'folder' : 'group', type === 'folder' ? g.value : { type, value: g.value });
+  };
+  el.oncontextmenu = e => {
+    const b = e.target.closest('.gitem');
+    if (!b) return;
+    e.preventDefault();
+    const ids = list[+b.dataset.i].tracks.slice().sort(byAlbumOrder).map(t => t.id);
+    showMenu(e.clientX, e.clientY, trackMenu(ids, { noTags: true }));
+  };
+}
+
+function showGroup(c) {
+  const { type, value } = S.arg;
+  const tracks = S.tracks.filter(t => GROUPERS[type](t) === value);
+  const label = groupLabel(type, value);
+  $('#viewTitle').textContent = label;
+  const ids = tracks.slice().sort(byAlbumOrder).map(t => t.id);
+  const albums = new Set(tracks.map(albumKey)).size;
+  c.innerHTML = `<div class="detail">${detailHead({
+    kind: GROUP_NAMES[type], title: label,
+    sub: `アルバム ${albums}枚 · ${tracks.length}曲 · ${fmt(sum(tracks, t => t.duration))}`,
+    buttons: headButtons(),
+  })}</div>`;
+  const d = c.firstElementChild;
+  bindHead(d, ids);
+  showGrid(d, tracks, type === 'artist' ? 'year' : 'artist');
+}
+
+function showAlbum(c) {
+  const tracks = S.tracks.filter(t => albumKey(t) === S.arg);
+  const a = groupAlbums(tracks)[0];
+  if (!a) { c.innerHTML = '<div class="empty-msg">このアルバムの曲はありません。</div>'; return; }
+  $('#viewTitle').textContent = a.album || '（アルバムなし）';
+  const list = a.tracks.filter(matches).sort(byAlbumOrder);
+  const ids = a.tracks.slice().sort(byAlbumOrder).map(t => t.id);
+  c.innerHTML = `<div class="detail fill">${detailHead({
+    kind: 'アルバム', title: a.album || '（アルバムなし）', cover: albumArt(a.tracks, 'cover'),
+    sub: `<a href="#" data-h="artist" style="color:inherit">${esc(a.artist || '不明なアーティスト')}</a>${a.year ? ' · ' + esc(a.year) : ''} · ${a.tracks.length}曲 · ${fmt(sum(a.tracks, t => t.duration))} · ${fmtSize(sum(a.tracks, t => t.size))}`,
+    buttons: headButtons('<button data-h="edit">アルバムのタグを編集</button>'),
+  })}</div>`;
+  const d = c.firstElementChild;
+  bindHead(d, ids, {
+    edit: async () => { await setSel(new Set(ids)); openPanel('tags'); },
+    artist: () => navigate('group', { type: 'artist', value: a.artist }),
+  });
+  $('.dhead', d).addEventListener('click', e => { if (e.target.closest('a')) e.preventDefault(); });
+  renderList(d, sorted(list), { numMode: 'track' });
+}
+
+function showFolder(c) {
+  const dir = S.arg;
+  const tracks = S.tracks.filter(t => dirname(t.path) === dir);
+  $('#viewTitle').textContent = basename(dir);
+  const list = tracks.filter(matches).sort((a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0) || collator.compare(a.file, b.file));
+  c.innerHTML = `<div class="detail fill">${detailHead({
+    kind: 'フォルダ', title: basename(dir),
+    sub: `${esc(dir)} · ${tracks.length}曲`,
+    buttons: headButtons('<button data-h="open">エクスプローラーで開く</button>'),
+  })}</div>`;
+  const d = c.firstElementChild;
+  bindHead(d, list.map(t => t.id), { open: () => tracks[0] && reveal(tracks[0].id) });
+  renderList(d, sorted(list), { numMode: 'track' });
+}
+
+// ---------- プレイリスト ----------
+
+// ---------- 自動のプレイリスト（条件で中身が変わる） ----------
+const RULE_SORTS = {
+  album: 'アルバム順', added: '追加した日が新しい順', plays: '再生回数が多い順', last_played: '最近再生した順',
+  not_played: '長く再生していない順', rating: '評価が高い順', year: '年が新しい順', title: '曲名順', random: 'ランダム',
+};
+const RULE_PRESETS = [
+  { name: '最近よく聴く', rule: { q: 'played:<30 plays:>=2', sort: 'plays', limit: 100 } },
+  { name: 'しばらく聴いていないお気に入り', rule: { q: 'rating:4 -played:<90', sort: 'not_played', limit: 100 } },
+  { name: '最近追加した曲', rule: { q: 'added:<30', sort: 'added', limit: 0 } },
+  { name: 'まだ聴いていない曲', rule: { q: 'plays:=0', sort: 'added', limit: 0 } },
+  { name: 'ハイレゾ', rule: { q: 'hr', sort: 'album', limit: 0 } },
+  { name: '★4 以上', rule: { q: 'rating:4', sort: 'rating', limit: 0 } },
+];
+const ruleSeed = {};   // ランダムの並びは、アプリを開いているあいだは同じに
+function ruleIds(rule, pid = 0) {
+  const tests = searchTests(rule.q || '');
+  let list = S.tracks.filter(t => tests.every(f => f(t)));
+  const s = rule.sort;
+  const cmp = {
+    added: (a, b) => (b.added || 0) - (a.added || 0),
+    plays: (a, b) => (b.play_count || 0) - (a.play_count || 0) || (b.last_played || 0) - (a.last_played || 0),
+    last_played: (a, b) => (b.last_played || 0) - (a.last_played || 0),
+    not_played: (a, b) => (a.last_played || 0) - (b.last_played || 0),
+    rating: (a, b) => (b.rating || 0) - (a.rating || 0) || byAlbumOrder(a, b),
+    year: (a, b) => (parseInt(b.year, 10) || 0) - (parseInt(a.year, 10) || 0) || byAlbumOrder(a, b),
+    title: (a, b) => collator.compare(sortTitle(a), sortTitle(b)),
+  }[s] || byAlbumOrder;
+  if (s === 'random') {
+    const seed = ruleSeed[pid] ||= Math.random() * 1e9 | 0;
+    const h = id => { let x = (id * 2654435761 + seed) >>> 0; x ^= x >>> 15; x = Math.imul(x, 2246822507) >>> 0; return x ^ (x >>> 13); };
+    list.sort((a, b) => h(a.id) - h(b.id));
+  } else list.sort(cmp);
+  if (rule.limit > 0) list = list.slice(0, rule.limit);
+  return list.map(t => t.id);
+}
+// プレイリストの曲（自動のものは条件から）
+const plIds = p => (p.rule ? ruleIds(p.rule, p.id) : p.ids.filter(id => S.byId.has(id)));
+
+function renderPlNav() {
+  const nav = $('#plNav');
+  nav.innerHTML = S.pls.length
+    ? S.pls.map(p => `<button data-pl="${p.id}" title="${esc(p.name)}${p.rule ? `\n自動：${esc(p.rule.q || 'すべての曲')}` : ''}"><span>${p.rule ? '<i class="auto-pl">✦</i>' : ''}${esc(p.name)}</span><span class="n">${plIds(p).length}</span></button>`).join('')
+    : '<div class="pl-empty">「＋」で作るか、曲やアルバムを「＋」へドラッグ</div>';
+  updateChrome();
+}
+
+// 自動のプレイリストを作る・条件を変える
+// ---------- 条件を選んで作る（書き方を覚えなくていいように） ----------
+// 1 行 = 1 つの条件。行から検索の書き方（ruleQ）を作る。書き方から行にも戻す（戻せない書き方なら書き方のまま）
+const DAY_STEPS = [1, 3, 7, 14, 30, 60, 90, 180, 365, 730];
+const dayLabel = d => (d >= 365 ? `${d / 365}年` : d >= 30 ? `${Math.round(d / 30)}か月` : `${d}日`);
+const COND_FIELDS = {
+  artist: { label: 'アーティスト', kind: 'text', list: () => [...new Set(S.tracks.map(aArtist).filter(Boolean))] },
+  album: { label: 'アルバム', kind: 'text', list: () => [...new Set(S.tracks.map(t => t.album).filter(Boolean))] },
+  title: { label: '曲名', kind: 'text' },
+  genre: { label: 'ジャンル', kind: 'text', list: () => [...new Set(S.tracks.map(t => t.genre).filter(Boolean))] },
+  composer: { label: '作曲者', kind: 'text', list: () => [...new Set(S.tracks.map(t => t.composer).filter(Boolean))] },
+  word: { label: 'どこかに含む（曲名・アーティストなど）', kind: 'text' },
+  year: { label: '年', kind: 'years' },
+  rating: { label: '評価', kind: 'stars' },
+  plays: { label: '再生回数', kind: 'plays' },
+  played: { label: '最後に再生した日', kind: 'days', ops: [['in', '以内に再生した'], ['out', '再生していない（その期間）']] },
+  added: { label: '追加した日', kind: 'days', ops: [['in', '以内に追加した'], ['out', 'より前に追加した']] },
+  hr: { label: 'ハイレゾ', kind: 'flag', ops: [['yes', 'ハイレゾだけ'], ['no', 'ハイレゾ以外']] },
+  lossless: { label: 'ロスレス（FLAC・WAV など）', kind: 'flag', ops: [['yes', 'ロスレスだけ'], ['no', 'ロスレス以外']] },
+  format: { label: '形式', kind: 'select', list: () => [...new Set(S.tracks.map(t => t.format).filter(Boolean))].sort() },
+};
+const qq = v => (/[\s"]/.test(v) ? `"${String(v).replace(/"/g, '')}"` : v);
+// 1 行 → 書き方
+function condToQuery(c) {
+  const f = COND_FIELDS[c.f];
+  if (!f) return '';
+  const neg = c.op === 'not' ? '-' : '';
+  if (f.kind === 'text') {
+    if (!c.v) return '';
+    const pre = c.op === 'start' ? '^' : c.op === 'eq' ? '=' : '';
+    return `${neg}${c.f === 'word' ? '' : c.f + ':'}${qq(pre + c.v)}`;
+  }
+  if (f.kind === 'select') return c.v ? `format:${c.v}` : '';
+  if (f.kind === 'years') return `year:${c.a}-${c.b}`;
+  if (f.kind === 'stars') return `rating:${c.v}`;
+  if (f.kind === 'plays') return `plays:${{ le: '<=', eq: '=' }[c.op] || '>='}${c.v}`;
+  if (f.kind === 'days') return `${c.op === 'out' ? '-' : ''}${c.f}:<${c.v}`;
+  if (f.kind === 'flag') return `${c.op === 'no' ? '-' : ''}${c.f}`;
+  return '';
+}
+// 書き方 → 行（戻せないものがあれば null）
+function queryToConds(q) {
+  const out = [];
+  for (const { neg, key, val } of searchTokens(q || '')) {
+    const k = key ? FIELD_BY_NAME[normStr(key)] : null;
+    const v = val;
+    let m;
+    if (!key && !neg && v === 'OR') return null;   // 「どれか」は行では選べない（詳細検索で扱う）
+    if (!key && SEARCH_FLAGS[normStr(v)]) {
+      const f = ({ hr: 'hr', 'ハイレゾ': 'hr', lossless: 'lossless', 'ロスレス': 'lossless' })[normStr(v)];
+      if (!f) return null;
+      out.push({ f, op: neg ? 'no' : 'yes' });
+    } else if (!key) out.push({ f: 'word', op: neg ? 'not' : 'has', v });
+    else if (['artist', 'album', 'title', 'genre', 'composer'].includes(k)) {
+      const op = neg ? 'not' : v.startsWith('^') ? 'start' : v.startsWith('=') ? 'eq' : 'has';
+      out.push({ f: k, op, v: op === 'start' || op === 'eq' ? v.slice(1) : v });
+    }
+    else if (k === 'format' && !neg) out.push({ f: 'format', v });
+    else if (k === 'year' && !neg && (m = /^(\d{4})-(\d{4})$/.exec(v))) out.push({ f: 'year', a: +m[1], b: +m[2] });
+    else if (k === 'year' && !neg && /^\d{4}$/.test(v)) out.push({ f: 'year', a: +v, b: +v });
+    else if (k === 'rating' && !neg && /^[1-5]$/.test(v)) out.push({ f: 'rating', v: +v });
+    else if (k === 'plays' && !neg && (m = /^(>=|<=|=)?(\d+)$/.exec(v))) out.push({ f: 'plays', op: m[1] === '<=' ? 'le' : m[1] === '=' ? 'eq' : 'ge', v: +m[2] });
+    else if ((k === 'played' || k === 'added') && (m = /^<(\d+)$/.exec(v))) out.push({ f: k, op: neg ? 'out' : 'in', v: +m[1] });
+    else return null;
+  }
+  return out;
+}
+function yearRange() {
+  const ys = S.tracks.map(t => parseInt(t.year, 10)).filter(y => y > 1900);
+  return ys.length ? [Math.min(...ys), Math.max(...ys)] : [1980, new Date().getFullYear()];
+}
+function newCond(f) {
+  const [y0, y1] = yearRange();
+  return { artist: { f, op: 'has', v: '' }, year: { f, a: y0, b: y1 }, rating: { f, v: 4 }, plays: { f, op: 'ge', v: 3 },
+    played: { f, op: 'in', v: 30 }, added: { f, op: 'in', v: 30 }, hr: { f, op: 'yes' }, lossless: { f, op: 'yes' },
+    format: { f, v: 'flac' } }[f] || { f, op: 'has', v: '' };
+}
+// 行を描く（変えたら onChange）
+function renderConds(box, conds, onChange) {
+  const fieldSel = c => `<select class="rf">${Object.entries(COND_FIELDS).map(([k, f]) => `<option value="${k}"${k === c.f ? ' selected' : ''}>${f.label}</option>`).join('')}</select>`;
+  const maxPlays = Math.max(10, ...S.tracks.map(t => t.play_count || 0));
+  const [y0, y1] = yearRange();
+  box.innerHTML = conds.map((c, i) => {
+    const f = COND_FIELDS[c.f];
+    let w = '';
+    if (f.kind === 'text') {
+      const dl = f.list ? `<datalist id="${box.id}-dl${i}">${f.list().slice(0, 500).map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : '';
+      const ops = c.f === 'word' ? [['has', 'を含む'], ['not', 'を含まない']]
+        : [['has', 'を含む'], ['start', 'で始まる'], ['eq', 'と同じ'], ['not', 'を含まない']];
+      w = `<select data-k="op">${ops.map(([k, l]) => `<option value="${k}"${(c.op || 'has') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <input data-k="v" value="${esc(c.v || '')}" placeholder="入れる・選ぶ"${f.list ? ` list="${box.id}-dl${i}"` : ''}>${dl}`;
+    } else if (f.kind === 'select') {
+      w = `<select data-k="v">${f.list().map(x => `<option${x === c.v ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+    } else if (f.kind === 'years') {
+      w = `<span class="rng"><input type="range" data-k="a" min="${y0}" max="${y1}" value="${c.a}"><b>${c.a}</b>年 〜 <input type="range" data-k="b" min="${y0}" max="${y1}" value="${c.b}"><b>${c.b}</b>年</span>`;
+    } else if (f.kind === 'stars') {
+      w = `<span class="stars pick">${[1, 2, 3, 4, 5].map(n => `<i data-star="${n}" class="${n <= c.v ? 'on' : ''}">★</i>`).join('')}</span><span class="muted">以上</span>`;
+    } else if (f.kind === 'plays') {
+      w = `<input type="range" data-k="v" min="0" max="${maxPlays}" value="${c.v}"><b>${c.v}</b>回
+        <select data-k="op">${[['ge', '以上'], ['le', '以下'], ['eq', 'ちょうど']].map(([k, l]) => `<option value="${k}"${(c.op || 'ge') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    } else if (f.kind === 'days') {
+      const idx = Math.max(0, DAY_STEPS.findIndex(d => d >= c.v));
+      w = `<input type="range" data-k="days" min="0" max="${DAY_STEPS.length - 1}" value="${idx}"><b>${dayLabel(c.v)}</b>
+        <select data-k="op">${f.ops.map(([k, l]) => `<option value="${k}"${k === c.op ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    } else if (f.kind === 'flag') {
+      w = `<select data-k="op">${f.ops.map(([k, l]) => `<option value="${k}"${k === c.op ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    }
+    return `<div class="rule-row" data-i="${i}">${fieldSel(c)}<span class="rv">${w}</span><button class="ghost rx" title="この条件を外す">✕</button></div>`;
+  }).join('') || '<div class="muted rule-empty">条件なし（全部の曲）。「＋ 条件を足す」で選べます。</div>';
+  box.oninput = box.onchange = e => {
+    const row = e.target.closest('.rule-row');
+    if (!row) return;
+    const c = conds[+row.dataset.i];
+    if (e.target.classList.contains('rf')) {
+      if (e.type !== 'change') return;
+      conds[+row.dataset.i] = newCond(e.target.value);
+      renderConds(box, conds, onChange); onChange(); return;
+    }
+    const k = e.target.dataset.k;
+    if (!k) return;
+    if (k === 'days') { c.v = DAY_STEPS[+e.target.value]; e.target.nextElementSibling.textContent = dayLabel(c.v); }
+    else if (k === 'a' || k === 'b') {
+      c[k] = +e.target.value;
+      if (c.a > c.b) { if (k === 'a') c.b = c.a; else c.a = c.b; renderConds(box, conds, onChange); onChange(); return; }
+      e.target.nextElementSibling.textContent = c[k];
+    } else if (e.target.type === 'range') { c[k] = +e.target.value; e.target.nextElementSibling.textContent = c[k]; }
+    else c[k] = e.target.value;
+    onChange();
+  };
+  box.onclick = e => {
+    const row = e.target.closest('.rule-row');
+    if (!row) return;
+    const i = +row.dataset.i;
+    if (e.target.closest('.rx')) { conds.splice(i, 1); renderConds(box, conds, onChange); onChange(); return; }
+    const st = e.target.closest('[data-star]');
+    if (st) { conds[i].v = +st.dataset.star; renderConds(box, conds, onChange); onChange(); }
+  };
+}
+
+// addTo：ふつうのプレイリストへ、条件に合う曲をまとめて足す（足したあとは固定。自動では変わらない）
+async function editRule(p = null, preset = null, { addTo = null } = {}) {
+  const d = $('#ruleDlg');
+  const r = p?.rule || preset?.rule || { q: '', sort: 'album', limit: 0 };
+  $('#ruleName').value = p?.name || preset?.name || `自動のプレイリスト ${S.pls.length + 1}`;
+  $('#ruleQ').value = r.q || '';
+  $('#ruleSort').innerHTML = Object.entries(RULE_SORTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  $('#ruleSort').value = r.sort || 'album';
+  $('#ruleLimit').value = r.limit || '';
+  $('#ruleOk').textContent = addTo ? '追加する' : p ? '変える' : '作る';
+  $('#ruleDlg h2').textContent = addTo ? `「${addTo.name}」に条件で曲を追加` : '自動のプレイリスト';
+  $('#ruleDlg .rule-note').textContent = addTo ? '条件に合う曲を、今のプレイリストのうしろへまとめて足します（もう入っている曲は足しません）。足したあとは自動では変わりません。'
+    : '条件に合う曲が自動で入ります。曲を足したり、再生したりすると中身が変わります。';
+  $('#ruleName').closest('label').hidden = !!addTo;
+  const have = new Set(addTo ? addTo.ids : []);
+  const count = () => {
+    const ids = ruleIds({ q: $('#ruleQ').value.trim(), sort: $('#ruleSort').value, limit: +$('#ruleLimit').value || 0 });
+    const dup = ids.filter(id => have.has(id)).length;
+    $('#ruleCount').textContent = addTo ? `追加 ${ids.length - dup}曲${dup ? `（もう入っている ${dup}曲は除く）` : ''}` : `いま ${ids.length}曲`;
+  };
+  // 条件の行（選んで作る）と、書き方の欄をつなぐ
+  const box = $('#ruleRows');
+  let conds = queryToConds(r.q) || [];
+  const fromRows = () => { $('#ruleQ').value = conds.map(condToQuery).filter(Boolean).join(' '); count(); };
+  const showRows = () => {
+    const parsed = queryToConds($('#ruleQ').value);
+    if (parsed) { conds = parsed; renderConds(box, conds, fromRows); }
+    else box.innerHTML = '<div class="muted rule-empty">この条件は下の「書き方で入力する」の欄にあります（ここでは選べない書き方です）。</div>';
+  };
+  $('#ruleAdv').open = !queryToConds(r.q);
+  showRows();
+  $('#ruleAddRow').onclick = () => {
+    if (!queryToConds($('#ruleQ').value)) { conds = []; $('#ruleQ').value = ''; }
+    conds.push(newCond('artist'));
+    renderConds(box, conds, fromRows);
+    fromRows();
+    box.querySelector('.rule-row:last-child input:not([type=range])')?.focus();
+  };
+  $('#ruleQ').oninput = () => { showRows(); count(); };
+  $('#ruleSort').onchange = $('#ruleLimit').oninput = count;
+  $('#ruleHelp').onclick = showSearchHelp;
+  count();
+  d.showModal();
+  const ok = await new Promise(res => {
+    $('#ruleOk').onclick = () => res(true);
+    $('#ruleCancel').onclick = () => res(false);
+    d.oncancel = () => res(false);
+  });
+  d.close();
+  if (!ok) return;
+  const name = $('#ruleName').value.trim() || '自動のプレイリスト';
+  const rule = { q: $('#ruleQ').value.trim(), sort: $('#ruleSort').value, limit: +$('#ruleLimit').value || 0 };
+  try {
+    if (addTo) {
+      const ids = ruleIds(rule).filter(id => !have.has(id));
+      if (!ids.length) { toast('足せる曲がありませんでした（条件に合う曲がないか、もう全部入っています）'); return; }
+      await addToPlaylist(addTo.id, ids);
+    } else if (p) {
+      if (name !== p.name) await api(`/api/playlists/${p.id}/rename`, { name });
+      S.pls = (await api(`/api/playlists/${p.id}/rule`, { rule })).playlists;
+      renderPlNav();
+      if (S.view === 'playlist' && S.arg === p.id) render();
+    } else {
+      const res = await api('/api/playlists', { name, rule });
+      S.pls = res.playlists;
+      renderPlNav();
+      navigate('playlist', res.id);
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+$('#plNav').onclick = e => {
+  const b = e.target.closest('[data-pl]');
+  if (b) { navigate('playlist', +b.dataset.pl); }
+};
+$('#plNav').oncontextmenu = e => {
+  const b = e.target.closest('[data-pl]');
+  if (!b) return;
+  e.preventDefault();
+  plMenu(S.pls.find(x => x.id === +b.dataset.pl), e.clientX, e.clientY);
+};
+// プレイリストの右クリック（左のメニューとプレイリストの一覧で同じ）
+function plMenu(p, x, y) {
+  if (!p) return;
+  const ids = plIds(p);
+  showMenu(x, y, [
+    { label: '開く', fn: () => navigate('playlist', p.id) },
+    { label: '再生', fn: () => playQueue(ids, 0), disabled: !ids.length },
+    { label: 'シャッフル再生', fn: () => { S.shuffle = true; updateModeButtons(); playQueue(ids, Math.floor(Math.random() * ids.length)); }, disabled: !ids.length },
+    { label: 'キューに追加', fn: () => addToQueue(ids, false), disabled: !ids.length },
+    { sep: true },
+    ...(p.rule ? [{ label: '条件を変える…', fn: () => editRule(p) }, { label: 'ふつうのプレイリストとして保存…', fn: () => newPlaylist(ids) }]
+      : [{ label: '条件で曲を追加…', fn: () => editRule(null, null, { addTo: p }) }]),
+    { label: p.note ? '説明を変える…' : '説明を書く…', fn: () => editPlaylistNote(p) },
+    { label: '名前を変える…', fn: () => renamePlaylist(p) },
+    { label: '削除…', fn: () => deletePlaylist(p) },
+  ]);
+}
+for (const el of [$('#plNav'), $('#btnNewPl')]) {
+  el.addEventListener('dragover', e => {
+    if (!S.drag) return;
+    const target = el === $('#btnNewPl') ? el : e.target.closest('[data-pl]');
+    $$('#plNav .drop, #btnNewPl.drop').forEach(x => x !== target && x.classList.remove('drop'));
+    if (!target) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    target.classList.add('drop');
+  });
+  el.addEventListener('dragleave', e => { e.target.closest?.('.drop')?.classList.remove('drop'); });
+  el.addEventListener('drop', e => {
+    if (!S.drag) return;
+    e.preventDefault();
+    const ids = S.drag.ids;
+    $$('.drop').forEach(x => x.classList.remove('drop'));
+    if (el === $('#btnNewPl')) newPlaylist(ids);
+    else {
+      const b = e.target.closest('[data-pl]');
+      if (b) addToPlaylist(+b.dataset.pl, ids);
+    }
+  });
+}
+$('#btnPlAll').onclick = e => { e.stopPropagation(); navigate('playlists'); };
+$('#btnNewPl').onclick = e => {
+  e.stopPropagation();
+  const r = e.currentTarget.getBoundingClientRect();
+  showMenu(r.left, r.bottom + 4, [
+    { label: '新しいプレイリスト…', fn: () => newPlaylist([], true) },
+    { label: '新しい自動のプレイリスト…', fn: () => editRule() },
+    { label: 'よく使う自動のプレイリスト', sub: RULE_PRESETS.map(pr => ({ label: pr.name, fn: () => editRule(null, pr) })) },
+  ]);
+};
+
+// アプリのウィンドウで開いているときは、Windows のドラッグ（ファイルつき）に切り替える。
+// アプリの中（プレイリストなど）へも、デスクトップ・エクスプローラーへも落とせる。外へはコピーだけ
+S.app = false;
+// アルバムを選んで外へ出すときは、アルバムごとにフォルダにする（サーバーでフォルダを決める）
+function outGroups(ids) {
+  if (S.mode !== 'grid') return null;
+  const albs = S.gridAlbums.filter(a => S.selAlb.has(a.key));
+  if (!albs.length || albs.reduce((n, a) => n + a.tracks.length, 0) !== ids.length) return null;
+  return albs.map(a => ({ name: a.album, artist: a.artist, ids: a.tracks.slice().sort(byAlbumOrder).map(t => t.id) }));
+}
+api('/api/app-info').then(r => { S.app = !!r.app; }).catch(() => {});
+function startDrag(e, ids, reorder) {
+  if (S.app && ids.length) {
+    e.preventDefault();   // ブラウザのドラッグはやめて、Windows のドラッグで始め直す
+    S.drag = { ids, reorder, native: true };
+    api('/api/drag-out', { ids, groups: outGroups(ids) }).catch(() => { endDrag(); });
+    return;
+  }
+  S.drag = { ids, reorder };
+  e.dataTransfer.setData('text/plain', `${ids.length}曲`);
+  e.dataTransfer.effectAllowed = 'copyMove';
+  const g = $('#dragGhost');
+  g.textContent = `♪ ${ids.length}曲`;
+  e.dataTransfer.setDragImage(g, -10, -10);
+}
+function endDrag() {
+  S.drag = null;
+  $$('.drop, .drop-before, .drop-after').forEach(x => x.classList.remove('drop', 'drop-before', 'drop-after'));
+}
+document.addEventListener('dragend', endDrag);
+// Windows のドラッグのとき：落とせない場所では「できない」の印にし、ファイルとして開かれないようにする
+document.addEventListener('dragover', e => {
+  if (!S.drag?.native || e.defaultPrevented) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'none';
+});
+document.addEventListener('drop', e => { if (S.drag?.native) e.preventDefault(); });
+// 選んでいる曲・アルバムを Ctrl+C でもコピー（文字を打つ欄では、ふつうのコピー）
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.code !== 'KeyC') return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]') || String(getSelection()) || !S.app) return;
+  const ids = selectedIds();
+  if (!ids.length) return;
+  e.preventDefault();
+  copyFiles(ids);
+});
+// 右クリックの「ファイルをコピー」（エクスプローラーで Ctrl+V）
+async function copyFiles(ids) {
+  try {
+    const r = await api('/api/clipboard-files', { ids, groups: outGroups(ids) });
+    if (!r.ok) { toast('アプリのウィンドウで開いているときだけ使えます', true); return; }
+    toast(`${r.count}曲のファイルをコピーしました。エクスプローラーやデスクトップで Ctrl+V で貼り付けられます`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function newPlaylist(ids = [], open = false) {
+  const n = S.pls.length + 1;
+  const name = await askText(ids.length ? `${ids.length}曲で新しいプレイリストを作ります。名前：` : '新しいプレイリストの名前：', `プレイリスト ${n}`, '作る');
+  if (!name) return;
+  try {
+    const r = await api('/api/playlists', { name, ids });
+    S.pls = r.playlists;
+    renderPlNav();
+    toast(`「${name}」を作りました${ids.length ? `（${ids.length}曲）` : ''}`);
+    if (open) { navigate('playlist', r.id); }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function addToPlaylist(pid, ids) {
+  const p = S.pls.find(x => x.id === pid);
+  if (p?.rule) { toast('自動のプレイリストには曲を入れられません（条件で中身が決まります）', true); return; }
+  try {
+    const r = await api(`/api/playlists/${pid}/add`, { ids });
+    S.pls = r.playlists;
+    renderPlNav();
+    const skipped = ids.length - r.added;
+    toast(`「${p.name}」に${r.added}曲追加しました${skipped ? `（もう入っている${skipped}曲はそのまま）` : ''}`);
+    if (S.view === 'playlist' && S.arg === pid) render();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function setPlaylistItems(pid, ids) {
+  try {
+    const r = await api(`/api/playlists/${pid}/set`, { ids });
+    S.pls = r.playlists;
+    renderPlNav();
+    const scroll = S.listBody?.scrollTop;
+    render();
+    if (S.listBody && scroll) { S.listBody.scrollTop = scroll; drawRows(); }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function removeFromPlaylist() {
+  const p = S.pls.find(x => x.id === S.arg);
+  if (!p || !S.sel.size || p.rule) return;
+  const n = S.sel.size;
+  const keep = p.ids.filter(id => !S.sel.has(id));
+  S.sel.clear();
+  await setPlaylistItems(p.id, keep);
+  toast(`${n}曲をプレイリストから外しました（ファイルはそのままです）`);
+}
+
+async function renamePlaylist(p) {
+  const name = await askText('プレイリストの新しい名前：', p.name, '変える');
+  if (!name || name === p.name) return;
+  try {
+    S.pls = (await api(`/api/playlists/${p.id}/rename`, { name })).playlists;
+    renderPlNav();
+    if (S.view === 'playlist' && S.arg === p.id) render();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deletePlaylist(p) {
+  if (!(await ask(`プレイリスト「${p.name}」を削除しますか？（曲のファイルは消えません）`, '削除'))) return;
+  try {
+    S.pls = (await api(`/api/playlists/${p.id}/delete`, {})).playlists;
+    renderPlNav();
+    if (S.view === 'playlist' && S.arg === p.id) { S.history = []; navigate(S.tab, null, false); }
+  } catch (e) { toast(e.message, true); }
+}
+
+// プレイリストのジャケット：入っている曲のアルバムのジャケット（違うものを 4 つまで）
+function plCovers(tracks) {
+  const out = [], seen = new Set();
+  for (const t of tracks) {
+    const k = albumKey(t);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const a = albumArt([t]) || trackArt(t);
+    if (a) out.push(a);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+async function editPlaylistNote(p) {
+  const note = await askText(`「${p.name}」の説明（どんなときに聴くか、など。空にすると消えます）：`, p.note || '', '保存');
+  if (note === null || note === (p.note || '')) return;
+  try {
+    S.pls = (await api(`/api/playlists/${p.id}/note`, { note })).playlists;
+    renderPlNav();
+    render();
+  } catch (e) { toast(e.message, true); }
+}
+
+// プレイリストの一覧（左の「プレイリスト」の ☰ から）
+function showPlaylists(c) {
+  $('#viewTitle').textContent = 'プレイリスト';
+  const q = normStr(S.search);
+  const list = S.pls.filter(p => !q || normStr(p.name + ' ' + (p.note || '')).includes(q));
+  c.innerHTML = `<div class="pl-page">
+    <div class="row pl-actions"><button class="primary" data-a="new">＋ 新しいプレイリスト</button><button data-a="auto">＋ 自動のプレイリスト</button>
+      <button class="ghost" data-a="preset">よく使う自動のプレイリスト ▾</button><span class="muted" style="margin-left:auto">${S.pls.length}件</span></div>
+    ${list.length ? `<div class="pl-grid">${list.map(p => {
+      const tracks = plIds(p).map(id => S.byId.get(id)).filter(Boolean);
+      const covers = plCovers(tracks);
+      const art = covers.length >= 4 ? `<div class="pl-art four">${covers.map(u => `<img loading="lazy" src="${u}" alt="">`).join('')}</div>`
+        : `<div class="pl-art">${covers[0] ? `<img loading="lazy" src="${covers[0]}" alt="">` : '♪'}</div>`;
+      return `<div class="pl-card" data-pl="${p.id}" title="${esc(p.name)}">${art}
+        <div class="name">${p.rule ? '<i class="auto-pl">✦</i>' : ''}${esc(p.name)}</div>
+        <div class="sub">${tracks.length}曲 · ${fmt(sum(tracks, t => t.duration))}${p.rule ? ' · 自動' : ''}</div>
+        ${p.note ? `<div class="note">${esc(p.note)}</div>` : p.rule ? `<div class="note muted"><code>${esc(p.rule.q || 'すべての曲')}</code></div>` : ''}</div>`;
+    }).join('')}</div>` : `<div class="empty-msg">${S.pls.length ? '見つかりませんでした。' : 'プレイリストはまだありません。上のボタンか、曲やアルバムを左の「＋」へドラッグして作れます。'}</div>`}
+  </div>`;
+  const page = c.firstElementChild;
+  page.onclick = e => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'new') return newPlaylist([], true);
+    if (a === 'auto') return editRule();
+    if (a === 'preset') {
+      const r = e.target.closest('[data-a]').getBoundingClientRect();
+      return showMenu(r.left, r.bottom + 4, RULE_PRESETS.map(pr => ({ label: pr.name, fn: () => editRule(null, pr) })));
+    }
+    const card = e.target.closest('.pl-card');
+    if (card) navigate('playlist', +card.dataset.pl);
+  };
+  page.oncontextmenu = e => {
+    const card = e.target.closest('.pl-card');
+    if (!card) return;
+    e.preventDefault();
+    plMenu(S.pls.find(x => x.id === +card.dataset.pl), e.clientX, e.clientY);
+  };
+}
+
+function showPlaylist(c) {
+  const p = S.pls.find(x => x.id === S.arg);
+  if (!p) { c.innerHTML = '<div class="empty-msg">プレイリストが見つかりません。</div>'; return; }
+  $('#viewTitle').textContent = p.name;
+  let tracks = plIds(p).map(id => S.byId.get(id)).filter(Boolean);
+  const all = tracks;
+  // アルバム・アーティストなどのタブから選んだ絞り込み（このプレイリストの中だけ）
+  const pf = S.plFilter && S.plFilter.pid === p.id ? S.plFilter : null;
+  if (pf) tracks = tracks.filter(t => GROUPERS[pf.type] ? GROUPERS[pf.type](t) === pf.value : albumKey(t) === pf.value);
+  const list = tracks.filter(matches);
+  const info = `${all.length}曲 · ${fmt(sum(all, t => t.duration))} · ${fmtSize(sum(all, t => t.size))}`;
+  const note = p.note ? `<div class="pl-note" data-edit="note" title="ダブルクリックで直す">${esc(p.note)}</div>`
+    : '<div class="pl-note add" data-edit="note">＋ 説明を書く</div>';
+  const tab = S.plTab || 'songs';
+  const TABS = [['songs', '曲'], ['albums', 'アルバム'], ['artist', 'アーティスト'], ['genre', 'ジャンル'], ['year', '年']];
+  c.innerHTML = `<div class="detail fill">${detailHead({
+    kind: p.rule ? '自動のプレイリスト' : 'プレイリスト', title: p.name, cover: plCovers(all)[0] || null,
+    sub: (p.rule ? `${info}<br><span class="muted">条件：<code>${esc(p.rule.q || 'すべての曲')}</code> · ${esc(RULE_SORTS[p.rule.sort] || '')}${p.rule.limit ? ` · ${p.rule.limit}曲まで` : ''}</span>` : info) + note,
+    buttons: headButtons('<button data-h="edit" title="名前・説明・条件・削除">✎ 編集 ▾</button>'),
+  })}
+    <div class="pl-tabs">${TABS.map(([k, l]) => `<button data-pt="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}
+      ${pf ? `<span class="pl-chip">${esc(pf.label)}<button data-pf="x" title="絞り込みを外す">✕</button></span>` : ''}</div>
+  </div>`;
+  const d = c.firstElementChild;
+  const head = $('.dhead', d);
+  // 名前はダブルクリック（か右クリック）で、その場で直す
+  const title = $('.dhead .t', d);
+  title.title = 'ダブルクリックで名前を変える・右クリックで編集';
+  title.ondblclick = () => inlineEdit(title, p.name, async v => { if (v && v !== p.name) await savePlaylistField(p, 'rename', { name: v }); });
+  head.oncontextmenu = e => { if (e.target.closest('.t, .pl-note, .art')) { e.preventDefault(); plEditMenu(p, e.clientX, e.clientY); } };
+  $('.pl-note', d).ondblclick = $('.pl-note.add', d) ? null : () => inlineEdit($('.pl-note', d), p.note || '', v => savePlaylistField(p, 'note', { note: v }), true);
+  const addNote = $('.pl-note.add', d);
+  if (addNote) addNote.onclick = () => { addNote.classList.remove('add'); inlineEdit(addNote, '', v => savePlaylistField(p, 'note', { note: v }), true); };
+  bindHead(d, tracks.map(t => t.id), {
+    edit: () => { const r = $('[data-h=edit]', d).getBoundingClientRect(); plEditMenu(p, r.left, r.bottom + 4); },
+  });
+  $('.pl-tabs', d).onclick = e => {
+    if (e.target.closest('[data-pf]')) { S.plFilter = null; render(); return; }
+    const b = e.target.closest('[data-pt]');
+    if (b) { S.plTab = b.dataset.pt; localStorage.setItem('mp.plTab', S.plTab); render(); }
+  };
+  if (tab === 'songs') {
+    if (p.rule) renderList(d, list.map(t => t.id), { numMode: 'index', emptyText: '条件に合う曲がありません。「編集 → 条件を変える」で直せます。' });
+    else renderList(d, pf ? list.map(t => t.id) : sorted(list), { reorder: !pf, numMode: 'index', emptyText: '曲がありません。ほかの画面から曲やアルバムを、左のプレイリスト名へドラッグすると追加できます。' });
+    return;
+  }
+  // アルバム・アーティスト・ジャンル・年：このプレイリストの曲だけで並べる。選ぶと「曲」タブでその分だけ
+  d.insertAdjacentHTML('beforeend', '<div class="pl-body"></div>');
+  const body = d.lastElementChild;
+  const pick = (type, value, label) => { S.plFilter = { pid: p.id, type, value, label }; S.plTab = 'songs'; render(); };
+  if (tab === 'albums') {
+    showGrid(body, tracks, 'artist', false);
+    // アルバムをダブルクリック：このプレイリストの中のその曲だけ（ふつうはアルバムの画面へ行くので、上書き）
+    const grid = $('.grid', body);
+    if (grid) grid.ondblclick = e => {
+      const card = e.target.closest('.card');
+      if (!card || e.target.closest('.pbtn')) return;
+      const a = S.gridAlbums[+card.dataset.i];
+      pick('album', a.key, `アルバム：${a.album || '（アルバムなし）'}`);
+    };
+  } else {
+    showGroups(body, tab, tracks, (type, value) => pick(type, value, `${{ artist: 'アーティスト', genre: 'ジャンル', year: '年' }[type]}：${groupLabel(type, value)}`));
+  }
+  $('#viewTitle').textContent = p.rule ? '自動のプレイリスト' : 'プレイリスト';   // 曲のタブと同じ見出しに
+}
+
+S.plTab = localStorage.getItem('mp.plTab') || 'songs';
+
+// その場で書き換える（Enter で決定・Esc でやめる。multi は説明：Ctrl+Enter で決定）
+function inlineEdit(el, value, save, multi = false) {
+  const inp = document.createElement(multi ? 'textarea' : 'input');
+  inp.className = 'inline-edit' + (multi ? ' multi' : '');
+  inp.value = value;
+  if (multi) inp.placeholder = 'どんなときに聴くか、など（Ctrl+Enter で決定、Esc でやめる）';
+  const old = el.innerHTML;
+  el.innerHTML = '';
+  el.append(inp);
+  inp.focus(); inp.select();
+  let done = false;
+  const finish = async ok => {
+    if (done) return;
+    done = true;
+    if (ok) { try { await save(inp.value.trim()); return; } catch (e) { toast(e.message, true); } }
+    el.innerHTML = old;
+    render();
+  };
+  inp.onkeydown = e => {
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    else if (e.key === 'Enter' && !e.isComposing && (!multi || e.ctrlKey)) { e.preventDefault(); finish(true); }
+  };
+  inp.onblur = () => finish(true);
+}
+async function savePlaylistField(p, what, body) {
+  S.pls = (await api(`/api/playlists/${p.id}/${what}`, body)).playlists;
+  renderPlNav();
+  render();
+}
+// 「編集」のメニュー（名前・説明・条件・削除）
+function plEditMenu(p, x, y) {
+  showMenu(x, y, [
+    { label: '名前を変える', fn: () => { const t = $('.dhead .t'); if (t) t.dispatchEvent(new MouseEvent('dblclick')); else renamePlaylist(p); } },
+    { label: p.note ? '説明を変える' : '説明を書く', fn: () => { const n = $('.dhead .pl-note'); if (n) n.classList.contains('add') ? n.click() : n.dispatchEvent(new MouseEvent('dblclick')); else editPlaylistNote(p); } },
+    { sep: true },
+    ...(p.rule ? [{ label: '条件を変える…', fn: () => editRule(p) }, { label: 'ふつうのプレイリストとして保存…', fn: () => newPlaylist(plIds(p)) }]
+      : [{ label: '条件で曲を追加…', fn: () => editRule(null, null, { addTo: p }) }]),
+    { sep: true },
+    { label: 'このプレイリストを削除…', fn: () => deletePlaylist(p) },
+  ]);
+}
+
+// ---------- 右クリックメニュー ----------
+
+let menuFns = [];
+function showMenu(x, y, items) {
+  const m = $('#menu');
+  menuFns = [];
+  const build = list => list.map(it => {
+    if (it.sep) return '<div class="sep"></div>';
+    if (it.sub) return `<div class="mi has-sub${it.disabled ? ' dis' : ''}">${esc(it.label)}<span>▸</span><div class="menu sub">${build(it.sub)}</div></div>`;
+    menuFns.push(it.fn);
+    return `<div class="mi${it.disabled ? ' dis' : ''}" data-k="${menuFns.length - 1}">${esc(it.label)}</div>`;
+  }).join('');
+  m.innerHTML = build(items);
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(x, innerWidth - r.width - 4) + 'px';
+  m.style.top = Math.min(y, innerHeight - r.height - 4) + 'px';
+  m.classList.toggle('flip', x + r.width * 2 > innerWidth);
+}
+function hideMenu() { $('#menu').hidden = true; }
+// サブメニューが画面の下（や右）からはみ出すときは、上へずらして収める
+$('#menu').addEventListener('mouseover', e => {
+  const item = e.target.closest('.has-sub');
+  const sub = item && item.querySelector(':scope > .sub');
+  if (!sub || sub.dataset.fit === '1') return;
+  sub.style.top = '';
+  sub.style.display = 'block';   // 測るあいだだけ出す
+  const r = sub.getBoundingClientRect();
+  sub.style.display = '';
+  const over = r.bottom - (innerHeight - 6);
+  if (over > 0) sub.style.top = `${-5 - Math.min(over, r.top - 6)}px`;
+  sub.dataset.fit = '1';
+});
+$('#menu').onclick = e => {
+  const it = e.target.closest('[data-k]');
+  if (!it) return;
+  hideMenu();
+  menuFns[+it.dataset.k]?.();
+};
+document.addEventListener('mousedown', e => { if (!e.target.closest('#menu')) hideMenu(); });
+window.addEventListener('blur', hideMenu);
+document.addEventListener('scroll', hideMenu, true);
+
+function trackMenu(ids, { inPlaylist = false, noTags = false, top = null, editTags = null } = {}) {
+  return [
+    ...(top || [
+      { label: '再生', fn: () => playQueue(ids, 0) },
+      { label: '次に再生', fn: () => addToQueue(ids, true) },
+      { label: 'キューに追加', fn: () => addToQueue(ids, false) },
+    ]),
+    ...(ids.length === 1 ? mvMenu(ids[0]) : []),
+    { sep: true },
+    ...goToMenu(ids),
+    { label: 'プレイリストに追加', sub: playlistSubmenu(ids) },
+    ...(inPlaylist ? [{ label: 'プレイリストから外す', fn: removeFromPlaylist }] : []),
+    ...filterMenu(ids),
+    { sep: true },
+    ...(noTags ? [] : [{ label: ids.length > 1 ? `タグを編集（${ids.length}曲）` : 'タグを編集', fn: editTags || (() => openPanel('tags')) }]),
+    { label: ids.length > 1 ? `形式を変換…（${ids.length}曲）` : '形式を変換…（MP3・FLAC など）', fn: () => openConvert(ids), disabled: !ids.length },
+    { label: ids.length > 1 ? `ファイルをコピー（${ids.length}曲）` : 'ファイルをコピー', fn: () => copyFiles(ids), disabled: !ids.length },
+    { label: 'エクスプローラーで表示', fn: () => reveal(ids[0]), disabled: !ids.length },
+  ];
+}
+
+// 1曲のとき：アルバム・アーティストを開く、曲の一覧のその場所へ
+function goToMenu(ids) {
+  const t = ids.length === 1 && S.byId.get(ids[0]);
+  if (!t) return [];
+  const artist = aArtist(t);
+  return [
+    { label: 'アルバムを開く', fn: () => navigate('album', albumKey(t)), disabled: !t.album },
+    { label: 'アーティストを開く', fn: () => navigate('group', { type: 'artist', value: artist }), disabled: !artist },
+    { label: '曲の一覧で表示', fn: () => revealInSongs(t.id) },
+    { sep: true },
+  ];
+}
+// 曲の一覧（「曲」タブ）を開いて、その曲を選んで見える位置へ
+async function revealInSongs(id) {
+  if (S.search && !matches(S.byId.get(id))) { $('#search').value = ''; S.search = ''; }   // 絞り込みで隠れていたら外す
+  await navigate('songs');
+  const i = S.visible.indexOf(id);
+  if (i < 0) return;
+  S.anchor = i;
+  await setSel(new Set([id]));
+  const body = S.listBody;
+  if (body) { body.scrollTop = Math.max(0, i * ROW - body.clientHeight / 3); drawRows(); }
+}
+
+// 右クリックの「この値で絞り込む」（検索欄に「列:値」を足す）
+function filterMenu(ids) {
+  const t = S.byId.get(ids[0]);
+  if (!t) return [];
+  const short = s => (s.length > 24 ? s.slice(0, 23) + '…' : s);
+  const items = [];
+  const add = (label, key, v) => { if (v) items.push({ label: `${label}「${short(String(v))}」`, fn: () => addSearch(`${key}:${qv(v)}`) }); };
+  add('アーティスト', 'artist', t.artist);
+  if (t.albumartist && t.albumartist !== t.artist) add('アルバムアーティスト', 'albumartist', t.albumartist);
+  add('アルバム', 'album', t.album);
+  add('ジャンル', 'genre', t.genre);
+  add('年', 'year', String(t.year || '').slice(0, 4));
+  add('作曲者', 'composer', t.composer);
+  if (isHiRes(t)) items.push({ label: 'ハイレゾだけ', fn: () => addSearch('hr') });
+  items.push({ sep: true }, { label: '検索の書き方…', fn: showSearchHelp });
+  // ネットで探す（ブラウザで開く。曲名・アーティスト名をそのサイトへ送る）
+  const words = [tTitle(t), tArtist(t)].filter(Boolean).join(' ');
+  const web = (site, q) => () => api('/api/search-web', { site, q }).catch(e => toast(e.message, true));
+  const webItems = [
+    { label: 'YouTube で探す', fn: web('youtube', words) },
+    { label: 'ニコニコ動画で探す', fn: web('niconico', words) },
+    { label: 'ニコニコ静画で探す（イラスト）', fn: web('seiga', [tArtist(t), t.album || tTitle(t)].filter(Boolean).join(' ')) },
+    { label: 'Google で探す', fn: web('google', [words, t.album].filter(Boolean).join(' ')) },
+    { label: 'ジャケットを Google 画像で探す', fn: web('googleimg', [t.album || tTitle(t), aArtist(t)].filter(Boolean).join(' ')) }];
+  if (S.search) items.push({ label: '絞り込みを消す', fn: () => { $('#search').value = ''; $('#search').dispatchEvent(new Event('input')); } });
+  return [{ label: 'この値で絞り込む', sub: items }, { label: 'ネットで探す', sub: webItems }];
+}
+function showSearchHelp() { $('#searchHelp').showModal(); }
+$('#btnSearchHelp').onclick = e => { e.preventDefault(); showSearchHelp(); };
+
+// ---------- 設定の「AI 連携」：Claude Desktop・Claude Code へボタンで登録 ----------
+async function renderMcpRows(st = null) {
+  const box = $('#mcpRows');
+  if (!st) {
+    box.innerHTML = '<div class="muted">調べています…</div>';
+    try { st = await api('/api/mcp/status'); } catch (e) { box.innerHTML = `<div class="err-text">${esc(e.message)}</div>`; return; }
+  }
+  const row = (id, name, s, missing) => `<div class="mcp-row">
+    <div class="mcp-name"><b>${name}</b><br><span class="muted">${!s.found ? missing : s.registered ? '✓ 登録済み' : 'まだ登録していません'}</span></div>
+    ${s.found ? (s.registered
+      ? `<button data-mcp="${id}" data-on="1" class="ghost" title="登録し直す（場所が変わったときなど）">登録し直す</button><button data-mcp="${id}" data-on="0" class="ghost">外す</button>`
+      : `<button data-mcp="${id}" data-on="1" class="primary">登録する</button>`) : ''}</div>`;
+  box.innerHTML = row('desktop', 'Claude Desktop', st.desktop, '見つかりません（入れて一度開いてから）')
+    + row('code', 'Claude Code', st.code, '見つかりません（claude コマンドがない）')
+    + `<details class="mcp-manual"><summary>ほかの AI に手で登録するとき</summary><code>${esc(JSON.stringify({ mcpServers: { kanade: st.command } }, null, 2))}</code></details>`;
+  box.onclick = async e => {
+    const b = e.target.closest('[data-mcp]');
+    if (!b) return;
+    const on = b.dataset.on === '1';
+    if (!on && !(await ask(`${b.dataset.mcp === 'desktop' ? 'Claude Desktop' : 'Claude Code'} から外しますか？`, '外す'))) return;
+    b.disabled = true; b.textContent = on ? '登録しています…' : '外しています…';
+    try {
+      const r = await api('/api/mcp/register', { target: b.dataset.mcp, on });
+      toast(on ? `登録しました。${b.dataset.mcp === 'desktop' ? 'Claude Desktop' : 'Claude Code'} を終了して開き直すと使えます` : '外しました');
+      renderMcpRows(r);
+    } catch (err) { toast(err.message, true); renderMcpRows(); }
+  };
+}
+
+// ---------- 管理フォルダ・ドロップで取り込み ----------
+async function renderManaged(c = null) {
+  const box = $('#managedBox');
+  if (!c) { try { c = await api('/api/managed'); } catch (e) { box.innerHTML = `<div class="err-text">${esc(e.message)}</div>`; return; } }
+  const row = (key, label, val, missing, clearTitle) => `
+    <div class="managed-label">${label}</div>
+    <div class="managed-path">${val
+      ? `<span class="main-col">${esc(val)}${missing ? ' <span class="err-text">（見つかりません）</span>' : ''}</span><button class="ghost small" data-m="clear" data-k="${key}" title="${clearTitle}">✕</button>`
+      : '<span class="muted">まだ決まっていません</span>'}
+      <button class="small" data-m="pick" data-k="${key}">${val ? '変える…' : '選ぶ…'}</button></div>`;
+  const PATS = [['artist_title', 'アーティスト \\ 曲名'], ['artist_dash_title', 'アーティスト - 曲名'], ['title', '曲名'], ['keep', '元の名前のまま']];
+  box.innerHTML = `
+    <div class="managed-sec">
+      ${row('dir', '曲', c.dir, c.missing, '取り込み先をやめる（曲はそのまま）')}
+      <div class="muted small managed-sub">並べ方：<code>${esc(c.pattern.replaceAll('/', '\\'))}</code>（「整理」→「ファイル名の整理」で変えられます）</div>
+      <label class="check managed-sub"><input type="checkbox" data-m="auto" ${c.auto ? 'checked' : ''} ${c.dir ? '' : 'disabled'}>
+        タグを直したら、<b>ファイル名とフォルダもタグに合わせて付け直す</b></label>
+    </div>
+    <div class="managed-sec">
+      ${row('video_dir', 'ミュージックビデオ', c.video_dir, c.missing_video, '取り込み先をやめる（動画はそのまま）')}
+      <div class="row managed-sub" style="gap:8px"><span class="muted small">並べ方：</span><select data-m="vpat">${PATS.map(([k, l]) =>
+        `<option value="${k}"${k === c.video_pattern ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="muted small">（取り込むときも。タグの曲名がない動画は元の名前のまま）</span></div>
+      <label class="check managed-sub"><input type="checkbox" data-m="vauto" ${c.video_auto ? 'checked' : ''} ${c.video_dir ? '' : 'disabled'}>
+        タグを直したら、<b>ファイル名とフォルダもタグに合わせて付け直す</b></label>
+    </div>
+    <p class="muted">「付け直す」をオンにすると、タグを直したときにファイルが自動で動きます（管理フォルダの外には触りません）。
+      曲で動かしたものは「整理」→「ファイル名の整理」の「元に戻す」で戻せます（その前に手で整理していたときは、そちらの記録を残します）。</p>`;  const send = async body => {
+    try {
+      const r = await api('/api/managed', body);
+      if (r.added) {
+        toast('取り込み先を「読み込むフォルダ」にも足しました');
+        const s = await api('/api/settings'); SET.folders = s.folders; $$('.folder-box[data-list]').forEach(renderFolderBox);
+        S.wasScanning = true; setTimeout(pollStatus, 500);
+      }
+      renderManaged(r);
+    } catch (e) { toast(e.message, true); renderManaged(); }
+  };
+  box.onclick = async e => {
+    const b = e.target.closest('[data-m]');
+    if (!b || b.type === 'checkbox') return;
+    if (b.dataset.m === 'pick') {
+      const r = await api('/api/pick-folder', {}).catch(err => { toast(err.message, true); return {}; });
+      if (r.path) send({ [b.dataset.k]: r.path });
+    }
+    if (b.dataset.m === 'clear' && await ask('この取り込み先をやめますか？\n（中のファイルはそのまま残り、一覧にも出ます）', 'やめる')) send(b.dataset.k === 'dir' ? { dir: '', auto: false } : { video_dir: '' });
+  };
+  box.onchange = async e => {
+    if (e.target.dataset.m === 'vpat') { send({ video_pattern: e.target.value }); return; }
+    if (e.target.dataset.m === 'vauto') {
+      if (e.target.checked && !(await ask('MV のタグを直したときに、MV の管理フォルダの中の動画のファイル名とフォルダを自動で付け直します。よろしいですか？', 'オンにする'))) { e.target.checked = false; return; }
+      send({ video_auto: e.target.checked }); return;
+    }
+    if (e.target.dataset.m !== 'auto') return;
+    if (e.target.checked && !(await ask('タグを直したときに、管理フォルダの中の曲のファイル名とフォルダを自動で付け直します。よろしいですか？', 'オンにする'))) { e.target.checked = false; return; }
+    send({ auto: e.target.checked });
+  };
+}
+
+// エクスプローラーからのドロップ：画面では場所が分からないので、アプリ（app.py）が受け取って 'drop' で知らせてくる
+function hasFiles(e) { return !S.drag && [...(e.dataTransfer?.types || [])].includes('Files'); }
+let dropHide = null;
+document.addEventListener('dragover', e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();   // 落とせるように（落とさないとブラウザがファイルを開いてしまう）
+  if (e.target.closest?.('[data-cv]')) return;   // ジャケットの欄は画像を受ける
+  e.dataTransfer.dropEffect = 'copy';
+  $('#dropHint').hidden = false;
+  clearTimeout(dropHide); dropHide = setTimeout(() => { $('#dropHint').hidden = true; }, 300);
+});
+document.addEventListener('drop', e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  $('#dropHint').hidden = true;
+  if (!S.app) toast('取り込みは、アプリのウィンドウで開いているときだけ使えます', true);
+});
+
+let IMP = null;
+async function openImport(paths) {
+  if (!paths?.length) return;
+  const dlg = $('#importDlg'), body = $('#importBody'), go = $('#importGo');
+  IMP = { paths };
+  body.innerHTML = '<div class="muted">調べています…</div>';
+  go.disabled = true; go.textContent = '取り込む';
+  if (!dlg.open) dlg.showModal();
+  let p;
+  try { p = await api('/api/import/preview', { paths }); } catch (e) { body.innerHTML = `<div class="err-text">${esc(e.message)}</div>`; return; }
+  const rel = it => { const base = it.video ? p.video_dest : p.dest; return (it.video ? '🎬 ' : '') + it.to.slice(base.length).replace(/^[\\/]/, ''); };
+  const lack = p.bytes > p.free;
+  const need = (k, what, n) => `<div class="import-need"><span>${what} <b>${n}</b>件の取り込み先が決まっていません。</span><button class="primary small" data-need="${k}">取り込み先を選ぶ…</button></div>`;
+  body.innerHTML = `
+    ${p.no_dest ? need('dir', '曲', p.no_dest) : ''}${p.no_video_dest ? need('video_dir', 'ミュージックビデオ', p.no_video_dest) : ''}
+    ${p.count + p.videos ? `<p class="import-sum">${p.count ? `<b>${p.count}曲</b>を <code>${esc(p.dest)}</code> へ` : ''}${p.count && p.videos ? '、' : ''}${p.videos ? `ミュージックビデオ <b>${p.videos}本</b>を <code>${esc(p.video_dest)}</code> へ` : ''}コピーします（${fmtSize(p.bytes)}）。元のファイルはそのままです。</p>` : ''}
+    ${lack ? `<p class="err-text">取り込み先の空きが足りません（空き ${fmtSize(p.free)}）</p>` : ''}
+    ${p.found === 0 ? '<p class="muted">落としたものの中に、曲のファイルが見つかりませんでした。</p>' : ''}
+    ${p.items.length ? `<div class="import-list">${p.items.map(it => `<div class="import-row" title="${esc(it.from)}">
+      <span class="main-col">${esc(it.title || it.from.split('\\').pop())}<small>${esc([it.artist, it.album].filter(Boolean).join(' — '))}</small></span>
+      <span class="to">${esc(rel(it))}</span></div>`).join('')}${p.count + p.videos > p.items.length ? `<div class="muted">ほか ${p.count + p.videos - p.items.length}件</div>` : ''}</div>` : ''}
+    ${p.images.length ? `<p class="muted">フォルダのジャケット画像 ${p.images.length}枚も一緒にコピーします。</p>` : ''}
+    ${p.skipped_count ? `<details><summary>取り込まないもの ${p.skipped_count}件</summary>${p.skipped.map(s => `<div class="import-row"><span class="main-col">${esc(s.from)}</span><span class="to muted">${esc(s.reason)}</span></div>`).join('')}</details>` : ''}
+    ${p.errors.length ? `<details open><summary class="err-text">読めなかったもの ${p.errors.length}件</summary>${p.errors.map(s => `<div class="import-row"><span class="main-col">${esc(s.from)}</span><span class="to err-text">${esc(s.error)}</span></div>`).join('')}</details>` : ''}
+    ${p.count ? `<p class="muted small">曲の並べ方：<code>${esc(p.pattern.replaceAll('/', '\\'))}</code>（「整理」→「ファイル名の整理」で変えられます）。ミュージックビデオは元の名前のまま。</p>` : ''}`;
+  go.disabled = !(p.count + p.videos) || lack;
+  body.onclick = async e => {
+    const b = e.target.closest('[data-need]');
+    if (!b) return;
+    const r = await api('/api/pick-folder', {}).catch(err => { toast(err.message, true); return {}; });
+    if (!r.path) return;
+    try {
+      const m = await api('/api/managed', { [b.dataset.need]: r.path });
+      if (m.added) toast('取り込み先を「読み込むフォルダ」にも足しました');
+      openImport(paths);   // 選び直したので計画を作り直す
+    } catch (err) { toast(err.message, true); }
+  };
+}
+$('#importCancel').onclick = () => $('#importDlg').close();
+$('#importGo').onclick = async () => {
+  const go = $('#importGo');
+  go.disabled = true; go.textContent = '始めています…';
+  try {
+    await api('/api/import/start', { paths: IMP.paths });
+    $('#importDlg').close();
+    watchJob();
+  } catch (e) { toast(e.message, true); go.disabled = false; go.textContent = '取り込む'; }
+};
+
+// 相手の AI に貼るプロンプト（hide のときはトークンを伏せて画面に出す）
+function mcpHttpPrompt(st, hide = false) {
+  const tok = hide ? '（コピーすると本物のトークンが入ります）' : st.token;
+  const local = !st.auth;
+  return `音楽プレイヤーの MCP サーバーにつないで、使えるようにしてください。
+
+■ つなぎ先
+- 方式: MCP の Streamable HTTP（JSON-RPC 2.0 を POST、返事はいつも JSON。SSE の GET はなし）
+- URL: ${st.url}
+${local ? '- 認証: なし（この URL は同じ PC の中からしかつながりません）'
+    : `- 認証: HTTP ヘッダー「Authorization: Bearer ${tok}」を毎回付ける
+- この URL は Tailscale の中だけで届きます。こちらの PC とあなたの動いている PC が、同じ Tailscale のネットワークにつながっている必要があります`}
+
+■ やってほしいこと
+1. あなたの MCP（リモート MCP・カスタムコネクタ）の設定に、名前「kanade」で上のつなぎ先を登録してください。
+   自分で設定を変えられない場合は、私がどこに何を入れればよいかを、画面の場所つきで短く教えてください。
+   設定ファイルに書く形式なら、たとえば次のとおりです（キーの名前はクライアントに合わせてください）:
+   {"mcpServers": {"kanade": {"type": "http", "url": "${st.url}"${local ? '' : `, "headers": {"Authorization": "Bearer ${tok}"}`}}}}
+2. つながったら tools/list で道具の一覧を確かめ、now_playing を呼んで結果を見せてください。
+3. つながらないときは、次の順に確かめて、どれでつまずいたか教えてください:
+   - ${local ? 'あなたがこの PC の中で動いているか' : 'Tailscale がつながっているか（相手の 100.x.x.x に届くか）'}
+   - URL の最後が /mcp になっているか
+   - 401 のときはトークンの写し間違い、接続できないときはプレイヤーのアプリが開いているか・設定の「始める」が押されているか
+
+■ 使うときの決まり
+- タグは直接書き換えられません。propose_tag_changes で「変更案」を出すと、私がアプリの画面で見て承認したものだけ保存されます。変える前に get_tracks で今の値を確かめ、自信のない値は入れないでください。
+- ファイルの削除・移動・整理はできませんし、しないでください。
+- 再生（player・play_tracks）は、私が頼んだときだけ使ってください。${local ? '' : '\n- トークンは、ほかの場所に書き写したり、人に見せたりしないでください。'}`;
+}
+
+// 別の PC の AI から使う HTTP の入口（mcp_server.py --http をアプリが動かす）
+async function renderMcpHttp(st = null) {
+  const box = $('#mcpHttp');
+  if (!st) {
+    try { st = await api('/api/mcp/http'); } catch (e) { box.innerHTML = `<div class="err-text">${esc(e.message)}</div>`; return; }
+  }
+  const ts = st.addresses.filter(a => a.host !== '127.0.0.1');
+  const state = st.running ? '<span class="ok-text">● 待っています</span>'
+    : st.on && st.error ? `<span class="err-text">${esc(st.error)}</span>` : '<span class="muted">止まっています</span>';
+  const sample = { mcpServers: { kanade: { type: 'http', url: st.url, ...(st.auth ? { headers: { Authorization: `Bearer ${st.token}` } } : {}) } } };
+  box.innerHTML = `
+    <div class="mcp-row">
+      <div class="mcp-name"><b>HTTP の入口</b><br>${state}</div>
+      <button class="${st.on ? 'ghost' : 'primary'}" data-h="toggle">${st.on ? '止める' : '始める'}</button>
+    </div>
+    <div class="mcp-steps">
+      <div class="mcp-step"><span class="mcp-num">1</span><div>
+        <b>どこから使えるようにするか</b>
+        <div class="row" style="margin:6px 0 0"><select data-h="host">${st.addresses.map(a =>
+          `<option value="${esc(a.host)}"${a.host === st.host ? ' selected' : ''}>${esc(a.label)}</option>`).join('')}</select>
+          <label class="muted">ポート <input data-h="port" type="number" min="1024" max="65535" value="${st.port}" style="width:80px"></label></div>
+        ${ts.length ? '' : '<div class="muted small">Tailscale の IP が見つかりません。Tailscale を入れてログインし、つながってから開き直してください。</div>'}
+        ${st.host === '127.0.0.1' ? '<div class="muted small">「この PC だけ」では、ほかの PC からはつながりません（試すとき用）。</div>' : ''}
+      </div></div>
+      <div class="mcp-step"><span class="mcp-num">2</span><div>
+        <b>相手の AI に入れる URL</b>
+        <div class="mcp-copy"><code>${esc(st.url)}</code><button class="ghost small" data-copy="${esc(st.url)}">コピー</button></div>
+      </div></div>
+      <div class="mcp-step"><span class="mcp-num">3</span><div>
+        <b>トークン（合言葉）</b>
+        ${st.auth ? `<div class="muted small">相手の AI の設定でヘッダーに <code>Authorization: Bearer &lt;トークン&gt;</code> として入れます。ほかの人に見せないでください。</div>
+        <div class="mcp-copy"><code data-h="tok">${'•'.repeat(24)}</code><button class="ghost small" data-h="show">表示</button><button class="ghost small" data-copy="${esc(st.token)}">コピー</button><button class="ghost small" data-h="renew" title="前のトークンは使えなくなります">作り直す</button></div>`
+          : '<div class="muted small">この PC だけのときは要りません。Tailscale を選ぶと自動で付きます。</div>'}
+      </div></div>
+    </div>
+    <div class="mcp-step"><span class="mcp-num">4</span><div>
+      <b>相手の AI にまかせる</b>
+      <div class="muted small">下のプロンプトを、つなぎたい AI（Muse など）にそのまま貼ると、設定のしかたを案内したり、自分で設定したりしてくれます。${st.auth ? 'トークンが入っているので、ほかの人には見せないでください。' : ''}</div>
+      <div class="mcp-copy"><button class="primary small" data-copy="${esc(mcpHttpPrompt(st))}">プロンプトをコピー</button>
+        <details class="mcp-manual" style="flex:1"><summary>中身を見る</summary><code style="white-space:pre-wrap">${esc(mcpHttpPrompt(st, true))}</code></details></div>
+    </div></div>
+    <details class="mcp-manual"><summary>設定の書き方の例（JSON）</summary><code>${esc(JSON.stringify(sample, null, 2))}</code>
+      <div class="muted small" style="margin-top:6px">書き方は AI によって少し違います。「Streamable HTTP」「リモート MCP」などの欄に URL とヘッダーを入れてください。
+      Windows のファイアウォールの確認が出たら「プライベート ネットワーク」だけ許可してください。このアプリを開いているあいだだけ使えます。</div></details>`;
+  const send = async (body, msg) => {
+    box.querySelectorAll('button,select,input').forEach(x => x.disabled = true);
+    try {
+      const r = await api('/api/mcp/http', body);
+      renderMcpHttp(r);
+      if (r.on && r.error) toast(r.error, true); else if (msg) toast(msg);
+    } catch (err) { toast(err.message, true); renderMcpHttp(); }
+  };
+  box.onclick = async e => {
+    const c = e.target.closest('[data-copy]');
+    if (c) { navigator.clipboard.writeText(c.dataset.copy).then(() => toast('コピーしました')); return; }
+    const b = e.target.closest('[data-h]');
+    if (!b) return;
+    if (b.dataset.h === 'toggle') send({ on: !st.on }, st.on ? '止めました' : null);
+    if (b.dataset.h === 'show') { const t = box.querySelector('[data-h="tok"]'); const shown = b.textContent === '隠す'; t.textContent = shown ? '•'.repeat(24) : st.token; b.textContent = shown ? '表示' : '隠す'; }
+    if (b.dataset.h === 'renew' && await ask('トークンを作り直しますか？\n相手の AI の設定も新しいトークンに直す必要があります。', '作り直す')) send({ new_token: true }, '作り直しました。相手の AI の設定も直してください');
+  };
+  box.onchange = e => {
+    if (e.target.dataset.h === 'host') send({ host: e.target.value });
+    if (e.target.dataset.h === 'port') send({ port: +e.target.value });
+  };
+}
+
+// ---------- AI からのタグの変更案（MCP） ----------
+// 届いた案は承認するまでファイルを書き換えない。曲ごとにチェックして保存・却下
+
+const AI_FIELD_LABEL = { title: '曲名', artist: 'アーティスト', album: 'アルバム', albumartist: 'アルバムアーティスト', track: 'トラック',
+  tracktotal: 'トラック数', disc: 'ディスク', disctotal: 'ディスク数', year: '年', genre: 'ジャンル', composer: '作曲者', lyricist: '作詞者',
+  comment: 'コメント', grouping: 'グループ', bpm: 'BPM', copyright: '著作権', publisher: 'レーベル', originalartist: 'オリジナルアーティスト',
+  titlesort: '曲名の読み', artistsort: 'アーティストの読み', albumsort: 'アルバムの読み', albumartistsort: 'アルバムアーティストの読み', lyrics: '歌詞' };
+S.aiProps = [];
+async function loadAiProposals() {
+  try { S.aiProps = (await api('/api/ai/proposals')).proposals; } catch { return; }
+  const pending = S.aiProps.filter(p => p.status === 'pending');
+  $('#btnAi').hidden = !pending.length && !$('#aiDlg').open;
+  $('#aiCount').textContent = pending.length ? sum(pending, p => p.changes.length) : '';
+  if ($('#aiDlg').open) renderAiList();
+}
+function renderAiList() {
+  const showDone = $('#aiShowDone').checked;
+  const list = S.aiProps.filter(p => showDone || p.status === 'pending');
+  const short = v => (v.length > 120 ? v.slice(0, 120) + '…' : v);
+  const ST = { pending: '確認待ち', applied: '保存済み', partial: '一部を保存', rejected: '却下' };
+  $('#aiList').innerHTML = list.length ? list.map(p => `<div class="ai-prop" data-p="${p.id}">
+    <div class="ai-head"><b>#${p.id}</b><span class="muted">${fmtDate(p.at, true)} · ${p.changes.length}曲 · ${ST[p.status] || p.status}</span>
+      ${p.status === 'pending' ? `<span style="flex:1"></span><label class="check"><input type="checkbox" data-all checked> 全部</label>` : ''}</div>
+    ${p.note ? `<div class="ai-note">${esc(p.note)}</div>` : ''}
+    <table class="ai-tbl">${p.changes.map(c => `<tr class="${p.applied_ids?.includes(c.id) ? 'done' : ''}">
+      <td class="ck">${p.status === 'pending' ? `<input type="checkbox" data-id="${c.id}" checked>` : ''}</td>
+      <td class="tt"><b>${esc(c.title || '')}</b><br><span class="muted">${esc([c.artist, c.album].filter(Boolean).join(' — '))}</span></td>
+      <td>${Object.entries(c.diff).map(([k, d]) => `<div class="ai-d"><span class="k">${esc(AI_FIELD_LABEL[k] || k)}</span>
+        ${d.from ? `<span class="from">${esc(short(d.from))}</span>` : '<i>（空）</i>'} → ${d.to ? `<span class="to">${esc(short(d.to))}</span>` : '<i>（消す）</i>'}</div>`).join('')}</td></tr>`).join('')}</table>
+    ${p.status === 'pending' ? `<div class="row end"><button class="ghost" data-act="reject">却下</button><button class="primary" data-act="apply">チェックした曲を保存</button></div>` : ''}
+  </div>`).join('') : `<div class="empty-msg">${showDone ? 'まだ変更案はありません。' : '確認待ちの変更案はありません。'}</div>`;
+}
+$('#btnAi').onclick = async () => { $('#aiDlg').showModal(); await loadAiProposals(); renderAiList(); };
+$('#aiClose').onclick = () => { $('#aiDlg').close(); loadAiProposals(); };
+$('#aiShowDone').onchange = renderAiList;
+$('#aiList').onchange = e => {
+  const all = e.target.closest('[data-all]');
+  if (all) e.target.closest('.ai-prop').querySelectorAll('[data-id]').forEach(c => { c.checked = all.checked; });
+};
+$('#aiList').onclick = async e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const box = b.closest('.ai-prop'), pid = +box.dataset.p;
+  const p = S.aiProps.find(x => x.id === pid);
+  if (b.dataset.act === 'reject') {
+    await api(`/api/ai/proposals/${pid}/resolve`, { status: 'rejected' });
+    toast('変更案を却下しました（ファイルはそのままです）');
+    return loadAiProposals();
+  }
+  const ids = [...box.querySelectorAll('[data-id]:checked')].map(c => +c.dataset.id).filter(id => S.byId.has(id));
+  if (!ids.length) { toast('保存する曲にチェックを入れてください', true); return; }
+  b.disabled = true; b.textContent = '保存しています…';
+  const changed = new Map(), errors = [];
+  try {
+    await withAudioReleased(ids, async () => {
+      for (const c of p.changes.filter(c => ids.includes(c.id))) {
+        const fields = Object.fromEntries(Object.entries(c.diff).map(([k, d]) => [k, d.to]));
+        const r = await api('/api/tags', { ids: [c.id], fields });
+        r.tracks.forEach(t => changed.set(t.id, t));
+        errors.push(...r.errors);
+      }
+      replaceTracks([...changed.values()]);
+    });
+    await api(`/api/ai/proposals/${pid}/resolve`, { status: ids.length === p.changes.length && !errors.length ? 'applied' : 'partial', applied_ids: [...changed.keys()] });
+    toast(errors.length ? '保存できなかったものがあります:\n' + errors.join('\n') : `${changed.size}曲のタグを保存しました`, !!errors.length);
+    render();
+    if (S.panel === 'tags') renderPanel();
+  } catch (err) { toast('保存できませんでした: ' + err.message, true); }
+  loadAiProposals();
+};
+loadAiProposals();
+
+// ---------- 形式の変換（右クリックの「形式を変換…」） ----------
+
+async function openConvert(ids) {
+  ids = ids.filter(id => S.byId.has(id));
+  if (!ids.length) return;
+  const d = $('#convDlg');
+  const saved = await api('/api/convert/opts').catch(() => ({}));
+  const st = { fmt: saved.fmt || 'mp3', opts: { kbps: 256, quality: 'normal', bits: 'keep', max_rate: 0, vbr: false, ...(saved.opts || {}) },
+    dest_mode: saved.dest_mode || 'same', dest: saved.dest || '' };
+  const ts = ids.map(id => S.byId.get(id));
+  $('#convWhat').textContent = `${ts.length}曲（${fmt(sum(ts, t => t.duration))}・${fmtSize(sum(ts, t => t.size))}）${ts.length === 1 ? `：${tTitle(ts[0])}` : ''}`;
+  $('#convFmt').value = st.fmt;
+  $$('[name=convDest]').forEach(r => { r.checked = r.value === st.dest_mode; });
+  $('#convDest').value = st.dest;
+  // 形式ごとの音質の選び方
+  const drawOpts = () => {
+    const o = st.opts, f = $('#convFmt').value;
+    const sel = (k, list) => `<select data-o="${k}">${list.map(([v, l]) => `<option value="${v}"${String(o[k]) === String(v) ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    let h = '';
+    if (f === 'mp3') h = `<label class="field">音質${sel('kbps', [[320, '320kbps（いちばん良い）'], [256, '256kbps'], [192, '192kbps'], [160, '160kbps'], [128, '128kbps（小さい）']])}</label>
+      <label class="check"><input type="checkbox" data-o="vbr"${o.vbr ? ' checked' : ''}> 可変ビットレート（VBR）</label>`;
+    else if (f === 'opus') h = `<label class="field">音質${sel('kbps', [[256, '256kbps'], [192, '192kbps（とても良い）'], [160, '160kbps'], [128, '128kbps（十分）'], [96, '96kbps（小さい）'], [64, '64kbps']])}</label>`;
+    else if (f === 'ogg') h = `<label class="field">音質${sel('quality', [['high', '高い'], ['normal', 'ふつう'], ['small', '小さく']])}</label>`;
+    else h = `<label class="field">ビット深度${sel('bits', [['keep', '元のまま'], [16, '16bit（CD と同じ）'], [24, '24bit']])}</label>
+      <label class="field">サンプルレート${sel('max_rate', [[0, '元のまま'], [48000, '48kHz まで'], [44100, '44.1kHz まで（CD と同じ）']])}</label>`;
+    $('#convOpts').innerHTML = h;
+    if ((f === 'mp3' || f === 'opus') && ![320, 256, 192, 160, 128, 96, 64].includes(+o.kbps)) o.kbps = f === 'mp3' ? 256 : 160;
+    if (f === 'opus' && +o.kbps === 320) o.kbps = 256;
+  };
+  const body = () => ({ ids, fmt: $('#convFmt').value, opts: st.opts, dest_mode: $('[name=convDest]:checked').value, dest: $('#convDest').value.trim(), overwrite: $('#convOverwrite').checked });
+  let planT = 0, plan = null;
+  const refresh = () => {
+    $('#convDestRow').style.display = $('[name=convDest]:checked').value === 'folder' ? '' : 'none';
+    clearTimeout(planT);
+    planT = setTimeout(async () => {
+      try {
+        plan = await api('/api/convert/plan', body());
+        const go = plan.items.filter(i => !i.skip), skip = plan.items.length - go.length, ex = go.filter(i => i.exists).length;
+        const m4a = go.filter(i => i.m4a).length;
+        $('#convSum').innerHTML = `<b>${go.length}曲</b>を変換（できあがりは約 ${fmtSize(plan.size)}）${skip ? `<br><span class="muted">飛ばす ${skip}曲（${esc([...new Set(plan.items.filter(i => i.skip).map(i => i.skip))].join('・'))}）</span>` : ''}
+          ${ex ? `<br><span class="${$('#convOverwrite').checked ? 'err-text' : 'muted'}">同じ名前のファイルがある ${ex}曲（${$('#convOverwrite').checked ? '上書きします' : '飛ばします'}）</span>` : ''}
+          ${m4a ? `<br><span class="muted">M4A の ${m4a}曲は、先にこの画面で読み込みます（44.1kHz・16bit になります）</span>` : ''}
+          ${go[0] ? `<br><span class="muted">例：${esc(go[0].dst)}</span>` : ''}`;
+        $('#convOk').disabled = !go.length;
+      } catch (e) { $('#convSum').innerHTML = `<span class="err-text">${esc(e.message)}</span>`; $('#convOk').disabled = true; }
+    }, 200);
+  };
+  drawOpts(); refresh();
+  $('#convFmt').onchange = () => { drawOpts(); refresh(); };
+  $('#convOpts').onchange = e => {
+    const k = e.target.dataset.o;
+    if (!k) return;
+    st.opts[k] = e.target.type === 'checkbox' ? e.target.checked : /^\d+$/.test(e.target.value) ? +e.target.value : e.target.value;
+    refresh();
+  };
+  $$('[name=convDest]').forEach(r => { r.onchange = refresh; });
+  $('#convDest').oninput = refresh;
+  $('#convOverwrite').onchange = refresh;
+  $('#convPick').onclick = async () => {
+    const r = await api('/api/pick-folder', {}).catch(() => ({}));
+    if (r.path) { $('#convDest').value = r.path; $$('[name=convDest]').forEach(x => { x.checked = x.value === 'folder'; }); refresh(); }
+  };
+  d.showModal();
+  const ok = await new Promise(res => { $('#convOk').onclick = () => res(true); $('#convCancel').onclick = () => res(false); d.oncancel = () => res(false); });
+  d.close();
+  if (!ok) return;
+  try {
+    const b = body();
+    plan = await api('/api/convert/plan', b);
+    // M4A は先にこの画面で読み解いて渡す
+    const m4a = plan.items.filter(i => !i.skip && i.m4a);
+    for (const [n, it] of m4a.entries()) {
+      toast(`M4A を読み込んでいます… ${n + 1} / ${m4a.length}`);
+      await decodeForConvert(S.byId.get(it.id));
+    }
+    const r = await api('/api/convert', b);
+    toast(`${r.count}曲の変換を始めました。左下に進み具合が出ます`);
+    S.jobWatching = true;
+    pollJob();
+  } catch (e) { toast(e.message, true); }
+}
+async function decodeForConvert(t) {
+  const buf = await (await fetch(`/audio/${t.id}`)).arrayBuffer();
+  const ab = await new OfflineAudioContext(2, 44100, 44100).decodeAudioData(buf);
+  const L = ab.getChannelData(0), R = ab.numberOfChannels > 1 ? ab.getChannelData(1) : L;
+  const out = new Int16Array(ab.length * 2);
+  for (let i = 0; i < ab.length; i++) {
+    out[2 * i] = Math.max(-1, Math.min(1, L[i])) * 32767;
+    out[2 * i + 1] = Math.max(-1, Math.min(1, R[i])) * 32767;
+  }
+  const r = await fetch(`/api/convert/pcm/${t.id}`, { method: 'POST', headers: { 'X-MP': '1', 'Content-Type': 'application/octet-stream' }, body: out.buffer });
+  if (!r.ok) throw new Error(`「${tTitle(t)}」を読み込めませんでした`);
+}
+
+// ---------- 詳細検索（条件を行で選ぶ。検索欄の右のボタン） ----------
+// すべて＝そのまま並べる、いずれか＝「OR」でつなぐ。結果は検索欄に書き方で入る
+function openAdvSearch() {
+  const d = $('#advSearch');
+  const cur = $('#search').value.trim();
+  const any = /(^|\s)OR(\s|$)/.test(cur);
+  let conds = queryToConds(any ? cur.replace(/(^|\s)OR(\s|$)/g, ' ') : cur);
+  if (!conds) { conds = []; toast('今の検索は、ここでは選べない書き方なので、新しく条件を作ります'); }
+  if (!conds.length) conds.push(newCond('artist'));
+  $('#advMode').value = any ? 'any' : 'all';
+  $('#advAutoClose').checked = localStorage.getItem('mp.advClose') !== '0';
+  const query = () => conds.map(condToQuery).filter(Boolean).join($('#advMode').value === 'any' ? ' OR ' : ' ');
+  const update = () => {
+    const q = query();
+    $('#advQ').textContent = q || '（条件なし）';
+    const tests = searchTests(q);
+    $('#advCount').textContent = `${S.tracks.filter(t => tests.every(f => f(t))).length}曲`;
+  };
+  const draw = () => { renderConds($('#advRows'), conds, update); update(); };
+  draw();
+  $('#advMode').onchange = update;
+  $('#advAdd').onclick = () => { conds.push(newCond('artist')); draw(); $('#advRows .rule-row:last-child input:not([type=range])')?.focus(); };
+  $('#advReset').onclick = () => { conds = [newCond('artist')]; draw(); };
+  $('#advAutoClose').onchange = e => localStorage.setItem('mp.advClose', e.target.checked ? '1' : '0');
+  $('#advApply').onclick = () => {
+    const box = $('#search');
+    box.value = query();
+    box.dispatchEvent(new Event('input'));
+    if ($('#advAutoClose').checked) d.close();
+  };
+  $('#advClose').onclick = () => d.close();
+  d.showModal();
+  $('#advRows input:not([type=range])')?.focus();
+}
+$('#btnAdvSearch').onclick = openAdvSearch;
+
+function playlistSubmenu(ids) {
+  return [
+    { label: '新しいプレイリスト…', fn: () => newPlaylist(ids) },
+    ...(S.pls.length ? [{ sep: true }] : []),
+    ...S.pls.filter(p => !p.rule).map(p => ({ label: p.name, fn: () => addToPlaylist(p.id, ids) })),
+  ];
+}
+
+function reveal(id) {
+  api(`/api/reveal/${id}`, {}).catch(e => toast(e.message, true));
+}
+
+// ---------- 再生 ----------
+
+function shuffleArr(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function playQueue(ids, start = 0) {
+  if (!ids.length) return;
+  S.queue = ids.slice();
+  S.qi = Math.max(0, Math.min(start, ids.length - 1));
+  if (S.shuffle) shuffleRest();
+  playCurrent(true);
+}
+
+function shuffleRest() {
+  if (S.qi < 0) return;
+  const cur = S.queue[S.qi];
+  // 「シャッフルでは流さない」曲は外す
+  S.queue = [cur, ...shuffleArr(S.queue.filter((id, i) => i !== S.qi && !S.byId.get(id)?.no_shuffle))];
+  S.qi = 0;
+}
+
+// キャスト中は、音はテレビなどの機器から出る。操作はここで機器へ送り分ける
+const casting = () => !!S.cast;
+const curTime = () => (casting() ? S.castSt.time || 0 : audio.currentTime || 0);
+const curDur = () => (casting() ? S.castSt.duration || S.byId.get(S.queue[S.qi])?.duration || 0 : audio.duration || 0);
+const isPlaying = () => (casting() ? ['PLAYING', 'BUFFERING'].includes(S.castSt.state) : !audio.paused);
+const castCtl = (action, value) => api('/api/cast/control', { action, value }).then(st => { S.castSt = st; }).catch(e => toast(e.message, true));
+
+function doPlay() {
+  if (!casting()) return audio.play();
+  if (S.castSt.state === 'IDLE') playCurrent(true, S.castSt.time || 0);
+  else castCtl('PLAY');
+}
+function doPause() { casting() ? castCtl('PAUSE') : audio.pause(); }
+function seekTo(sec) {
+  if (casting()) { S.castSt.time = sec; castCtl('SEEK', sec); onProgress(sec, curDur()); }
+  else audio.currentTime = sec;
+}
+
+function playCurrent(autoplay = true, startAt = 0) {
+  const t = S.byId.get(S.queue[S.qi]);
+  if (!t) return;
+  S.counted = false;
+  S.playSeq = (S.playSeq || 0) + 1;
+  if (!startAt && t.start_time) startAt = t.start_time;  // 曲ごとの開始時刻
+  if (casting()) {
+    // 機器に曲を渡す。このパソコンでは鳴らさない
+    audio.pause();
+    S.castSeq = (S.castSeq || 0) + 1;
+    S.castLoading = true;
+    S.castSt = { ...S.castSt, state: autoplay ? 'BUFFERING' : 'PAUSED', time: startAt, duration: t.duration, idle_reason: null };
+    const seq = S.castSeq;
+    castLoad(t, startAt, autoplay, seq)
+      .then(st => { if (st && seq === S.castSeq) { S.castSt = st; castHintNext(); } })
+      .catch(e => toast(e.message, true))
+      .finally(() => { if (seq === S.castSeq) S.castLoading = false; });
+    onProgress(startAt, t.duration);
+    setPlayingUI(autoplay);
+  } else {
+    audio.src = `/audio/${t.id}`;
+    applyGain();  // 曲ごとの音量（ReplayGain）
+    if (startAt) audio.addEventListener('loadedmetadata', () => { audio.currentTime = startAt; }, { once: true });
+    if (autoplay) audio.play().catch(err => { if (err.name !== 'AbortError') toast('再生できませんでした: ' + err.message, true); });
+  }
+  updateNow();
+  drawRows();
+  if (S.panel === 'queue') renderPanel();
+  if (S.view === 'nowplaying') render();
+  saveState();
+}
+
+// 次に流す曲の場所（「順番に流すときは飛ばす」曲は飛ばす）。なければ -1
+function stepIndex(from) {
+  for (let n = 0, i = from; n < S.queue.length; n++) {
+    i = i + 1 < S.queue.length ? i + 1 : (S.repeat === 'all' ? 0 : -1);
+    if (i < 0) return -1;
+    if (!S.byId.get(S.queue[i])?.no_play) return i;
+  }
+  return -1;
+}
+
+function next(auto = false) {
+  if (!S.queue.length) return;
+  if (auto && S.repeat === 'one') {
+    if (casting()) playCurrent(true);
+    else { audio.currentTime = S.byId.get(S.queue[S.qi])?.start_time || 0; audio.play(); }
+    return;
+  }
+  const i = stepIndex(S.qi);
+  if (i < 0) { if (!auto) toast('キューの最後の曲です'); else { audio.pause(); setPlayingUI(false); } return; }
+  S.qi = i;
+  playCurrent(true);
+}
+
+function prev() {
+  if (curTime() > 3 || S.qi <= 0) { seekTo(0); return; }
+  S.qi--;
+  playCurrent(true);
+}
+
+function stop() {
+  if (casting()) { castCtl('PAUSE'); seekTo(0); return; }
+  audio.pause();
+  if (audio.src) audio.currentTime = 0;
+}
+
+function togglePlay() {
+  if (!audio.src && !casting() || S.qi < 0) {
+    const ids = selectedIds();
+    if (ids.length) playQueue(ids, 0);
+    else if (S.visible.length) playQueue(S.visible, 0);
+    return;
+  }
+  isPlaying() ? doPause() : doPlay();
+}
+
+function setPlayingUI(playing) {
+  $('#btnPlay').textContent = playing ? '❚❚' : '▶';
+  const b = $('#bigPlay');
+  if (b) b.textContent = playing ? '❚❚' : '▶';
+  if (typeof pushRemote === 'function') pushRemote();
+  // Windows のメディア表示（音量キーで出るもの）にも再生中かを知らせる
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+}
+
+function addToQueue(ids, playNext) {
+  if (!ids.length) return;
+  if (S.qi < 0 || !S.queue.length) {
+    S.queue = ids.slice(); S.qi = 0;
+    playCurrent(false);
+  } else if (playNext) {
+    S.queue.splice(S.qi + 1, 0, ...ids);
+  } else {
+    S.queue.push(...ids);
+  }
+  toast(`${ids.length}曲を${playNext ? '次に再生' : 'キューに追加'}しました`);
+  if (S.panel === 'queue') renderPanel();
+  if (S.view === 'nowplaying') render();
+  saveState();
+  castHintNext();
+}
+
+function updateNow() {
+  const t = S.byId.get(S.queue[S.qi]);
+  const img = $('#nowCover');
+  setMarquee($('#nowTitle'), t ? tTitle(t) : '　');
+  setMarquee($('#nowSub'), t ? [tArtist(t), t.album].filter(Boolean).join(' — ') : '');
+  const cu = trackArt(t);
+  img.hidden = !cu; $('#nowCoverEmpty').hidden = !!cu;
+  if (cu) img.src = cu;
+  document.title = t ? `${tTitle(t)} - Kanade` : 'Kanade';
+  if ('mediaSession' in navigator && t) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: tTitle(t), artist: tArtist(t), album: t.album || '',
+      artwork: cu ? [{ src: location.origin + cu, sizes: '320x320', type: 'image/jpeg' }] : [],
+    });
+  }
+  updateBig();
+  ensureLyrics();
+  if (typeof pushRemote === 'function') pushRemote(true);
+  paintPlaying();   // アルバムの並びの印も、曲が変わったら付け直す
+}
+
+function updateModeButtons() {
+  $('#btnShuffle').classList.toggle('on', S.shuffle);
+  $('#btnRepeat').classList.toggle('on', S.repeat !== 'off');
+  $('#btnRepeat').textContent = S.repeat === 'one' ? '↻¹' : '↻';
+  $('#btnRepeat').title = { off: 'リピート：なし', all: 'リピート：全部', one: 'リピート：1曲' }[S.repeat];
+}
+
+function saveState() {
+  localStorage.setItem('mp.state', JSON.stringify({
+    queue: S.queue.slice(0, 5000), qi: S.qi, time: curTime(),
+    shuffle: S.shuffle, repeat: S.repeat, volume: +$('#volume').value,
+  }));
+}
+
+function restoreState() {
+  let st = {};
+  try { st = JSON.parse(localStorage.getItem('mp.state') || '{}'); } catch { /* 壊れていたら無視 */ }
+  S.shuffle = !!st.shuffle;
+  S.repeat = st.repeat || 'off';
+  if (st.volume !== undefined) $('#volume').value = st.volume;
+  setVolume();
+  updateModeButtons();
+  if (Array.isArray(st.queue)) {
+    S.queue = st.queue.filter(id => S.byId.has(id));
+    S.qi = S.queue.indexOf(st.queue[st.qi]);
+    if (S.qi >= 0) playCurrent(PB.resume, st.time || 0);
+  }
+}
+
+function setVolume() {
+  const v = +$('#volume').value / 100;
+  audio.volume = v * v;
+}
+
+let seeking = false;
+let lastSaved = 0;
+// 再生位置が進んだとき（このパソコンでもキャストでも）
+function onProgress(cur, d) {
+  if (!seeking) {
+    $('#seek').value = d ? Math.round(cur / d * 1000) : 0;
+    $('#tCur').textContent = fmt(cur);
+  }
+  $('#tDur').textContent = fmt(d);
+  const t = S.byId.get(S.queue[S.qi]);
+  if (t && !S.counted && d > 0 && cur > Math.min(d * 0.5, 240)) {
+    S.counted = true;
+    t.play_count = (t.play_count || 0) + 1;
+    t.last_played = Date.now() / 1000;
+    api(`/api/play/${t.id}`, {}).catch(() => {});
+  }
+  if (Date.now() - lastSaved > 5000) { lastSaved = Date.now(); saveState(); }
+  // 曲ごとの終了時刻で次の曲へ（AirPlay は送る側で止めるので、ここでは見ない）
+  if (t && t.end_time && cur >= t.end_time && S.cast?.kind !== 'airplay' && S.endKey !== S.playSeq) {
+    S.endKey = S.playSeq;
+    next(true);
+  }
+  updateBigProgress(cur, d);
+  updateLrc(cur);
+  updateLyricsUI(cur);
+}
+audio.addEventListener('timeupdate', () => { if (!casting()) onProgress(audio.currentTime, audio.duration || 0); });
+audio.addEventListener('durationchange', () => { if (!casting()) $('#tDur').textContent = fmt(audio.duration); });
+audio.addEventListener('play', () => { if (!casting()) setPlayingUI(true); });
+audio.addEventListener('pause', () => { if (!casting()) { setPlayingUI(false); saveState(); } });
+audio.addEventListener('ended', () => { if (!casting() && !sleepAfterTrack()) next(true); });
+audio.addEventListener('error', () => {
+  if (casting() || !audio.src || !audio.error) return;
+  const t = S.byId.get(S.queue[S.qi]);
+  toast(`再生できませんでした: ${t ? t.file : ''}\n（対応していない形式かもしれません）`, true);
+});
+
+$('#seek').addEventListener('input', () => {
+  seeking = true;
+  $('#tCur').textContent = fmt($('#seek').value / 1000 * curDur());
+});
+$('#seek').addEventListener('change', () => {
+  if (curDur()) seekTo($('#seek').value / 1000 * curDur());
+  seeking = false;
+});
+let volTimer;
+$('#volume').addEventListener('input', () => {
+  if (casting()) {
+    // キャスト中は機器の音量を変える
+    S.volTouched = Date.now();
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => castCtl('VOLUME', +$('#volume').value / 100), 120);
+    return;
+  }
+  setVolume(); saveState();
+});
+// 音量のボタン：押すと消音・戻す、ホイールで音量。形は今の音量に合わせる
+var VOL_ICONS = {   // var：起動中、ここより前から updateVolIcon が呼ばれても大丈夫なように
+  mute: 'M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z',
+  low: 'M7 9v6h4l5 5V4l-5 5H7z',
+  mid: 'M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z',
+  high: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z',
+};
+function updateVolIcon() {
+  if (!VOL_ICONS) return;
+  const v = +$('#volume').value;
+  const k = v === 0 ? 'mute' : v < 34 ? 'low' : v < 67 ? 'mid' : 'high';
+  $('#volIcon').innerHTML = `<path fill="currentColor" d="${VOL_ICONS[k]}"/>`;
+  $('#btnMute').classList.toggle('muted', v === 0);
+  $('#btnMute').title = v === 0 ? '消音中（押すと戻す）' : `音量 ${v}（押すと消音・ホイールで変える）`;
+  $('#volPct').textContent = v;
+}
+function setVol(v) {
+  $('#volume').value = Math.max(0, Math.min(100, Math.round(v)));
+  $('#volume').dispatchEvent(new Event('input'));
+}
+$('#volume').addEventListener('input', updateVolIcon);
+$('#btnMute').onclick = () => {
+  const v = +$('#volume').value;
+  if (v > 0) { localStorage.setItem('mp.unmuteVol', v); setVol(0); }
+  else setVol(+localStorage.getItem('mp.unmuteVol') || 60);
+};
+$('#volWrap').addEventListener('wheel', e => {
+  e.preventDefault();
+  setVol(+$('#volume').value + (e.deltaY < 0 ? 5 : -5));
+  // ホイールで動かしているあいだは、つまみを出したままにする
+  $('#volWrap').classList.add('open');
+  clearTimeout(S.volOpenT);
+  S.volOpenT = setTimeout(() => $('#volWrap').classList.remove('open'), 1200);
+}, { passive: false });
+setTimeout(updateVolIcon);
+$('#btnPlay').onclick = togglePlay;
+$('#btnStop').onclick = stop;
+$('#btnNext').onclick = () => next(false);
+$('#btnPrev').onclick = prev;
+$('#btnShuffle').onclick = () => {
+  S.shuffle = !S.shuffle;
+  if (S.shuffle) shuffleRest();
+  updateModeButtons();
+  if (S.panel === 'queue') renderPanel();
+  if (S.view === 'nowplaying') render();
+  saveState();
+  castHintNext();
+};
+$('#btnRepeat').onclick = () => {
+  S.repeat = { off: 'all', all: 'one', one: 'off' }[S.repeat];
+  updateModeButtons();
+  saveState();
+  castHintNext();
+};
+$('#btnQueue').onclick = () => (S.panel === 'queue' ? closePanel() : openPanel('queue'));
+$('#nowBox').onclick = () => { if (S.view !== 'nowplaying') { navigate('nowplaying'); } };
+// 再生バーの曲（ジャケット・曲名）の右クリック：今の曲のメニュー（アルバムを開く・曲の一覧で表示・エクスプローラーなど）
+$('#nowBox').oncontextmenu = e => {
+  e.preventDefault();
+  const id = S.queue[S.qi];
+  if (id == null || !S.byId.has(id)) return;
+  showMenu(e.clientX, e.clientY - 10, trackMenu([id], {
+    top: [
+      { label: '再生中の画面を開く', fn: () => navigate('nowplaying'), disabled: S.view === 'nowplaying' },
+      { label: '大きいジャケットで再生', fn: () => openBig(true) },
+      { label: 'ミニプレイヤー', fn: () => openMini() },
+      { label: '最初から再生', fn: () => seekTo(S.byId.get(id).start_time || 0) },
+    ],
+    editTags: async () => { S.sel = new Set([id]); await openPanel('tags'); },
+  }));
+};
+
+if ('mediaSession' in navigator) {
+  const ms = navigator.mediaSession;
+  ms.setActionHandler('play', () => doPlay());
+  ms.setActionHandler('pause', () => doPause());
+  ms.setActionHandler('stop', stop);
+  ms.setActionHandler('previoustrack', prev);
+  ms.setActionHandler('nexttrack', () => next(false));
+  try { ms.setActionHandler('seekto', d => seekTo(d.seekTime)); } catch { /* 未対応 */ }
+}
+
+// ---------- ミニプレイヤー・タスクバーのボタン（サーバー経由で操作を受ける） ----------
+
+var remoteTimer = 0, remoteLast = '';   // var：起動中、ここより前から呼ばれても大丈夫なように
+// 今の再生の様子をサーバーへ（変わったときと、再生中は 5 秒ごと）
+function pushRemote(force = false) {
+  clearTimeout(remoteTimer);
+  // 本体がしまわれている（ミニプレイヤーのとき）と、タイマーは遅らされるので待たずに送る
+  const run = fn => (document.hidden ? fn() : (remoteTimer = setTimeout(fn, 150)));
+  run(() => {
+    const t = S.byId.get(S.queue[S.qi]);
+    const st = {
+      id: t?.id ?? null, title: t ? tTitle(t) : '', artist: t ? tArtist(t) : '', album: t?.album || '',
+      art: t ? (albumArt([t]) || trackArt(t) || '') : '', playing: !!isPlaying(),
+      pos: Math.round(curTime() * 10) / 10, dur: Math.round((curDur() || t?.duration || 0) * 10) / 10,
+      volume: +$('#volume').value, has_prev: S.qi > 0 || curTime() > 3, has_next: S.qi >= 0 && S.qi < S.queue.length - 1,
+      casting: !!casting(),
+      lyric: S.miniLine?.[0] || '', lyric_next: S.miniLine?.[1] || '',
+      has_lyrics: !!(S.lyr && S.lyr.tid === t?.id && S.lyr.lines),
+      shuffle: !!S.shuffle, repeat: S.repeat || 'off',
+      sleep_at: typeof SLEEP !== 'undefined' && SLEEP.at ? SLEEP.at / 1000 : 0, sleep_track: typeof SLEEP !== 'undefined' && SLEEP.afterTrack,
+    };
+    const key = JSON.stringify({ ...st, pos: 0 });
+    if (!force && key === remoteLast) return;
+    remoteLast = key;
+    api('/api/remote/state', st).catch(() => {});
+  });
+}
+setInterval(() => { if (isPlaying()) pushRemote(true); }, 5000);
+['play', 'pause', 'seeked', 'loadedmetadata'].forEach(ev => audio.addEventListener(ev, () => pushRemote(true)));
+
+function remoteCmd(cmd, arg) {
+  if (cmd === 'toggle') togglePlay();
+  else if (cmd === 'play') doPlay();
+  else if (cmd === 'pause') doPause();
+  else if (cmd === 'next') next(false);
+  else if (cmd === 'prev') prev();
+  else if (cmd === 'stop') stop();
+  else if (cmd === 'seek' && Number.isFinite(+arg)) seekTo(Math.max(0, +arg));
+  else if (cmd === 'lyrics') { S.miniLyrics = !!arg; ensureLyrics(); }
+  else if (cmd === 'shuffle') $('#btnShuffle').click();
+  else if (cmd === 'mute') $('#btnMute').click();
+  else if (cmd === 'play_ids' || cmd === 'queue_ids') {   // AI（MCP）から
+    const ids = (arg?.ids || []).map(Number).filter(id => S.byId.has(id));
+    if (!ids.length) return;
+    if (cmd === 'play_ids') playQueue(ids, 0); else addToQueue(ids, !!arg.next);
+    toast(cmd === 'play_ids' ? `AI が ${ids.length}曲を再生しました` : `AI が ${ids.length}曲を${arg.next ? '次に再生' : 'キューに追加'}しました`);
+  }
+  else if (cmd === 'repeat') $('#btnRepeat').click();
+  else if (cmd === 'sleep') arg === 'track' ? setSleep(0, true) : setSleep(Math.max(0, Math.min(600, +arg || 0)));
+  else if (cmd === 'volume' && Number.isFinite(+arg)) {
+    $('#volume').value = Math.max(0, Math.min(100, +arg));
+    $('#volume').dispatchEvent(new Event('input'));
+  }
+  setTimeout(() => pushRemote(true), 300);
+}
+// つなぎっぱなし。切れたら EventSource が自分でつなぎ直す
+(function listenRemote() {
+  if (!window.EventSource) return;
+  const es = S.es = new EventSource('/api/events?who=main');
+  es.addEventListener('cmd', e => { try { const d = JSON.parse(e.data); remoteCmd(d.cmd, d.arg); } catch { /* 壊れたお知らせ */ } });
+  // フォルダの見張りで曲が増えた・変わった
+  es.addEventListener('library', async e => {
+    let n = 0;
+    try { n = JSON.parse(e.data).changed; } catch { /* なし */ }
+    const before = S.tracks.length;
+    await loadTracks();
+    loadVideos(true);
+    const d = S.tracks.length - before;
+    toast(d > 0 ? `曲が ${d}曲 増えました（フォルダの変化を読み込みました）` : d < 0 ? `${-d}曲 なくなりました（フォルダの変化を読み込みました）` : `${n}曲 の変化を読み込みました`);
+  });
+  es.onopen = () => pushRemote(true);
+  // ミニプレイヤーを閉じたら、そのための歌詞の読み込みはやめる
+  // AI（MCP）からタグの変更案が届いた
+  es.addEventListener('proposal', e => {
+    let d = {};
+    try { d = JSON.parse(e.data); } catch { /* なし */ }
+    toast(`AI からタグの変更案が届きました（${d.count}曲）。右上の「AI」から確かめてください`);
+    loadAiProposals();
+  });
+  es.addEventListener('dragend', () => endDrag());   // Windows のドラッグが終わった
+  es.addEventListener('drop', e => { try { openImport(JSON.parse(e.data).paths); } catch { /* なし */ } });   // エクスプローラーから落とされた
+  es.addEventListener('mini', e => { try { if (!JSON.parse(e.data).count) { S.miniLyrics = false; S.miniLine = null; } } catch { /* なし */ } });
+})();
+$('#btnMini').onclick = () => openMini();
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm') { e.preventDefault(); openMini(); }
+});
+async function openMini() {
+  const r = await api('/api/mini', { on: true }).catch(() => ({ ok: false }));
+  if (!r.ok) window.open('/static/mini.html', 'mini', 'width=360,height=120');   // ブラウザで開いているとき
+}
+
+// ---------- 再生の設定（再生機器・音量をそろえる・イコライザー） ----------
+
+const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+const EQ_PRESETS = {
+  flat: ['フラット', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+  bass: ['低音を強く', [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]],
+  treble: ['高音を強く', [0, 0, 0, 0, 0, 0, 2, 4, 5, 6]],
+  vocal: ['ボーカル', [-2, -1, 0, 2, 4, 4, 3, 1, 0, -1]],
+  rock: ['ロック', [4, 3, 1, -1, -2, -1, 1, 3, 4, 4]],
+  pop: ['ポップ', [-1, 1, 3, 4, 3, 0, -1, -1, 0, 1]],
+  classical: ['クラシック', [3, 2, 1, 0, 0, 0, -1, -1, 1, 2]],
+  loudness: ['小さい音でも聴きやすく', [5, 4, 1, 0, -1, 0, -1, 0, 3, 5]],
+};
+const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), resume: false },
+  JSON.parse(localStorage.getItem('mp.playback') || '{}'));
+const savePB = () => localStorage.setItem('mp.playback', JSON.stringify(PB));
+let G = null; // { ctx, filters, gain }
+
+// 音は audio → イコライザー → 音量 → 再生機器 の順に通す。最初に再生したときに作る
+function ensureGraph() {
+  if (G) return G;
+  try {
+    const ctx = new AudioContext({ latencyHint: 'playback' });
+    const src = ctx.createMediaElementSource(audio);
+    const filters = EQ_FREQS.map((f, i) => {
+      const b = ctx.createBiquadFilter();
+      b.type = i === 0 ? 'lowshelf' : i === EQ_FREQS.length - 1 ? 'highshelf' : 'peaking';
+      b.frequency.value = f;
+      b.Q.value = 1.1;
+      return b;
+    });
+    const gain = ctx.createGain();
+    [src, ...filters, gain, ctx.destination].reduce((a, b) => (a.connect(b), b));
+    G = { ctx, filters, gain };
+    applyEq();
+    applyGain();
+    applySink(true);
+  } catch (e) {
+    console.error(e);
+  }
+  return G;
+}
+
+function applyEq() {
+  if (!G) return;
+  G.filters.forEach((f, i) => f.gain.setTargetAtTime(PB.eqOn ? PB.eq[i] : 0, G.ctx.currentTime, 0.03));
+  applyGain();
+}
+
+function rgDb(t) {
+  if (!t || PB.rg === 'off') return 0;
+  const v = PB.rg === 'album' ? (t.rg_album ?? t.rg_track) : (t.rg_track ?? t.rg_album);
+  return v == null ? 0 : v + (+PB.rgPre || 0);
+}
+
+function applyGain() {
+  if (!G) return;
+  // イコライザーで持ち上げた分だけ全体を下げて、音割れを防ぐ
+  const eqHead = PB.eqOn ? Math.max(0, ...PB.eq) : 0;
+  const cur = S.byId.get(S.queue[S.qi]);
+  // ReplayGain ＋ 曲ごとの音量調整 − イコライザーで持ち上げた分
+  const db = Math.min(12, rgDb(cur) + (cur?.vol_adj || 0)) - eqHead;
+  G.gain.gain.setTargetAtTime(Math.pow(10, db / 20), G.ctx.currentTime, 0.05);
+}
+
+async function applySink(quiet = false) {
+  const id = PB.sinkId || '';
+  try {
+    if (G && G.ctx.setSinkId) await G.ctx.setSinkId(id);
+    else if (audio.setSinkId) await audio.setSinkId(id);
+    return true;
+  } catch (e) {
+    if (!quiet || id) toast(`再生機器「${PB.sinkLabel || id}」が見つからないので、Windows の既定の機器で鳴らします`, true);
+    if (id) {
+      PB.sinkId = ''; PB.sinkLabel = ''; savePB();
+      try { if (G?.ctx.setSinkId) await G.ctx.setSinkId(''); else await audio.setSinkId?.(''); } catch { /* 既定に戻せないことはない */ }
+    }
+    return false;
+  }
+}
+
+async function listOutputs(askNames) {
+  const get = async () => (await navigator.mediaDevices.enumerateDevices())
+    .filter(d => d.kind === 'audiooutput' && d.deviceId && !['default', 'communications'].includes(d.deviceId));
+  let outs = await get();
+  if (askNames && (!outs.length || !outs[0].label)) {
+    // 名前を出すにはマイクの許可が要る（アプリが自分の画面にだけ許可する）。すぐ止めるので録音はしない
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      s.getTracks().forEach(t => t.stop());
+      outs = await get();
+    } catch { /* 名前なしで続ける */ }
+  }
+  return outs;
+}
+
+async function renderPlaybackSettings() {
+  // 再生機器
+  const sel = $('#sinkSelect');
+  let outs = [];
+  try { outs = await listOutputs(true); } catch { /* 一覧が取れない */ }
+  sel.innerHTML = '<option value="">Windows の既定の機器</option>' + outs.map((d, i) =>
+    `<option value="${esc(d.deviceId)}">${esc(d.label || `機器 ${i + 1}`)}</option>`).join('');
+  if (PB.sinkId && !outs.some(d => d.deviceId === PB.sinkId)) {
+    sel.insertAdjacentHTML('beforeend', `<option value="${esc(PB.sinkId)}">${esc(PB.sinkLabel || '前に選んだ機器')}（今はつながっていません）</option>`);
+  }
+  sel.value = PB.sinkId || '';
+  $('#sinkNote').textContent = outs.length && !outs[0].label
+    ? '機器の名前が読めませんでした（Windows の「プライバシー → マイク」で、デスクトップ アプリのマイクを許可すると名前が出ます）' : '';
+  // 音量をそろえる
+  $('#rgMode').value = PB.rg;
+  $('#rgPre').value = PB.rgPre;
+  const withRg = S.tracks.filter(t => t.rg_track != null || t.rg_album != null).length;
+  $('#rgNote').textContent = `ReplayGain の情報がある曲：${withRg} / ${S.tracks.length}曲` +
+    (withRg ? '' : '（情報がない曲が多いときは、foobar2000 などで ReplayGain を書き込むと使えます）');
+  $('#resumePlay').checked = PB.resume;
+  $('#lyricsOnline').checked = PB.lyricsOnline !== false;
+}
+$('#mouseSide').onchange = e => { PB.mouseSide = e.target.value; savePB(); };
+$('#lyricsOnline').onchange = e => { PB.lyricsOnline = e.target.checked; savePB(); lyrCache.clear(); S.lyr = null; };
+
+// イコライザーは再生バーの「EQ」から開く
+function renderEqPanel() {
+  $('#eqOn').checked = PB.eqOn;
+  $('#eqPreset').innerHTML = Object.entries(EQ_PRESETS).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join('') +
+    '<option value="custom">自分で調整</option>';
+  $('#eqPreset').value = PB.eqPreset;
+  renderEqBands();
+}
+
+function toggleEq(open = $('#eqPop').hidden) {
+  $('#eqPop').hidden = !open;
+  if (open) { $('#castPop').hidden = true; $('#outPop').hidden = true; }
+  $('#btnEq').classList.toggle('open', open);
+  if (open) renderEqPanel();
+}
+$('#btnEq').onclick = () => { $('#eqPop').classList.remove('in-big'); toggleEq(); };
+$('#eqClose').onclick = () => toggleEq(false);
+document.addEventListener('mousedown', e => {
+  if (!$('#eqPop').hidden && !e.target.closest('#eqPop, #btnEq, #bigEq')) toggleEq(false);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#eqPop').hidden) toggleEq(false); });
+
+function renderEqBands() {
+  const box = $('#eqBands');
+  box.classList.toggle('off', !PB.eqOn);
+  $('#btnEq').classList.toggle('on', PB.eqOn);
+  $('#btnEq').title = PB.eqOn ? `イコライザー：${EQ_PRESETS[PB.eqPreset]?.[0] || '自分で調整'}` : 'イコライザー（使っていない）';
+  box.innerHTML = EQ_FREQS.map((f, i) => `<div>
+    <div class="db" data-db="${i}">${PB.eq[i] > 0 ? '+' : ''}${PB.eq[i]}</div>
+    <input type="range" min="-12" max="12" step="1" value="${PB.eq[i]}" data-band="${i}">
+    <div>${f >= 1000 ? f / 1000 + 'k' : f}</div></div>`).join('');
+}
+
+$('#sinkSelect').onchange = async e => {
+  const prev = { id: PB.sinkId, label: PB.sinkLabel };
+  PB.sinkId = e.target.value;
+  PB.sinkLabel = e.target.selectedOptions[0]?.textContent || '';
+  if (await applySink()) { savePB(); toast(`「${PB.sinkId ? PB.sinkLabel : 'Windows の既定の機器'}」で鳴らします`); }
+  else { Object.assign(PB, { sinkId: prev.id, sinkLabel: prev.label }); renderPlaybackSettings(); }
+  updateCastUI();
+};
+$('#sinkRefresh').onclick = () => renderPlaybackSettings();
+$('#sinkTest').onclick = () => {
+  // 選んだ機器から短い音を鳴らす
+  const g = ensureGraph();
+  if (!g) return;
+  g.ctx.resume();
+  const o = g.ctx.createOscillator(), v = g.ctx.createGain();
+  o.frequency.value = 660;
+  v.gain.setValueAtTime(0.0001, g.ctx.currentTime);
+  v.gain.exponentialRampToValueAtTime(0.25, g.ctx.currentTime + 0.03);
+  v.gain.exponentialRampToValueAtTime(0.0001, g.ctx.currentTime + 0.6);
+  o.connect(v).connect(g.ctx.destination);
+  o.start(); o.stop(g.ctx.currentTime + 0.65);
+};
+$('#rgMode').onchange = e => { PB.rg = e.target.value; savePB(); applyGain(); };
+$('#rgPre').onchange = e => { PB.rgPre = Math.max(-12, Math.min(12, +e.target.value || 0)); savePB(); applyGain(); };
+$('#eqOn').onchange = e => { PB.eqOn = e.target.checked; savePB(); applyEq(); renderEqBands(); };
+$('#eqPreset').onchange = e => {
+  PB.eqPreset = e.target.value;
+  if (EQ_PRESETS[PB.eqPreset]) PB.eq = EQ_PRESETS[PB.eqPreset][1].slice();
+  PB.eqOn = true; $('#eqOn').checked = true;
+  savePB(); applyEq(); renderEqBands();
+};
+$('#eqReset').onclick = () => { PB.eq = EQ_PRESETS.flat[1].slice(); PB.eqPreset = 'flat'; $('#eqPreset').value = 'flat'; savePB(); applyEq(); renderEqBands(); };
+$('#eqBands').oninput = e => {
+  const i = e.target.dataset.band;
+  if (i === undefined) return;
+  PB.eq[i] = +e.target.value;
+  PB.eqPreset = 'custom'; $('#eqPreset').value = 'custom';
+  $(`[data-db="${i}"]`).textContent = (PB.eq[i] > 0 ? '+' : '') + PB.eq[i];
+  savePB(); applyEq();
+};
+$('#resumePlay').onchange = e => { PB.resume = e.target.checked; savePB(); };
+audio.addEventListener('play', () => { const g = ensureGraph(); g?.ctx.resume(); });
+navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
+  // 選んでいた機器が抜かれたら既定に戻す
+  if (!PB.sinkId) return;
+  const outs = await listOutputs(false).catch(() => []);
+  if (outs.length && !outs.some(d => d.deviceId === PB.sinkId)) applySink();
+  if ($('#settings').open && S.setTab === 'play') renderPlaybackSettings();
+});
+
+// ---------- キャスト（テレビなどで再生） ----------
+
+// AirPlay では M4A をサーバーで読めないので、ここ（WebView2）で読み解いて 44.1kHz・16bit の音にして渡す
+const pcmReady = new Map(); // 曲 → 読み解き中・済みの Promise
+function decodeForAirPlay(t) {
+  const key = `${t.id}:${t.mtime}`;
+  if (!pcmReady.has(key)) {
+    pcmReady.set(key, (async () => {
+      toast(`「${tTitle(t)}」を AirPlay 用に読み込んでいます…`);
+      const buf = await (await fetch(`/audio/${t.id}`)).arrayBuffer();
+      const ab = await new OfflineAudioContext(2, 44100, 44100).decodeAudioData(buf);
+      const L = ab.getChannelData(0), R = ab.numberOfChannels > 1 ? ab.getChannelData(1) : L;
+      const out = new Int16Array(ab.length * 2);
+      for (let i = 0; i < ab.length; i++) {
+        out[2 * i] = Math.max(-1, Math.min(1, L[i])) * 32767;
+        out[2 * i + 1] = Math.max(-1, Math.min(1, R[i])) * 32767;
+      }
+      const r = await fetch(`/api/cast/pcm/${t.id}`, {
+        method: 'POST', headers: { 'X-MP': '1', 'Content-Type': 'application/octet-stream' }, body: out.buffer,
+      });
+      if (!r.ok) throw new Error('AirPlay 用の音を渡せませんでした');
+    })().catch(e => { pcmReady.delete(key); throw new Error(`「${tTitle(t)}」を読み込めませんでした（${e.message}）`); }));
+  }
+  return pcmReady.get(key);
+}
+
+async function castLoad(t, start, autoplay, seq) {
+  try {
+    return await api('/api/cast/load', { id: t.id, start, autoplay });
+  } catch (e) {
+    if (e.message !== 'need_pcm') throw e;
+    await decodeForAirPlay(t);
+    if (seq !== S.castSeq) return null;
+    return api('/api/cast/load', { id: t.id, start, autoplay });
+  }
+}
+
+// 次に流す曲（AirPlay では曲のあいだを空けずにつなぐ）
+function nextQueueIndex() {
+  if (!S.queue.length || S.qi < 0) return -1;
+  if (S.repeat === 'one') return S.qi;
+  return stepIndex(S.qi);
+}
+async function castHintNext() {
+  if (!casting() || S.cast.kind !== 'airplay') return;
+  const i = nextQueueIndex();
+  const t = i >= 0 ? S.byId.get(S.queue[i]) : null;
+  const seq = S.castSeq;
+  try {
+    let r = await api('/api/cast/next', { id: t ? t.id : null });
+    if (r.need_pcm && t) {
+      await decodeForAirPlay(t);
+      if (seq === S.castSeq && S.queue[nextQueueIndex()] === t.id) r = await api('/api/cast/next', { id: t.id });
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+// 機器のほうで次の曲へ進んだ（AirPlay のすき間なし再生）。送り直さずに、キューだけ進める
+function followCastTrack(tid) {
+  let i = -1;
+  const ni = nextQueueIndex();
+  if (ni >= 0 && S.queue[ni] === tid) i = ni;
+  else i = S.queue.indexOf(tid, Math.max(0, S.qi));
+  if (i < 0) return;
+  S.qi = i;
+  S.counted = false;
+  updateNow();
+  drawRows();
+  if (S.panel === 'queue') renderPanel();
+  if (S.view === 'nowplaying') render();
+  saveState();
+  castHintNext();
+}
+
+S.cast = null;
+S.castSt = {};
+let castTimer = null;
+let castDevices = null;
+
+// キャストのアイコン（Material Icons の cast / cast_connected）
+const CAST_ICON = {
+  off: 'M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z',
+  on: 'M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm18-7H5v1.63c3.96 1.28 7.09 4.41 8.37 8.37H19V7zM1 10v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z',
+};
+const shortLabel = l => (l || '').replace(/\s*\(.*\)\s*$/, '');
+
+function updateCastUI() {
+  // キャストのボタン：つないでいる機器
+  const b = $('#btnCast');
+  b.classList.toggle('on', casting());
+  $('#castIcon path').setAttribute('d', casting() ? CAST_ICON.on : CAST_ICON.off);
+  $('#castName').textContent = casting() ? S.cast.name : '';
+  b.title = casting() ? `「${S.cast.name}」へキャスト中（押すと切り替え・やめる）` : 'テレビなどで再生（キャスト）';
+  // スピーカーのボタン：このパソコンで鳴らす機器（既定以外を選んでいるときだけ名前を出す）
+  const o = $('#btnOut');
+  o.classList.toggle('dim', casting());
+  $('#outName').textContent = !casting() && PB.sinkId ? shortLabel(PB.sinkLabel) : '';
+  o.title = `このパソコンで鳴らす機器：${PB.sinkId ? PB.sinkLabel : 'Windows の既定の機器'}${casting() ? '（今はキャスト中）' : ''}`;
+  $('#bigCast').textContent = casting() ? `${S.cast.name}へキャスト中` : '';
+  $('#btnEq').disabled = casting();  // イコライザー・音量をそろえるは、このパソコンで鳴らすときだけ
+  if (!$('#castPop').hidden) renderCastList();
+  if (!$('#outPop').hidden) renderOutList();
+}
+
+let localOuts = [];
+function outIcon(label) {
+  const l = (label || '').toLowerCase();
+  return /tv|hdmi|nvidia|display|モニター/.test(l) ? '🖥' : /bluetooth|echo|alexa|headphone|ヘッドホン|イヤホン|buds|airpods/.test(l) ? '🎧' : '🔈';
+}
+
+function renderOutList() {
+  // このパソコンから鳴らす機器（スピーカー・HDMI のテレビ・Bluetooth の Echo など）
+  $('#outList').innerHTML = [{ deviceId: '', label: 'Windows の既定の機器' }, ...localOuts].map((d, i) => {
+    const on = (PB.sinkId || '') === d.deviceId;
+    return `<button data-local="${i}" class="${on ? 'on' : ''}"><span class="ic">${i ? outIcon(d.label) : '💻'}</span>
+      <span class="nm">${esc(d.label || `機器 ${i}`)}</span>${on ? '<span>✓</span>' : ''}</button>`;
+  }).join('') + (casting() ? '<div class="muted" style="padding:6px 10px;font-size:12px">選ぶと、キャストをやめてこのパソコンで鳴らします。</div>' : '');
+}
+
+function renderCastList() {
+  const check = '<span>✓</span>';
+  const off = casting() ? `<button data-off class=""><span class="ic">💻</span><span class="nm">キャストをやめる<small>このパソコンで続きを鳴らす</small></span></button>` : '';
+  const net = castDevices === null ? '<div class="muted" style="padding:8px 10px">探しています…</div>'
+    : castDevices.length ? castDevices.map((d, i) => {
+      const on = casting() && S.cast.id === d.id;
+      const how = d.kind === 'airplay' ? 'AirPlay' : 'Google Cast';
+      return `<button data-i="${i}" class="${on ? 'on' : ''}"><span class="ic">${d.group ? '🔊' : '📺'}</span>
+        <span class="nm">${esc(d.name)}<small>${esc(`${d.model}${d.group ? '（グループ）' : ''} · ${how}`)}</small></span>${on ? check : ''}</button>`;
+    }).join('')
+      : '<div class="muted" style="padding:8px 10px">見つかりませんでした。機器の電源と、同じ Wi-Fi につながっているかを確かめてください。</div>';
+  $('#castList').innerHTML = net + off;
+}
+
+function toggleOutPop(open = $('#outPop').hidden) {
+  $('#outPop').hidden = !open;
+  if (open) {
+    toggleEq(false);
+    toggleCastPop(false);
+    renderOutList();
+    listOutputs(true).then(o => { localOuts = o; renderOutList(); }).catch(() => {});
+  }
+}
+$('#btnOut').onclick = () => toggleOutPop();
+$('#outClose').onclick = () => toggleOutPop(false);
+document.addEventListener('mousedown', e => {
+  if (!$('#outPop').hidden && !e.target.closest('#outPop, #btnOut')) toggleOutPop(false);
+});
+$('#outList').onclick = async e => {
+  const lb = e.target.closest('[data-local]');
+  if (!lb) return;
+  const d = [{ deviceId: '', label: '' }, ...localOuts][+lb.dataset.local];
+  toggleOutPop(false);
+  if (casting()) await stopCast(true);
+  PB.sinkId = d.deviceId;
+  PB.sinkLabel = d.label;
+  if (await applySink()) { savePB(); toast(`「${d.deviceId ? d.label : 'Windows の既定の機器'}」で鳴らします`); }
+  updateCastUI();
+};
+
+async function findCastDevices() {
+  castDevices = null;
+  renderCastList();
+  try { castDevices = (await api('/api/cast/devices')).devices; } catch (e) { castDevices = []; toast(e.message, true); }
+  renderCastList();
+}
+
+function toggleCastPop(open = $('#castPop').hidden) {
+  $('#castPop').hidden = !open;
+  if (open) {
+    toggleEq(false);
+    toggleOutPop(false);
+    renderCastList();
+    if (castDevices === null || !castDevices.length) findCastDevices();
+  }
+}
+$('#btnCast').onclick = () => toggleCastPop();
+$('#castClose').onclick = () => toggleCastPop(false);
+$('#castRescan').onclick = findCastDevices;
+document.addEventListener('mousedown', e => {
+  if (!$('#castPop').hidden && !e.target.closest('#castPop, #btnCast')) toggleCastPop(false);
+});
+$('#castList').onclick = async e => {
+  if (e.target.closest('[data-off]')) { toggleCastPop(false); await stopCast(true); return; }
+  const b = e.target.closest('[data-i]');
+  if (!b) return;
+  const i = +b.dataset.i;
+  const dev = castDevices[i];
+  if (casting() && S.cast.id === dev.id) { toggleCastPop(false); return; }
+  toggleCastPop(false);
+  await startCast(dev);
+};
+
+async function startCast(dev) {
+  const pos = curTime();
+  const playing = isPlaying();
+  if (casting()) await stopCast(false);
+  toast(`「${dev.name}」につないでいます…`);
+  let st;
+  try {
+    st = await api('/api/cast/connect', { device: dev });
+  } catch (e) { toast(e.message, true); return; }
+  audio.pause();
+  S.localVol = $('#volume').value;
+  // 音量のつまみは、すぐに機器の音量に（PC の音量のまま触って大きな音にならないように）
+  if (st && st.volume != null) { $('#volume').value = Math.round(st.volume * 100); updateVolIcon(); }
+  S.cast = dev;
+  S.castSt = {};
+  updateCastUI();
+  if (S.qi >= 0) playCurrent(playing || !audio.src, pos);
+  toast(`「${dev.name}」で再生します`);
+  pollCast();
+}
+
+async function stopCast(resumeHere) {
+  const pos = curTime();
+  const playing = isPlaying();
+  clearTimeout(castTimer);
+  S.castSeq = (S.castSeq || 0) + 1;
+  try { await api('/api/cast/disconnect', {}); } catch { /* もう切れている */ }
+  S.cast = null;
+  S.castSt = {};
+  if (S.localVol !== undefined) { $('#volume').value = S.localVol; setVolume(); updateVolIcon(); }
+  updateCastUI();
+  if (S.qi >= 0) playCurrent(resumeHere && playing, pos);
+  else setPlayingUI(false);
+}
+
+async function pollCast() {
+  clearTimeout(castTimer);
+  if (!casting()) return;
+  let st;
+  try { st = await api('/api/cast/status'); } catch { castTimer = setTimeout(pollCast, 2000); return; }
+  if (!casting()) return;
+  if (!st.connected) {
+    toast(st.error || `「${S.cast.name}」とのつながりが切れました`, true);
+    const pos = curTime();
+    S.cast = null; S.castSt = {};
+    updateCastUI();
+    if (S.qi >= 0) playCurrent(false, pos);
+    return;
+  }
+  if (!S.castLoading) S.castSt = st;
+  // 機器の音量を音量のつまみに出す（さわっている間は動かさない）
+  if (st.volume != null && Date.now() - (S.volTouched || 0) > 1500) { $('#volume').value = Math.round(st.volume * 100); updateVolIcon(); }
+  if (!S.castLoading && st.state === 'PLAYING' && st.track_id != null && st.track_id !== S.queue[S.qi]) {
+    followCastTrack(st.track_id);
+  }
+  if (!S.castLoading) {
+    setPlayingUI(['PLAYING', 'BUFFERING'].includes(st.state));
+    onProgress(st.time || 0, st.duration || curDur());
+    if (st.error && st.error !== S.lastCastErr) { S.lastCastErr = st.error; toast(st.error, true); }
+    // 曲が終わったら次の曲を送る
+    const key = `${st.track_id}:${S.castSeq}`;
+    if (st.state === 'IDLE' && st.idle_reason === 'FINISHED' && st.track_id === S.queue[S.qi] && S.castEnded !== key) {
+      S.castEnded = key;
+      next(true);
+    } else if (st.state === 'IDLE' && st.idle_reason === 'CLOSED' && S.castEnded !== 'closed') {
+      S.castEnded = 'closed';
+      toast(`「${S.cast.name}」でほかのものが再生されたので、キャストを終わりました`);
+      S.cast = null; S.castSt = {};
+      updateCastUI();
+      api('/api/cast/disconnect', {}).catch(() => {});
+      setPlayingUI(false);
+      return;
+    }
+  }
+  castTimer = setTimeout(pollCast, 1000);
+}
+
+// ---------- 大きいジャケットで再生 ----------
+
+function openBig(open = $('#big').hidden) {
+  $('#big').hidden = !open;
+  if (open) { toggleEq(false); toggleCastPop(false); updateBig(); bigIdle(); ensureLyrics(); }
+  else if (S.bigFull) toggleFullscreen(false);
+}
+
+function updateBig() {
+  if ($('#big').hidden) return;
+  const t = S.byId.get(S.queue[S.qi]);
+  const full = trackArt(t, 'cover');
+  $('#bigArt').innerHTML = full ? `<img src="${full}" alt="">` : '♪';
+  $('#bigBg').style.backgroundImage = full ? `url("${trackArt(t)}")` : 'none';
+  $('#bigTitle').textContent = t ? tTitle(t) : '再生している曲はありません';
+  $('#bigArtist').textContent = t ? tArtist(t) : '';
+  $('#bigAlbum').textContent = t ? [t.album, t.year && String(t.year).slice(0, 4)].filter(Boolean).join(' · ') : '';
+  const nx = S.queue.slice(S.qi + 1, S.qi + 4).map(id => S.byId.get(id)).filter(Boolean);
+  $('#bigNext2').innerHTML = nx.length ? '次に再生<br>' + nx.map(x => `${esc(tTitle(x))} <span style="opacity:.7">— ${esc(tArtist(x))}</span>`).join('<br>') : '';
+  setPlayingUI(isPlaying());
+  updateBigProgress(curTime(), curDur());
+}
+
+function updateBigProgress(cur, d) {
+  if ($('#big').hidden) return;
+  $('#bigBar').style.width = d ? `${Math.min(100, cur / d * 100)}%` : '0';
+  $('#bigCur').textContent = fmt(cur);
+  $('#bigDur').textContent = fmt(d);
+}
+
+async function toggleFullscreen(on = !S.bigFull) {
+  S.bigFull = on;
+  // アプリのウィンドウを全画面に（ブラウザで開いているときはブラウザの全画面）
+  try {
+    const r = await api('/api/window/fullscreen', { on });
+    if (r.ok) return;
+  } catch { /* アプリでないとき */ }
+  try {
+    if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen();
+    if (!on && document.fullscreenElement) await document.exitFullscreen();
+  } catch { /* 使えない */ }
+}
+
+let bigIdleTimer;
+function bigIdle() {
+  // しばらく動かさないと、マウスと上のボタンを隠す
+  $('#big').classList.remove('idle');
+  clearTimeout(bigIdleTimer);
+  bigIdleTimer = setTimeout(() => $('#big').classList.add('idle'), 3000);
+}
+$('#big').addEventListener('mousemove', bigIdle);
+$('#btnBig').onclick = () => openBig(true);
+$('#bigClose').onclick = () => openBig(false);
+$('#bigFull').onclick = () => toggleFullscreen();
+$('#bigArt').ondblclick = () => toggleFullscreen();
+$('#bigPlay').onclick = togglePlay;
+$('#bigPrev').onclick = prev;
+$('#bigNext').onclick = () => next(false);
+// 大きい画面：シャッフル・リピート（下の段の左右）と、上の段の音量・EQ・スリープ
+// でかジャケ（ジャケットだけ）：覚えておく
+function applyBigJk() {
+  $('#big').classList.toggle('jk', !!PB.bigJacket);
+  $('#bigJk').classList.toggle('on', !!PB.bigJacket);
+}
+$('#bigJk').onclick = () => { PB.bigJacket = !PB.bigJacket; savePB(); applyBigJk(); bigIdle(); };
+document.addEventListener('keydown', e => {
+  if (!$('#big').hidden && e.code === 'KeyJ' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.closest?.('input, textarea, select')) $('#bigJk').click();
+});
+applyBigJk();
+$('#bigShuffle').onclick = () => $('#btnShuffle').click();
+$('#bigRepeat').onclick = () => $('#btnRepeat').click();
+$('#bigMute').onclick = () => $('#btnMute').click();
+$('#bigVol').addEventListener('input', e => setVol(+e.target.value));
+$('#bigVolWrap').addEventListener('wheel', e => {
+  e.preventDefault();
+  setVol(+$('#volume').value + (e.deltaY < 0 ? 5 : -5));
+  $('#bigVolWrap').classList.add('open');
+  clearTimeout(S.bigVolT);
+  S.bigVolT = setTimeout(() => $('#bigVolWrap').classList.remove('open'), 1200);
+}, { passive: false });
+$('#bigEq').onclick = () => {
+  const open = $('#eqPop').hidden;
+  toggleEq(open);
+  $('#eqPop').classList.toggle('in-big', open);
+};
+$('#bigSleep').onclick = e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  showMenu(r.left - 140, r.bottom + 6, sleepMenuItems());
+};
+// 本体の再生バーと表示をそろえる
+function syncBigControls() {
+  $('#bigShuffle').classList.toggle('on', !!S.shuffle);
+  $('#bigRepeat').classList.toggle('on', S.repeat !== 'off');
+  $('#bigRepeat').textContent = $('#btnRepeat').textContent;
+  $('#bigRepeat').title = $('#btnRepeat').title;
+  $('#bigVol').value = $('#volume').value;
+  $('#bigVolPct').textContent = $('#volume').value;
+  $('#bigVolIcon').innerHTML = $('#volIcon').innerHTML;
+  $('#bigMute').classList.toggle('muted', +$('#volume').value === 0);
+  $('#bigEq').classList.toggle('on', $('#btnEq').classList.contains('on'));
+  $('#bigSleep').classList.toggle('on', $('#btnSleep').classList.contains('on'));
+  $('#bigSleep').title = $('#btnSleep').title;
+}
+// ボタンの見た目が変わったら写す（どこから変えても大きい画面にそろう）
+new MutationObserver(() => syncBigControls()).observe($('.player'), { subtree: true, attributes: true, attributeFilter: ['class', 'title'], childList: true, characterData: true });
+$('#volume').addEventListener('input', syncBigControls);
+setTimeout(syncBigControls);
+$('#bigSeek').onclick = e => {
+  const r = $('#bigSeek').getBoundingClientRect();
+  if (curDur()) seekTo((e.clientX - r.left) / r.width * curDur());
+};
+document.addEventListener('keydown', e => {
+  if (e.key === 'F11') { e.preventDefault(); if ($('#big').hidden) openBig(true); toggleFullscreen(); return; }
+  if ($('#big').hidden) return;
+  if (e.key === 'Escape') { e.preventDefault(); openBig(false); }
+  else if (e.key === 'ArrowRight' && !e.target.closest?.('input')) next(false);
+  else if (e.key === 'ArrowLeft' && !e.target.closest?.('input')) prev();
+}, true);
+
+// ---------- 再生中・キュー ----------
+
+function showNowPlaying(c) {
+  S.mode = 'now';
+  $('#viewTitle').textContent = VIEW_TITLES.nowplaying;
+  const t = S.byId.get(S.queue[S.qi]);
+  if (!t) { c.innerHTML = '<div class="empty-msg">再生している曲はありません。</div>'; return; }
+  c.innerHTML = `<div class="now-view">
+    <div class="np-left">
+      <div class="np-art">${trackArt(t) ? `<img src="${trackArt(t, 'cover')}" alt="">` : '♪'}</div>
+      <div>
+        <div class="np-title">${esc(tTitle(t))}</div>
+        <div class="np-sub">${esc(tArtist(t) || '不明なアーティスト')}<br>${esc(t.album || '')}${t.year ? ' · ' + esc(String(t.year).slice(0, 4)) : ''}<br>
+        <span style="font-size:12px">${esc(t.format.toUpperCase())} · ${fmtSize(t.size)}${t.genre ? ' · ' + esc(t.genre) : ''}</span></div>
+        ${S.videoByTrack?.get(t.id) ? `<div class="mv-btns">${S.videosByTrack.get(t.id).map((v, i) => `<button class="mv-btn" onclick="openVideo('${v.id}')" title="${esc(v.path)}">▶ ${S.videosByTrack.get(t.id).length > 1 ? esc(vLabel(v)) : 'ミュージックビデオを見る'}</button>`).join('')}</div>` : ''}
+      </div>
+    </div>
+    <div class="np-right">
+      <div class="np-tabs"><button data-np="queue" class="${S.npTab !== 'lyrics' ? 'on' : ''}">キュー</button><button data-np="lyrics" class="${S.npTab === 'lyrics' ? 'on' : ''}">歌詞</button></div>
+      <div id="npQueue" ${S.npTab === 'lyrics' ? 'hidden' : ''}></div>
+      <div id="npLyrics" class="np-lyrics" ${S.npTab === 'lyrics' ? '' : 'hidden'}><span class="muted">読み込んでいます…</span></div>
+    </div></div>`;
+  renderQueueInto($('#npQueue'));
+  $('.np-tabs', c).onclick = e => {
+    const b = e.target.closest('[data-np]');
+    if (!b) return;
+    S.npTab = b.dataset.np;
+    $$('.np-tabs button', c).forEach(x => x.classList.toggle('on', x === b));
+    $('#npQueue').hidden = S.npTab === 'lyrics';
+    $('#npLyrics').hidden = S.npTab !== 'lyrics';
+    if (S.npTab !== 'lyrics') { delete $('.np-right', c).dataset.qcur; renderQueueInto($('#npQueue')); }
+    if (S.lrc) { S.lrc.cur = -2; updateLrc(curTime()); }
+  };
+  getLyrics(t).then(({ text, online }) => {
+    const el = $('#npLyrics');
+    if (!el || S.queue[S.qi] !== t.id) return;
+    renderLyrics(el, t.id, text);
+    if (online) {
+      // ネットで見つけた歌詞：どこから来たかを出して、曲に保存できるように
+      el.insertAdjacentHTML('afterbegin', `<div class="lyr-src">LRCLIB で見つけました（${esc(online.matched)}）
+        <button class="ghost" id="lyrSave">曲に保存</button></div>`);
+      $('#lyrSave').onclick = async () => {
+        try {
+          await withAudioReleased([t.id], async () => {
+            const r = await api('/api/tags', { ids: [t.id], fields: { lyrics: text } });
+            replaceTracks(r.tracks);
+          });
+          lyrCache.delete(t.id);
+          toast('歌詞を曲のタグに保存しました');
+          $('.lyr-src', el)?.remove();
+        } catch (e) { toast(e.message, true); }
+      };
+    }
+  }).catch(() => {});
+}
+
+// ---------- 歌詞（LRC の時刻つきなら、今の行を光らせて送る） ----------
+
+function parseLrc(text) {
+  let offset = 0;
+  const lines = [];
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const off = raw.match(/^\[offset:\s*([+-]?\d+)\]/i);
+    if (off) { offset = +off[1] / 1000; continue; }
+    const stamps = [...raw.matchAll(/\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]/g)];
+    if (!stamps.length) continue;
+    const words = raw.replace(/\[[^\]]*\]/g, '').trim();
+    for (const m of stamps) lines.push({ t: +m[1] * 60 + parseFloat(m[2].replace(':', '.')), text: words });
+  }
+  if (lines.length < 2) return null;  // 時刻がほとんどなければ、ふつうの歌詞
+  lines.forEach(l => { l.t -= offset; });
+  return lines.sort((a, b) => a.t - b.t);
+}
+
+S.lrc = null;
+function renderLyrics(el, tid, text) {
+  const lrc = parseLrc(text);
+  S.lrc = lrc ? { tid, lines: lrc, cur: -1 } : null;
+  if (lrc) {
+    el.classList.add('synced');
+    el.innerHTML = lrc.map((l, i) => `<div class="lrc" data-li="${i}" data-t="${l.t}">${esc(l.text) || '♪'}</div>`).join('');
+    el.onclick = e => { const l = e.target.closest('[data-t]'); if (l) seekTo(+l.dataset.t); };  // 行を押すとそこへ
+  } else {
+    el.classList.remove('synced');
+    el.innerHTML = text ? esc(text) : '<span class="muted">歌詞は入っていません。タグの編集の「歌詞」で入れるか、曲と同じ名前の .lrc ファイルを置いてください。</span>';
+  }
+  updateLrc(curTime());
+}
+
+function updateLrc(cur) {
+  const L = S.lrc;
+  if (!L || L.tid !== S.queue[S.qi]) return;
+  const el = $('#npLyrics');
+  if (!el || el.hidden) return;
+  let i = -1;
+  for (let k = 0; k < L.lines.length && L.lines[k].t <= cur + 0.15; k++) i = k;
+  if (i === L.cur) return;
+  L.cur = i;
+  $$('.lrc.now', el).forEach(x => x.classList.remove('now'));
+  const line = el.querySelector(`[data-li="${i}"]`);
+  if (line) {
+    line.classList.add('now');
+    line.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+}
+
+// ---------- 再生バー・大きい画面の歌詞 ----------
+
+S.lyr = null; // { tid, text, lines（時刻つきなら）, cur }
+const lyricsWanted = () => PB.lyricsBar || (PB.lyricsBig && !$('#big').hidden) || S.miniLyrics;
+
+// 曲の歌詞：タグ → 同じ名前の .lrc → （設定がオンなら）ネットの LRCLIB の順に探す
+const lyrCache = new Map();
+async function getLyrics(t) {
+  if (lyrCache.has(t.id)) return lyrCache.get(t.id);
+  let text = '', online = null;
+  try {
+    // タグの歌詞と同じ名前の .lrc：時刻つきのほうを先に使う
+    const r = await api(`/api/tracks/${t.id}/info`);
+    const cands = [r.extra.lyrics, r.lrc].filter(Boolean);
+    text = cands.find(x => parseLrc(x)) || cands[0] || '';
+  } catch { /* 歌詞なし */ }
+  if (!text && PB.lyricsOnline !== false) {
+    try {
+      const o = await api(`/api/tracks/${t.id}/lyrics-online`);
+      if (o.found) { text = o.synced || o.plain; online = o; }
+    } catch { /* 探せなかった */ }
+  }
+  const res = { text, online };
+  lyrCache.set(t.id, res);
+  return res;
+}
+
+async function ensureLyrics() {
+  const t = S.byId.get(S.queue[S.qi]);
+  if (!t || !lyricsWanted() || (S.lyr && S.lyr.tid === t.id)) { refreshLyricsUI(); return; }
+  S.lyr = { tid: t.id, loading: true };
+  const { text } = await getLyrics(t);
+  if (S.lyr?.tid !== t.id) return;
+  S.lyr = { tid: t.id, text, lines: parseLrc(text), cur: -2 };
+  refreshLyricsUI();
+}
+
+function refreshLyricsUI() {
+  if (S.lyr) S.lyr.cur = -2;
+  const bl = $('#bigLyrics');
+  if (bl) delete bl.dataset.tid;
+  updateLyricsUI(curTime());
+}
+
+function updateLyricsUI(cur) {
+  $('#btnLyr').classList.toggle('on', !!PB.lyricsBar);
+  $('#bigLyr').classList.toggle('on', !!PB.lyricsBig);
+  const t = S.byId.get(S.queue[S.qi]);
+  const L = S.lyr && t && S.lyr.tid === t.id && !S.lyr.loading ? S.lyr : null;
+  let i = -1;
+  if (L?.lines) for (let k = 0; k < L.lines.length && L.lines[k].t <= cur + 0.15; k++) i = k;
+  if (L && i === L.cur) return;  // 行が変わっていなければ何もしない
+  if (L) L.cur = i;
+  // ミニプレイヤー：今の行と次の行を送る
+  const ml = S.miniLyrics && L?.lines ? [i >= 0 ? (L.lines[i].text || '♪') : '', L.lines[i + 1]?.text || ''] : ['', ''];
+  if (ml[0] !== S.miniLine?.[0] || ml[1] !== S.miniLine?.[1]) { S.miniLine = ml; pushRemote(); }
+  // 再生バー：アーティスト名のところに今の行
+  const sub = $('#nowSub');
+  if (PB.lyricsBar && L?.lines && i >= 0) {
+    setMarquee(sub, L.lines[i].text || '♪');
+    sub.classList.add('lyric');
+  } else {
+    sub.classList.remove('lyric');
+    setMarquee(sub, t ? [tArtist(t), t.album].filter(Boolean).join(' — ') : '');
+  }
+  // 大きい画面：前の行・今の行・次の行（時刻のない歌詞なら全文）
+  const bl = $('#bigLyrics');
+  const showBig = PB.lyricsBig && !$('#big').hidden && L && (L.lines || L.text);
+  bl.hidden = !showBig;
+  $('#bigNext2').hidden = !!showBig;
+  if (!showBig) return;
+  if (L.lines) {
+    const at = k => (L.lines[k] ? esc(L.lines[k].text || '♪') : '');
+    bl.className = 'big-lyrics';
+    bl.innerHTML = `<div class="bl">${at(i - 1)}</div><div class="bl now">${i >= 0 ? at(i) : '…'}</div><div class="bl">${at(i + 1)}</div><div class="bl">${at(i + 2)}</div>`;
+  } else if (bl.dataset.tid !== String(L.tid)) {
+    bl.className = 'big-lyrics plain';
+    bl.textContent = L.text;
+    bl.dataset.tid = L.tid;
+  }
+}
+
+$('#btnLyr').onclick = async () => {
+  PB.lyricsBar = !PB.lyricsBar;
+  savePB();
+  await ensureLyrics();
+  if (PB.lyricsBar && S.lyr && !S.lyr.lines) toast('この曲には時刻つきの歌詞がありません（時刻つきの曲になったら出ます）');
+};
+$('#bigLyr').onclick = async () => {
+  PB.lyricsBig = !PB.lyricsBig;
+  savePB();
+  await ensureLyrics();
+  if (PB.lyricsBig && S.lyr && !S.lyr.text) toast('この曲には歌詞がありません');
+};
+
+// キューは順番どおりの 1 本のリスト。再生した曲は薄く、再生中は色付き。曲が進んだらそこまでスクロールする
+function renderQueueInto(el) {
+  if (!S.queue.length) { el.innerHTML = '<div class="empty-msg">キューは空です。</div>'; return; }
+  const scroller = el.closest('.panel-body, .np-right') || el;
+  const keep = scroller.scrollTop;
+  if (!el.querySelector('.qitem')) delete scroller.dataset.qcur;   // 開いたばかりなら再生中へ
+  const item = (id, i) => {
+    const t = S.byId.get(id);
+    if (!t) return '';
+    const cls = i === S.qi ? ' cur' : i < S.qi ? ' done' : '';
+    return `<div class="qitem${cls}" data-i="${i}">
+      <span class="qn">${i === S.qi ? '♪' : i + 1}</span>
+      <div class="qi"><div>${esc(tTitle(t))}</div><div class="a">${esc(tArtist(t))}</div></div>
+      <span class="muted">${fmt(t.duration)}</span>
+      ${i === S.qi ? '' : '<button class="ghost" data-rm title="キューから外す">✕</button>'}</div>`;
+  };
+  // とても長いキューは、再生中のまわりだけ出す
+  const from = Math.max(0, S.qi - 500), to = Math.min(S.queue.length, Math.max(S.qi, 0) + 1500);
+  const rest = S.queue.slice(S.qi + 1).reduce((s, id) => s + (S.byId.get(id)?.duration || 0), 0);
+  el.innerHTML = `
+    <div class="q-head"><span>${S.queue.length}曲 · 残り ${S.queue.length - S.qi - 1}曲（${fmt(rest)}）</span>
+      <button class="ghost" data-act="save" title="このキューをプレイリストにする">プレイリストに</button>
+      <button class="ghost" data-act="clear" title="再生中より後の曲をキューから消す">次からを消す</button></div>
+    ${from > 0 ? `<div class="muted q-more">前に ${from}曲</div>` : ''}
+    ${S.queue.slice(from, to).map((id, k) => item(id, from + k)).join('')}
+    ${to < S.queue.length ? `<div class="muted q-more">ほか ${S.queue.length - to}曲</div>` : ''}`;
+  const refresh = () => { if (S.panel === 'queue') renderPanel(); if (S.view === 'nowplaying') render(); saveState(); castHintNext(); };
+  el.onclick = e => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'clear') { S.queue = S.queue.slice(0, S.qi + 1); refresh(); return; }
+    if (act === 'save') { newPlaylist(S.queue.slice()); return; }
+    const it = e.target.closest('.qitem');
+    if (it && e.target.closest('[data-rm]')) {
+      const i = +it.dataset.i;
+      S.queue.splice(i, 1);
+      if (i < S.qi) S.qi--;
+      refresh();
+    }
+  };
+  el.ondblclick = e => {
+    const it = e.target.closest('.qitem');
+    if (it) { S.qi = +it.dataset.i; playCurrent(true); }
+  };
+  // 右クリック：ここから再生・キューから外す と、いつもの曲のメニュー（アルバムを開く・エクスプローラーで表示など）
+  el.oncontextmenu = e => {
+    const it = e.target.closest('.qitem');
+    if (!it) return;
+    e.preventDefault();
+    const i = +it.dataset.i, id = S.queue[i];
+    const remove = () => { S.queue.splice(i, 1); if (i < S.qi) S.qi--; refresh(); };
+    showMenu(e.clientX, e.clientY, trackMenu([id], {
+      top: [
+        { label: i === S.qi ? '最初から再生' : 'ここから再生', fn: () => { S.qi = i; playCurrent(true); } },
+        { label: 'キューから外す', fn: remove, disabled: i === S.qi },
+        ...(i > S.qi + 1 ? [{ label: '次に再生する', fn: () => { S.queue.splice(i, 1); S.queue.splice(S.qi + 1, 0, id); refresh(); } }] : []),
+      ],
+      // タグの編集は、その曲を選んでから開く
+      editTags: async () => { S.sel = new Set([id]); await openPanel('tags'); },
+    }));
+  };
+  // 再生中の曲が変わったときだけ、そこまでスクロールする（曲を外したときなどは、見ていた場所のまま）
+  const curEl = el.querySelector('.qitem.cur');
+  const key = `${S.queue[S.qi]}:${S.qi}`;
+  if (curEl && curEl.offsetParent && scroller.dataset.qcur !== key) {
+    scroller.dataset.qcur = key;
+    const y = curEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    scroller.scrollTop = Math.max(0, y - scroller.clientHeight / 3);
+  } else {
+    scroller.scrollTop = keep;
+  }
+}
+
+// ---------- 右のパネル ----------
+
+// 右のパネル：キュー、またはタグの編集（別々に開く。タグは「タグを編集」からだけ）
+async function openPanel(name) {
+  if (S.panel === 'tags' && name !== 'tags' && !(await confirmDiscard())) return;
+  S.panel = name;
+  // 「タグを編集」で開いたときだけ、すぐ書き換えられる。ほかは見るだけ
+  S.tagEdit = name === 'tags';
+  $('#panel').hidden = false;
+  renderPanel();
+}
+async function closePanel() {
+  if (!(await confirmDiscard())) return;
+  S.panel = null;
+  S.tagEdit = false;
+  T = null;
+  $('#panel').hidden = true;
+  $('#btnQueue').classList.remove('on');
+}
+$('#panelClose').onclick = closePanel;
+
+function renderPanel() {
+  $('#panelTitle').textContent = S.panel === 'tags' ? (S.tagEdit ? 'タグの編集' : 'タグ（見るだけ）') : 'キュー';
+  $('#btnQueue').classList.toggle('on', S.panel === 'queue');
+  if (S.panel === 'tags') renderTagPanel();
+  else if (S.panel === 'queue') { T = null; renderQueueInto($('#panelBody')); }
+}
+
+// ---------- タグ編集 ----------
+
+let T = null; // { ids, dirty:Set, cover, multi }
+const TAG_LAYOUT = [
+  ['title', 'タイトル', 'wide'], ['artist', 'アーティスト', 'wide'], ['album', 'アルバム', 'wide'],
+  ['albumartist', 'アルバムアーティスト', 'wide'],
+  ['track', 'トラック番号', 'pair:tracktotal'], ['disc', 'ディスク番号', 'pair:disctotal'],
+  ['year', '年'], ['genre', 'ジャンル'],
+];
+const ALBUM_FIELDS = ['album', 'albumartist', 'year', 'genre', 'tracktotal', 'disctotal'];
+const PER_TRACK = new Set(['title', 'track']);
+
+function tagDirty() { return !!(T && (T.dirty.size || T.alb || T.trk)); }
+async function confirmDiscard() {
+  if (!tagDirty()) return true;
+  const ok = await ask('保存していないタグの変更があります。捨てますか？', '捨てる');
+  if (ok && T) { T.dirty.clear(); T.alb = T.trk = null; }
+  return ok;
+}
+
+const DETAIL_LAYOUT = [
+  ['composer', '作曲者', 'wide'], ['lyricist', '作詞者', 'wide'], ['originalartist', 'オリジナルアーティスト', 'wide'],
+  ['grouping', 'グループ', 'wide'], ['publisher', 'レーベル'], ['bpm', 'BPM'], ['copyright', '著作権', 'wide'],
+  ['comment', 'コメント', 'area'],
+];
+const SORT_LAYOUT = [
+  ['titlesort', 'タイトルの読み', 'wide'], ['artistsort', 'アーティストの読み', 'wide'], ['albumsort', 'アルバムの読み', 'wide'],
+  ['albumartistsort', 'アルバムアーティストの読み', 'wide'], ['composersort', '作曲者の読み', 'wide'],
+];
+const TAG_TABS = [['basic', '基本'], ['detail', '詳細'], ['sort', '並べ替え'], ['lyrics', '歌詞'], ['art', 'アートワーク'], ['play', '再生設定'], ['file', 'ファイル'], ['json', 'JSON']];
+const PIC_TYPE_NAMES = { 3: '表紙（フロント）', 4: '裏表紙', 5: 'ブックレット', 6: 'CD・メディア', 8: 'アーティスト', 7: 'リードアーティスト', 0: 'その他' };
+let tagSeq = 0;
+
+async function renderTagPanel() {
+  const body = $('#panelBody');
+  const ts = selectedIds().map(id => S.byId.get(id)).filter(Boolean);
+  if (!ts.length) {
+    T = null;
+    body.innerHTML = '<div class="empty-msg">曲かアルバムを選ぶとタグを編集できます。<br>Ctrl・Shift で何曲もまとめて選べます。</div>';
+    return;
+  }
+  // 詳細・並べ替え・歌詞・ファイルの情報は、ファイルから読む
+  const seq = ++tagSeq;
+  let info = null, extra = {};
+  try {
+    if (ts.length === 1) {
+      info = await api(`/api/tracks/${ts[0].id}/info`);
+      extra[ts[0].id] = info.extra;
+    } else {
+      extra = (await api('/api/tracks/extra', { ids: ts.map(t => t.id) })).extra;
+    }
+  } catch (e) { toast(e.message, true); }
+  if (seq !== tagSeq) return;  // 読んでいるあいだに選び直された
+  renderTagPanelWith(ts, info, extra);
+}
+
+function renderTagPanelWith(tsBase, info, extra) {
+  const body = $('#panelBody');
+  const ts = tsBase.map(t => ({ ...t, ...(extra[t.id] || {}) }));
+  const multi = ts.length > 1;
+  // アルバムのジャケットをどの曲に使うか：選んだ曲が1つのアルバムなら、そのアルバムの曲全部
+  const keys = new Set(ts.map(albumKey));
+  const oneAlbum = keys.size === 1 && !!ts[0].album;
+  const albumTracks = oneAlbum ? S.tracks.filter(t => albumKey(t) === albumKey(ts[0])) : ts;
+  const anyFolder = albumTracks.some(t => t.folder_cover);
+  const anyEmbed = albumTracks.some(t => t.has_cover);
+  T = {
+    ids: ts.map(t => t.id), dirty: new Set(), multi,
+    albumIds: albumTracks.map(t => t.id),
+    alb: null, trk: null,            // 保存待ちのジャケット：{data}／{url}／'remove'
+    albEmbed: anyEmbed || !anyFolder, // 曲に埋め込む
+    albFolder: anyFolder,             // フォルダに画像を置く
+  };
+  const albArt = albumArt(albumTracks);
+  const own = !multi && ts[0].has_cover ? artUrl(ts[0], 'embed') : null;
+  const val = k => {
+    const vs = [...new Set(ts.map(t => String(t[k] ?? '')))];
+    return vs.length === 1 ? { v: vs[0] } : { mixed: true };
+  };
+  const input = (k, extra = '') => {
+    const x = val(k);
+    const dis = multi && PER_TRACK.has(k);
+    return `<input data-k="${k}" value="${esc(x.v ?? '')}" ${x.mixed ? 'placeholder="（曲ごとに違う）"' : ''} ${dis ? 'disabled title="まとめて選んでいるときは変えられません"' : ''} ${extra}>`;
+  };
+  const area = k => {
+    const x = val(k);
+    return `<textarea data-k="${k}" rows="${k === 'lyrics' ? 18 : 3}" ${x.mixed ? 'placeholder="（曲ごとに違う）"' : ''}>${esc(x.v ?? '')}</textarea>`;
+  };
+  const form = layout => layout.map(([k, label, opt = '']) => {
+    if (opt.startsWith('pair:')) {
+      const k2 = opt.slice(5);
+      return `<label data-for="${k} ${k2}">${label}<span class="pair">${input(k, 'inputmode="numeric"')}<span class="muted">/</span>${input(k2, 'inputmode="numeric" placeholder="全体"')}</span></label>`;
+    }
+    if (opt === 'area') return `<label data-for="${k}" class="wide">${label}${area(k)}</label>`;
+    return `<label data-for="${k}" class="${opt}">${label}${input(k)}</label>`;
+  }).join('');
+  const fields = form(TAG_LAYOUT);
+  const albLabel = oneAlbum ? `アルバム（${albumTracks.length}曲）` : `選んだ ${albumTracks.length}曲`;
+  const albNow = anyFolder && anyEmbed ? 'フォルダの画像と曲の埋め込み' : anyFolder ? 'フォルダの画像' : anyEmbed ? '曲の埋め込み' : '';
+  const tab = S.tagTab || 'basic';
+  const t0 = ts[0];
+  const same = k => (ts.every(t => (t[k] ?? null) === (t0[k] ?? null)) ? t0[k] ?? null : null);
+  const fileRows = info ? [
+    ['形式', `${(t0.format || '').toUpperCase()}（${info.audio.codec}）`],
+    ['長さ', fmt(info.audio.length)],
+    ['ビットレート', info.audio.bitrate ? `${Math.round(info.audio.bitrate / 1000)} kbps` : `${kbps(t0)} kbps（大きさ÷長さ）`],
+    ['サンプルレート', info.audio.sample_rate ? `${(info.audio.sample_rate / 1000).toFixed(1)} kHz` : ''],
+    ['ビット深度', info.audio.bits ? `${info.audio.bits} bit` : ''],
+    ['チャンネル', { 1: 'モノラル', 2: 'ステレオ' }[info.audio.channels] || (info.audio.channels ? `${info.audio.channels} ch` : '')],
+    ['エンコーダー', info.audio.encoder],
+    ['タグの形式', { id3: 'ID3v2', vorbis: 'Vorbis コメント', mp4: 'MP4（iTunes）' }[info.audio.tag_type] || ''],
+    ['ReplayGain', t0.rg_track != null ? `曲 ${t0.rg_track.toFixed(2)} dB${t0.rg_album != null ? ` ／ アルバム ${t0.rg_album.toFixed(2)} dB` : ''}` : ''],
+    ['ファイルの大きさ', fmtSize(info.file.size)],
+    ['作成日', fmtDate(info.file.created, true)], ['変更日', fmtDate(info.file.modified, true)],
+    ['ライブラリに追加', fmtDate(t0.added, true)], ['再生回数', `${t0.play_count || 0}回`], ['最後に再生', fmtDate(t0.last_played, true)],
+    ['場所', t0.path],
+  ].filter(r => r[1]) : [];
+  const pics = info ? info.pictures : [];
+  body.innerHTML = `
+    <div class="tag-file">${multi ? `${ts.length}曲をまとめて編集（空欄にした欄は消えます。触っていない欄はそのまま）` : esc(ts[0].title || ts[0].file)}</div>
+    <div class="tag-stars stars" title="評価（このアプリだけに保存。同じ★をもう一度押すと消える）">${starsHtml(same('rating'))}</div>
+    <div class="tag-tabs">${TAG_TABS.map(([k, l]) => `<button data-tt="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
+    ${S.tagEdit ? '' : '<div class="view-note">見るだけの状態です。書き換えるときは下の「✎ 編集する」を押してください。</div>'}
+    <fieldset class="tag-fs" ${S.tagEdit ? '' : 'disabled'}>
+    <section class="tt" data-tsec="play" ${tab === 'play' ? '' : 'hidden'}>
+      <p class="muted tt-note">このアプリだけの設定です（ファイルは書き換えません）。変えるとすぐ保存します。${multi ? `選んだ ${ts.length}曲に同じ設定をします。` : ''}</p>
+      <div class="tag-form play-form">
+        <label class="wide">音量調整 <span class="muted" id="volAdjVal">${fmtDb(same('vol_adj'))}</span>
+          <input type="range" data-ps="vol_adj" min="-12" max="12" step="0.5" value="${same('vol_adj') ?? 0}"></label>
+        <label>開始時刻<input data-ps="start_time" placeholder="0:00" value="${same('start_time') ? fmtPrecise(same('start_time')) : ''}"></label>
+        <label>終了時刻<input data-ps="end_time" placeholder="${multi ? '' : fmtPrecise(t0.duration)}" value="${same('end_time') ? fmtPrecise(same('end_time')) : ''}"></label>
+        <label class="wide check"><input type="checkbox" data-ps="no_play" ${same('no_play') ? 'checked' : ''}> 順番に流すときは飛ばす（選んで再生したときだけ流す）</label>
+        <label class="wide check"><input type="checkbox" data-ps="no_shuffle" ${same('no_shuffle') ? 'checked' : ''}> シャッフルでは流さない</label>
+      </div>
+      <p class="muted tt-note">音量調整はこのパソコンで鳴らすときだけ効きます。開始・終了時刻はキャスト・AirPlay でも効きます。</p>
+    </section>
+    <section class="tt" data-tsec="basic" ${tab === 'basic' ? '' : 'hidden'}>
+      <div class="tag-form">${fields}</div>
+      <div class="sugg-head"><span>タグの候補${multi ? '（1曲目で探して、アルバムの情報だけ使います）' : ''}</span><button id="suggBtn">候補を探す</button></div>
+      <div id="sugg"></div>
+    </section>
+    <section class="tt" data-tsec="detail" ${tab === 'detail' ? '' : 'hidden'}><div class="tag-form">${form(DETAIL_LAYOUT)}</div></section>
+    <section class="tt" data-tsec="sort" ${tab === 'sort' ? '' : 'hidden'}>
+      <p class="muted tt-note">一覧の並べ替えに使う読みです（「ほしのみらい」など）。空なら、ふつうの名前で並びます。</p>
+      <div class="tag-form">${form(SORT_LAYOUT)}</div>
+    </section>
+    <section class="tt" data-tsec="lyrics" ${tab === 'lyrics' ? '' : 'hidden'}><div class="tag-form">${form([['lyrics', '歌詞', 'area']])}</div></section>
+<section class="tt" data-tsec="json" ${tab === 'json' ? '' : 'hidden'}>
+<p class="muted tt-note">タグをJSONで書き出してAIに渡したり、返ってきたJSONを貼って一括で反映できます。書かれていない項目は変わりません。空文字は消去です。</p>
+<div class="tag-form">
+<label class="wide">JSON<textarea id="tagJsonText" rows="14" placeholder="ここにJSONを貼るか、下のボタンで現在のタグを書き出してください"></textarea></label>
+</div>
+<div>
+<button id="tagJsonExport" class="link">現在のタグをJSONで書き出す</button>
+<button id="tagJsonCopyPrompt" class="link">AIへのお願い文つきでコピー</button>
+<button id="tagJsonPreviewBtn" class="link">差分を確認</button>
+<button id="tagJsonApply" class="link" disabled>この内容で保存</button>
+</div>
+<div id="tagJsonPreview"></div>
+</section>
+    <section class="tt" data-tsec="file" ${tab === 'file' ? '' : 'hidden'}>
+      ${multi ? '<p class="muted tt-note">1曲だけ選ぶと、ファイルの情報が出ます。</p>'
+        : `<table class="info-table">${fileRows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table>`}
+    </section>
+    <section class="tt" data-tsec="art" ${tab === 'art' ? '' : 'hidden'}>
+    <div class="covers${multi ? ' one' : ''}">
+      <div class="cover-col" data-target="alb">
+        <div class="cv-label">ジャケット：${esc(albLabel)}</div>
+        <div class="cv" data-cv>${albArt ? `<img src="${albArt}" alt="">` : 'なし'}</div>
+        <div class="cv-btns"><button data-cv-act="pick">画像を選ぶ…</button><button class="ghost" data-cv-act="remove" ${albArt ? '' : 'disabled'}>外す</button></div>
+        <label class="check sm"><input type="checkbox" data-opt="albEmbed" ${T.albEmbed ? 'checked' : ''}> 曲に埋め込む</label>
+        <label class="check sm"><input type="checkbox" data-opt="albFolder" ${T.albFolder ? 'checked' : ''}> フォルダに画像を置く</label>
+        <div class="note" data-note>${albNow ? `今は${albNow}` : ''}</div>
+      </div>
+      ${multi ? '' : `<div class="cover-col" data-target="trk">
+        <div class="cv-label">この曲だけのジャケット</div>
+        <div class="cv" data-cv>${own ? `<img src="${own}" alt="">` : '<span>アルバムと<br>同じ</span>'}</div>
+        <div class="cv-btns"><button data-cv-act="pick">画像を選ぶ…</button><button class="ghost" data-cv-act="remove" ${own ? '' : 'disabled'} title="この曲に埋め込んだ画像を外して、アルバムのジャケットを使う">アルバムと同じにする</button></div>
+        <div class="note" data-note>${own ? 'この曲に埋め込んであります' : ''}</div>
+      </div>`}
+      <input type="file" id="cvFile" accept="image/*" hidden>
+    </div>
+    <div class="muted cv-hint">画像はドロップ・貼り付け（アルバムのほうへ）もできます。表示は、曲はその曲の画像 → アルバム、アルバムはフォルダの画像 → 曲の埋め込み、の順です。</div>
+    ${multi ? '' : `<div class="pics-head"><b>この曲に入っている画像（${pics.length}枚）</b>
+        <span class="sp"></span><select id="picAddType">${Object.entries(PIC_TYPE_NAMES).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+        <button id="picAdd">追加…</button><input type="file" id="picFile" accept="image/*" hidden></div>
+      <div class="pics">${pics.length ? pics.map(p => `<div class="pic" data-pi="${p.index}">
+        <img src="/api/tracks/${t0.id}/picture/${p.index}?v=${Date.now()}" alt="">
+        <div class="pic-meta"><select data-ptype>${Object.entries(PIC_TYPE_NAMES).map(([v, l]) => `<option value="${v}" ${+v === p.type ? 'selected' : ''}>${l}</option>`).join('')}${PIC_TYPE_NAMES[p.type] ? '' : `<option selected>${esc(p.type_name)}</option>`}</select>
+          <small>${p.mime.replace('image/', '').toUpperCase()} · ${fmtSize(p.size)}${p.type === 3 ? ' · <b>メイン</b>' : ''}</small>
+          <div class="pic-btns">${p.type === 3 ? '' : '<button data-pop="main">メインにする</button>'}
+            <a class="btnlike" href="/api/tracks/${t0.id}/picture/${p.index}" download="${esc(stem(t0.file))}-${p.index + 1}.${p.mime === 'image/png' ? 'png' : 'jpg'}">保存</a>
+            <button data-pop="delete" class="ghost">削除</button></div></div></div>`).join('')
+        : '<p class="muted tt-note">画像は入っていません。</p>'}</div>`}
+    </section>
+    </fieldset>
+    <div class="tag-actions">${S.tagEdit
+      ? '<button class="primary" id="tagSave">保存</button><button id="tagReset" class="ghost">やめる</button>'
+      : `<button class="primary" id="tagEditBtn">✎ 編集する${multi ? `（${ts.length}曲）` : ''}</button>`}</div>`;
+  if (!S.tagEdit) {
+    $('#tagEditBtn').onclick = () => { S.tagEdit = true; renderPanel(); };
+  }
+  $('.tag-tabs', body).onclick = e => {
+    const b = e.target.closest('[data-tt]');
+    if (!b) return;
+    S.tagTab = b.dataset.tt;
+    $$('.tag-tabs button', body).forEach(x => x.classList.toggle('on', x === b));
+    $$('section.tt', body).forEach(s => { s.hidden = s.dataset.tsec !== S.tagTab; });
+  };
+  if (!multi) bindPictures(body, tsBase[0]);
+  // 評価
+  $('.tag-stars', body).onclick = e => {
+    const s = e.target.closest('[data-r]');
+    if (!s || !S.tagEdit) return;
+    const r = (same('rating') || 0) === +s.dataset.r ? 0 : +s.dataset.r;
+    ts.forEach(t => { t.rating = r; });
+    $('.tag-stars', body).innerHTML = starsHtml(r);
+    setTrackSettings(T.ids, { rating: r });
+  };
+  // 再生設定（変えたらすぐ保存）
+  const play = $('[data-tsec="play"]', body);
+  play.oninput = e => { if (e.target.dataset.ps === 'vol_adj') $('#volAdjVal').textContent = fmtDb(+e.target.value); };
+  play.onchange = e => {
+    const k = e.target.dataset.ps;
+    if (!k) return;
+    let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (k === 'vol_adj') v = +v;
+    if (k === 'start_time' || k === 'end_time') {
+      v = parseTime(v);
+      if (Number.isNaN(v)) { toast('時刻は「1:23」のように入れてください', true); return; }
+    }
+    ts.forEach(t => { t[k] = v; });
+    setTrackSettings(T.ids, { [k]: v }).then(() => { if (k === 'vol_adj') applyGain(); });
+  };
+
+  body.oninput = e => {
+    const k = e.target.dataset.k;
+    if (!k) return;
+    T.dirty.add(k);
+    e.target.closest('label').classList.add('dirty');
+  };
+  body.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.target.matches('.tag-form input[data-k]')) saveTags(); };
+  if (S.tagEdit) {
+    $('#tagSave').onclick = saveTags;
+    // やめる：変えたところを捨てて、見るだけに戻す
+    $('#tagReset').onclick = () => { T.dirty.clear(); T.alb = T.trk = null; S.tagEdit = false; renderPanel(); };
+  }
+  let pickTarget = 'alb';
+  $('#cvFile').onchange = e => { if (e.target.files[0]) setCoverFile(e.target.files[0], pickTarget); e.target.value = ''; };
+  for (const col of $$('.cover-col', body)) {
+    const target = col.dataset.target;
+    col.onclick = e => {
+      const act = e.target.closest('[data-cv-act]')?.dataset.cvAct;
+      if (act === 'pick') { pickTarget = target; $('#cvFile').click(); }
+      if (act === 'remove') setCoverPending(target, 'remove');
+    };
+    col.onchange = e => {
+      const opt = e.target.dataset.opt;
+      if (opt) T[opt] = e.target.checked;
+    };
+    const cv = $('[data-cv]', col);
+    cv.ondragover = e => { if (S.drag) return; e.preventDefault(); cv.classList.add('drop'); };
+    cv.ondragleave = () => cv.classList.remove('drop');
+    cv.ondrop = e => {
+      e.preventDefault();
+      e.stopPropagation();   // 取り込み（アプリへのドロップ）にしない
+      cv.classList.remove('drop');
+      const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
+      if (f) setCoverFile(f, target);
+    };
+  }
+  $('#suggBtn').onclick = () => loadSuggestions(ts[0]);
+  bindTagJson(ts);
+}
+
+function readAsBase64(blob) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1]);
+    r.onerror = rej;
+    r.readAsDataURL(blob);
+  });
+}
+
+// 保存待ちのジャケットを決めて、見た目を変える。value: {data}／{url}／'remove'
+function setCoverPending(target, value, preview = null, note = '') {
+  if (!T) return;
+  T[target] = value;
+  const col = $(`#panelBody .cover-col[data-target="${target}"]`);
+  if (!col) return;
+  const cv = $('[data-cv]', col);
+  if (value === 'remove') {
+    cv.innerHTML = target === 'trk' ? '<span>アルバムと<br>同じ</span>' : 'なし';
+    $('[data-note]', col).textContent = target === 'trk'
+      ? '保存すると、この曲に埋め込んだ画像を外します'
+      : `保存すると外します（${[T.albEmbed && '曲の埋め込み', T.albFolder && 'フォルダの画像（ごみ箱へ）'].filter(Boolean).join('・') || 'チェックした場所'}）`;
+  } else {
+    cv.innerHTML = `<img src="${esc(preview)}" alt="">`;
+    $('[data-note]', col).textContent = note || '保存するとこの画像にします';
+    $('[data-cv-act="remove"]', col).disabled = false;
+  }
+}
+
+// 画像ファイル → 曲に入れる形（JPEG・PNG の base64）。大きい画像や JPEG・PNG 以外は 1200px の JPEG にする
+async function imageData(file) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('画像を読めませんでした')); img.src = url; });
+  const w = img.naturalWidth, h = img.naturalHeight;
+  if (/^image\/(jpeg|png)$/.test(file.type) && file.size <= 3 * 1024 * 1024 && Math.max(w, h) <= 1600) {
+    return { data: await readAsBase64(file), preview: url, w, h };
+  }
+  const sc = Math.min(1, 1200 / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * sc); c.height = Math.round(h * sc);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0, c.width, c.height);
+  const preview = c.toDataURL('image/jpeg', 0.9);
+  return { data: preview.split(',')[1], preview, w, h };
+}
+
+// 曲に入っている画像の操作（すぐにファイルへ書く）
+function bindPictures(body, t) {
+  const run = async payload => {
+    try {
+      const r = await withAudioReleased([t.id], () => api(`/api/tracks/${t.id}/pictures`, payload));
+      replaceTracks([r.track]);
+      updateNow();
+      renderTagPanel();
+    } catch (e) { toast(e.message, true); }
+  };
+  $('#picAdd').onclick = () => $('#picFile').click();
+  $('#picFile').onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try { run({ op: 'add', type: +$('#picAddType').value, data: (await imageData(f)).data }); } catch (err) { toast(err.message, true); }
+  };
+  const list = $('.pics', body);
+  list.onclick = async e => {
+    const pi = e.target.closest('[data-pi]');
+    const op = e.target.closest('[data-pop]')?.dataset.pop;
+    if (!pi || !op) return;
+    if (op === 'delete' && !(await ask('この画像を曲から消しますか？', '消す'))) return;
+    run({ op, index: +pi.dataset.pi });
+  };
+  list.onchange = e => {
+    const sel = e.target.closest('[data-ptype]');
+    if (sel) run({ op: 'type', index: +sel.closest('[data-pi]').dataset.pi, type: +sel.value });
+  };
+}
+
+async function setCoverFile(file, target = 'alb') {
+  if (!T || !S.tagEdit) return;  // 見るだけのときは変えない
+  try {
+    const { data, preview, w, h } = await imageData(file);
+    setCoverPending(target, { data }, preview, `保存するとこの画像にします（${w}×${h}）`);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+document.addEventListener('paste', e => {
+  if (S.panel !== 'tags' || !T || !S.tagEdit) return;
+  const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
+  if (f) { e.preventDefault(); setCoverFile(f, 'alb'); }
+});
+
+async function saveTags() {
+  if (!T) return;
+  const fields = {};
+  for (const k of T.dirty) {
+    const el = $(`#panelBody [data-k="${k}"]`);
+    if (el && !el.disabled) fields[k] = el.value.trim();
+  }
+  // 1) タグ 2) アルバムのジャケット 3) この曲だけのジャケット（アルバムのあとに上書き）
+  const calls = [];
+  if (Object.keys(fields).length) calls.push({ ids: T.ids, fields });
+  if (T.alb) {
+    if (!T.albEmbed && !T.albFolder) { toast('アルバムのジャケットの保存先（曲に埋め込む・フォルダに置く）を選んでください', true); return; }
+    calls.push({ ids: T.albumIds, fields: {}, ...(T.albEmbed ? { cover: T.alb } : {}), ...(T.albFolder ? { folder_cover: T.alb } : {}) });
+  }
+  if (T.trk) calls.push({ ids: [T.ids[0]], fields: {}, cover: T.trk });
+  if (!calls.length) { toast('変えたところがありません'); return; }
+  const btn = $('#tagSave');
+  btn.disabled = true; btn.textContent = '保存しています…';
+  const touched = [...new Set(calls.flatMap(c => c.ids))];
+  try {
+    const changed = new Map(), errors = [];
+    let renamed = 0;
+    await withAudioReleased(touched, async () => {
+      for (const body of calls) {
+        const r = await api('/api/tags', body);
+        r.tracks.forEach(t => changed.set(t.id, t));
+        errors.push(...r.errors);
+        renamed += r.renamed || 0;
+      }
+      replaceTracks([...changed.values()]);
+    });
+    T.dirty.clear(); T.alb = T.trk = null;
+    if (errors.length) toast('保存できなかったものがあります:\n' + errors.join('\n'), true);
+    else toast(`${changed.size}曲を保存しました${renamed ? `（管理フォルダの ${renamed}曲は、ファイル名とフォルダもタグに合わせました）` : ''}`);
+    // アルバム名が変わると選び直しになるので、曲の id で選び直す
+    if (S.mode === 'grid') {
+      const ids = new Set(T.ids);
+      const keep = S.listBody?.scrollTop;
+      const contentScroll = $('#content').scrollTop;
+      render();
+      S.selAlb = new Set(S.gridAlbums.filter(a => a.tracks.some(t => ids.has(t.id))).map(a => a.key));
+      paintAlbumSel();
+      $('#content').scrollTop = contentScroll;
+      if (keep) S.listBody.scrollTop = keep;
+    } else {
+      const scroll = S.listBody?.scrollTop;
+      const contentScroll = $('#content').scrollTop;
+      render();
+      $('#content').scrollTop = contentScroll;
+      if (S.listBody && scroll) { S.listBody.scrollTop = scroll; drawRows(); }
+    }
+    updateStatus();
+    S.lyr = null;  // 歌詞を直したかもしれないので読み直す
+    lyrCache.clear();
+    updateNow();
+    S.tagEdit = false;  // 保存したら見るだけに戻す
+    renderPanel();
+  } catch (e) {
+    toast('保存できませんでした: ' + e.message, true);
+    btn.disabled = false; btn.textContent = '保存';
+  }
+}
+
+async function loadSuggestions(track) {
+  const box = $('#sugg');
+  const ids = T.ids;
+  box.innerHTML = '<div class="muted">探しています…</div>';
+  let r;
+  try { r = await api(`/api/suggest/${track.id}`); } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
+  if (!T || T.ids !== ids) return;
+  const q = r.query;
+  const head = `<div class="muted" style="font-size:12px;margin-bottom:8px">「${esc([q.artist, q.title].filter(Boolean).join(' '))}」で探しました${r.errors.length ? `（${esc(r.errors.join(' / '))}）` : ''}</div>`;
+  if (!r.candidates.length) { box.innerHTML = head + '<div class="muted">見つかりませんでした。曲名を入れてからもう一度探すと見つかることがあります。</div>'; return; }
+  S.cands = r.candidates;
+  box.innerHTML = head + r.candidates.map((c, i) => {
+    const f = c.fields;
+    const no = f.track ? `${f.disc && f.disctotal > 1 ? f.disc + '-' : ''}${f.track}${f.tracktotal ? '/' + f.tracktotal : ''}` : '';
+    return `<div class="cand">
+      ${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'♪'}))">` : '<div class="noimg">♪</div>'}
+      <div class="info">
+        <div class="t">${esc(f.title || '（曲名なし）')}</div>
+        <div class="a">${esc(f.artist || '')}</div>
+        <div class="m">${esc([f.album, f.year, no && '#' + no, f.genre].filter(Boolean).join(' · '))}</div>
+      </div>
+      <div class="side2">
+        <span class="src">${esc(c.source_label)}</span>
+        ${c.source === 'local' ? '' : `<span class="score${c.score >= 75 ? ' hi' : ''}" title="曲名・アーティスト・長さの近さ">${c.score}%</span>`}
+        <button data-i="${i}">使う</button>
+      </div></div>`;
+  }).join('');
+  box.onclick = e => {
+    const b = e.target.closest('button[data-i]');
+    if (b) applyCandidate(S.cands[+b.dataset.i]);
+  };
+}
+
+function applyCandidate(c) {
+  if (!T) return;
+  const keys = T.multi ? ALBUM_FIELDS : Object.keys(c.fields);
+  let n = 0;
+  for (const k of keys) {
+    const v = c.fields[k];
+    const el = $(`#panelBody input[data-k="${k}"]`);
+    if (!el || el.disabled || v === undefined || v === '') continue;
+    if (el.value !== String(v)) {
+      el.value = v;
+      T.dirty.add(k);
+      el.closest('label').classList.add('dirty');
+      n++;
+    }
+  }
+  if (c.cover_url) {
+    // 候補のジャケットはアルバムのもの
+    setCoverPending('alb', { url: c.cover_url }, c.thumb || c.cover_url, '保存するとこのジャケットにします');
+  }
+  toast(`候補を入れました（${n}か所${c.cover_url ? '＋ジャケット' : ''}）。「保存」でファイルに書き込みます`);
+}
+
+// ---------- 設定 ----------
+
+const SET = { folders: [], exclude_dirs: [] };
+async function openSettings(tab) {
+  let r;
+  try { r = await api('/api/settings'); } catch (e) { toast(e.message, true); return; }
+  SET.folders = r.folders;
+  SET.exclude_dirs = r.exclude_dirs || [];
+  $('#patternInput').value = (r.exclude_patterns || []).join('\n');
+  $$('.folder-box').forEach(renderFolderBox);
+  // フォルダがまだなければライブラリから
+  showSettingsTab(typeof tab === 'string' ? tab : !SET.folders.length ? 'lib' : (S.setTab || 'org'));
+  $('#settings').showModal();
+}
+
+function showSettingsTab(tab) {
+  S.setTab = tab;
+  $$('#setTabs button').forEach(b => b.classList.toggle('on', b.dataset.st === tab));
+  $$('#settings section').forEach(s => { s.hidden = s.dataset.sec !== tab; });
+  if (tab === 'org') renderOrgCards();
+  if (tab === 'lib') renderManaged();
+  if (tab === 'play') renderPlaybackSettings();
+  if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
+  if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
+}
+$('#setTabs').onclick = e => { const b = e.target.closest('[data-st]'); if (b) showSettingsTab(b.dataset.st); };
+$$('#settings [data-close]').forEach(b => { b.onclick = () => $('#settings').close(); });
+function renderFolderBox(box) {
+  const key = box.dataset.list;
+  const list = SET[key];
+  box.innerHTML = `
+    <ul class="folder-list">${list.length
+      ? list.map((f, i) => `<li><span>${esc(f)}</span><button class="ghost" data-rm="${i}" title="外す">✕</button></li>`).join('')
+      : `<li class="none">${key === 'folders' ? 'まだフォルダがありません' : 'なし'}</li>`}</ul>
+    <div class="row">
+      <button data-pick>フォルダを選ぶ…</button>
+      <input placeholder="またはフォルダの場所を貼り付け">
+      <button data-add>追加</button>
+    </div>`;
+  const add = p => {
+    p = (p || '').trim().replace(/^"(.*)"$/, '$1');
+    if (p && !list.includes(p)) list.push(p);
+    renderFolderBox(box);
+  };
+  box.onclick = async e => {
+    const rm = e.target.closest('[data-rm]');
+    if (rm) { list.splice(+rm.dataset.rm, 1); renderFolderBox(box); }
+    if (e.target.closest('[data-add]')) add($('input', box).value);
+    if (e.target.closest('[data-pick]')) {
+      try { add((await api('/api/pick-folder', {})).path); } catch (err) { toast(err.message, true); }
+    }
+  };
+  $('input', box).onkeydown = e => { if (e.key === 'Enter') add(e.target.value); };
+}
+$('#btnSettings').onclick = openSettings;
+$('#btnSettingsSave').onclick = async () => {
+  try {
+    const r = await api('/api/settings', {
+      folders: SET.folders, exclude_dirs: SET.exclude_dirs,
+      exclude_patterns: $('#patternInput').value.split('\n').map(s => s.trim()).filter(Boolean),
+    });
+    SET.folders = r.folders;
+    $('#settings').close();
+    S.wasScanning = true;
+    pollStatus();
+  } catch (e) { toast(e.message, true); }
+};
+$('#btnRescan').onclick = async () => {
+  await api('/api/scan', {});
+  $('#settings').close();
+  S.wasScanning = true;
+  pollStatus();
+};
+
+// ---------- 整理 ----------
+
+// 設定の「整理」：道具の一覧（件数つき）。選ぶと設定を閉じて、曲の一覧の画面で開く
+const ORG_NOTES = {
+  cleanup: '空のフォルダ・0 バイトのファイル・読めなかったファイルを、ごみ箱へ',
+  dupes: '同じ曲が 2 つ以上入っていないか',
+  variants: '大文字・小文字や全角・半角だけ違う、アーティスト名などをそろえる',
+  nocover: 'ジャケット画像のないアルバム',
+  untagged: '曲名・アーティスト・アルバムが空の曲',
+  rename: 'タグに合わせて、フォルダとファイルの名前を付け直す',
+  backup: 'ライブラリを別のドライブなどへコピーしておく',
+};
+async function renderOrgCards() {
+  const box = $('#orgCards');
+  if (!ORG.problems) box.innerHTML = '<div class="muted">調べています…</div>';
+  await loadOrganize();
+  const counts = { cleanup: (ORG.problems || []).length, dupes: findDupes().length, variants: findVariants().length,
+    nocover: noCoverAlbums().length, untagged: S.tracks.filter(isUntagged).length };
+  box.innerHTML = ORG_TABS.map(([k, l]) => `<button class="org-card" data-org="${k}">
+    <b>${l}${counts[k] != null ? `<span class="cnt${counts[k] ? ' warn' : ''}">${counts[k]}</span>` : ''}</b>
+    <span class="muted">${ORG_NOTES[k] || ''}</span></button>`).join('');
+  box.onclick = e => {
+    const b = e.target.closest('[data-org]');
+    if (!b) return;
+    $('#settings').close();
+    ORG.tab = b.dataset.org;
+    navigate('organize', b.dataset.org);
+  };
+}
+const ORG_TABS = [
+  ['cleanup', '片付け'], ['dupes', '重複かも'], ['variants', '表記ゆれ'],
+  ['nocover', 'ジャケットなし'], ['untagged', 'タグが足りない'], ['rename', 'ファイル名の整理'], ['backup', 'バックアップ'],
+];
+const CLEAN_KINDS = [
+  ['empty_dir', '空のフォルダ', '中に何も入っていません', true],
+  ['empty_file', '0 バイトのファイル', '中身がありません', true],
+  ['broken', '読めなかったファイル', '壊れているか、対応していない作りです。確かめてから選んでください', false],
+];
+const VARIANT_FIELDS = [['albumartist', 'アルバムアーティスト'], ['artist', 'アーティスト'], ['album', 'アルバム'], ['genre', 'ジャンル']];
+const LOSSLESS = new Set(['flac', 'wav']);
+const ORG = { tab: 'cleanup', problems: [], autoClean: false, rename: null, pattern: null, presets: {}, roots: [] };
+const normKey = s => normStr(s).replace(/[\s\p{P}\p{S}]+/gu, '');
+const ignoredVariants = new Set(JSON.parse(localStorage.getItem('mp.ignoreVariants') || '[]'));
+
+function updateCleanup(n) {
+  cleanupN = n || 0;
+  updateOrgBadge();
+}
+
+function findDupes() {
+  const m = new Map();
+  for (const t of S.tracks) {
+    if (!t.title) continue;
+    const k = normKey(t.title) + '\u0000' + normKey(tArtist(t));
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(t);
+  }
+  const groups = [];
+  for (const list of m.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => (a.duration || 0) - (b.duration || 0));
+    let cur = [list[0]];
+    for (const t of list.slice(1)) {
+      // 長さが 3 秒以内なら同じ曲とみなす（ライブ版・別バージョンは分かれる）
+      if (Math.abs((t.duration || 0) - (cur[cur.length - 1].duration || 0)) <= 3) cur.push(t);
+      else { if (cur.length > 1) groups.push(cur); cur = [t]; }
+    }
+    if (cur.length > 1) groups.push(cur);
+  }
+  return groups;
+}
+
+function bestOf(group) {
+  // 音質（FLAC・WAV）→ 大きさ → よく聴いている → 先に入っていた、の順で選ぶ
+  return group.slice().sort((a, b) => LOSSLESS.has(b.format) - LOSSLESS.has(a.format) || (b.size || 0) - (a.size || 0)
+    || (b.play_count || 0) - (a.play_count || 0) || (a.added || 0) - (b.added || 0) || a.id - b.id)[0];
+}
+
+function findVariants() {
+  const out = [];
+  for (const [field, label] of VARIANT_FIELDS) {
+    const m = new Map();
+    for (const t of S.tracks) {
+      const v = t[field];
+      const k = v && normKey(v);
+      if (!k) continue;
+      if (!m.has(k)) m.set(k, new Map());
+      const g = m.get(k);
+      if (!g.has(v)) g.set(v, []);
+      g.get(v).push(t.id);
+    }
+    for (const [k, g] of m) {
+      if (g.size < 2 || ignoredVariants.has(field + ':' + k)) continue;
+      out.push({ field, label, key: k, values: [...g].map(([v, ids]) => ({ v, ids })).sort((a, b) => b.ids.length - a.ids.length) });
+    }
+  }
+  return out;
+}
+
+const noCoverAlbums = () => groupAlbums(S.tracks).filter(a => !a.art);
+
+async function loadOrganize() {
+  try {
+    const [c, o, s, b] = await Promise.all([api('/api/cleanup'), api('/api/organize'), api('/api/settings'), api('/api/backup')]);
+    ORG.undo = o.undo;
+    ORG.copyDest = ORG.copyDest || o.copy_dest;
+    ORG.backup = { ...b, ...(ORG.backup?.dest ? { dest: ORG.backup.dest, mirror: ORG.backup.mirror } : {}), last: b.last };
+    ORG.problems = c.problems;
+    ORG.autoClean = c.auto_clean;
+    ORG.presets = o.presets;
+    ORG.pattern = ORG.pattern || o.pattern;
+    ORG.opts = ORG.opts || o.opts;
+    ORG.detected = o.detected;
+    ORG.optsSaved = o.saved;
+    ORG.roots = s.folders;
+    updateCleanup(ORG.problems.length);
+  } catch (e) { toast(e.message, true); }
+}
+
+function showOrganize(c) {
+  $('#viewTitle').textContent = '整理';
+  if (S.arg && ORG_TABS.some(([k]) => k === S.arg)) ORG.tab = S.arg;
+  const counts = {
+    cleanup: ORG.problems.length, dupes: findDupes().length, variants: findVariants().length,
+    nocover: noCoverAlbums().length, untagged: S.tracks.filter(isUntagged).length,
+    rename: ORG.rename ? ORG.rename.items.length : null,
+  };
+  c.innerHTML = `<div class="org">
+    <div class="org-tabs">${ORG_TABS.map(([k, l]) => `<button data-o="${k}" class="${k === ORG.tab ? 'on' : ''}">${l}${counts[k] != null ? `<span class="cnt${counts[k] ? ' warn' : ''}">${counts[k]}</span>` : ''}</button>`).join('')}</div>
+    <div class="org-body" id="orgBody"></div></div>`;
+  $('.org-tabs', c).onclick = e => {
+    const b = e.target.closest('[data-o]');
+    if (!b || b.dataset.o === ORG.tab) return;
+    ORG.tab = b.dataset.o;
+    S.arg = ORG.tab;
+    S.sel.clear(); S.selAlb.clear();
+    render();
+  };
+  const body = $('#orgBody');
+  ({ cleanup: orgCleanup, dupes: orgDupes, variants: orgVariants, nocover: orgNoCover, untagged: orgUntagged, rename: orgRename, backup: orgBackup })[ORG.tab](body);
+}
+
+function orgCleanup(body) {
+  S.mode = 'org';
+  const ps = ORG.problems;
+  body.innerHTML = `<div class="org-pad">
+    <p class="org-lead">読み込みのときに見つけたものです。チェックしたものを<b>ごみ箱</b>へ移します（ごみ箱から元に戻せます）。</p>
+    <div class="org-actions">
+      <button class="primary" id="clRun" ${ps.length ? '' : 'disabled'}>チェックしたものをごみ箱へ</button>
+      <label class="check"><input type="checkbox" id="autoClean" ${ORG.autoClean ? 'checked' : ''}> 空のフォルダと 0 バイトのファイルは、読み込みのときに自動でごみ箱へ</label>
+    </div>
+    ${ps.length ? CLEAN_KINDS.map(([kind, title, note, checked]) => {
+      const list = ps.filter(p => p.kind === kind);
+      if (!list.length) return '';
+      return `<div class="org-group"><h4>${title}（${list.length}） <span class="muted">${note}</span></h4>${list.map(p => `
+        <label class="org-row"><input type="checkbox" data-path="${esc(p.path)}" ${checked ? 'checked' : ''}>
+          <span class="main-col">${esc(p.path)}${p.error ? `<small>${esc(p.error)}</small>` : ''}</span></label>`).join('')}</div>`;
+    }).join('') : '<div class="empty-msg">片付けるものはありません。</div>'}</div>`;
+  $('#autoClean').onchange = e => {
+    ORG.autoClean = e.target.checked;
+    api('/api/cleanup', { paths: [], auto_clean: e.target.checked })
+      .then(() => toast(e.target.checked ? '次から自動でごみ箱へ移します' : '自動で片付けるのをやめました'))
+      .catch(err => toast(err.message, true));
+  };
+  $('#clRun').onclick = async () => {
+    const paths = $$('#orgBody input[data-path]:checked').map(i => i.dataset.path);
+    if (!paths.length) { toast('チェックしたものがありません'); return; }
+    if (!(await ask(`${paths.length}件をごみ箱へ移しますか？（ごみ箱から元に戻せます）`, 'ごみ箱へ移す'))) return;
+    try {
+      const r = await api('/api/cleanup', { paths });
+      ORG.problems = r.problems;
+      updateCleanup(ORG.problems.length);
+      toast(`${r.moved.length}件をごみ箱へ移しました` +
+        (r.skipped.length ? `\n移さなかったもの:\n${r.skipped.map(s => `${basename(s.path)}（${s.reason}）`).join('\n')}` : ''), !!r.skipped.length);
+      render();
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+function orgDupes(body) {
+  S.mode = 'org';
+  const groups = findDupes();
+  body.innerHTML = `<div class="org-pad">
+    <p class="org-lead">曲名とアーティストが同じで、長さが 3 秒以内の曲です。シングルとアルバムに同じ曲が入っている場合もあるので、確かめてから選んでください。<br>
+    「残す」の印は、FLAC・WAV を先に、そのあと大きいファイルを選んでいます。▶ で聴き比べられます。</p>
+    <div class="org-actions">
+      <button id="dpPick" ${groups.length ? '' : 'disabled'}>「残す」以外を全部チェック</button>
+      <button id="dpNone" class="ghost" ${groups.length ? '' : 'disabled'}>チェックを外す</button>
+      <button class="primary" id="dpRun" ${groups.length ? '' : 'disabled'}>チェックした曲をごみ箱へ</button>
+    </div>
+    ${groups.length ? groups.map(g => {
+      const best = bestOf(g);
+      return `<div class="org-group"><h4>${esc(tTitle(g[0]))} <span class="muted">${esc(tArtist(g[0]))} · ${g.length}曲</span></h4>${g.map(t => `
+        <label class="org-row"><input type="checkbox" data-id="${t.id}" ${t.id === best.id ? 'data-best' : ''}>
+          <span class="main-col">${esc(t.album || '（アルバムなし）')}<small>${esc(t.path)}</small></span>
+          ${t.id === best.id ? '<span class="tagx">残す</span>' : ''}
+          <span class="fmt">${esc(t.format.toUpperCase())}<br>${fmtSize(t.size)} · ${fmt(t.duration)}</span>
+          <button class="ghost" data-play="${t.id}" title="聴く">▶</button></label>`).join('')}</div>`;
+    }).join('') : '<div class="empty-msg">重複していそうな曲は見つかりませんでした。</div>'}</div>`;
+  body.onclick = e => {
+    const p = e.target.closest('[data-play]');
+    if (p) { e.preventDefault(); playQueue([+p.dataset.play], 0); }
+  };
+  if (!groups.length) return;
+  $('#dpPick').onclick = () => $$('#orgBody input[data-id]').forEach(i => { i.checked = !i.hasAttribute('data-best'); });
+  $('#dpNone').onclick = () => $$('#orgBody input[data-id]').forEach(i => { i.checked = false; });
+  $('#dpRun').onclick = async () => {
+    const ids = $$('#orgBody input[data-id]:checked').map(i => +i.dataset.id);
+    if (!ids.length) { toast('チェックした曲がありません'); return; }
+    // グループの曲を全部消そうとしていないか
+    const all = groups.find(g => g.every(t => ids.includes(t.id)));
+    const warn = all ? `\n「${tTitle(all[0])}」は全部チェックされています。` : '';
+    if (!(await ask(`${ids.length}曲のファイルをごみ箱へ移しますか？${warn}（ごみ箱から元に戻せます）`, 'ごみ箱へ移す'))) return;
+    await trashTracks(ids);
+  };
+}
+
+async function trashTracks(ids) {
+  const playing = S.queue[S.qi];
+  if (ids.includes(playing)) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
+  try {
+    const r = await api('/api/trash', { ids });
+    const gone = new Set(r.removed);
+    S.tracks = S.tracks.filter(t => !gone.has(t.id));
+    gone.forEach(id => S.byId.delete(id));
+    const cur = S.queue[S.qi];
+    S.queue = S.queue.filter(id => !gone.has(id));
+    S.qi = S.queue.indexOf(cur);
+    if (gone.has(playing)) updateNow();
+    S.pls = (await api('/api/playlists')).playlists;
+    renderPlNav();
+    updateUntagged();
+    toast(`${r.removed.length}曲をごみ箱へ移しました` + (r.errors.length ? '\n' + r.errors.join('\n') : ''), !!r.errors.length);
+    render();
+  } catch (e) { toast(e.message, true); }
+}
+
+function orgVariants(body) {
+  S.mode = 'org';
+  const vs = findVariants();
+  body.innerHTML = `<div class="org-pad">
+    <p class="org-lead">大文字・小文字、全角・半角、空白や記号だけが違う名前です。使いたいほうを選んで「そろえる」と、ほかの曲のタグを書き換えます。<br>
+    わざと分けている場合は「このままでいい」で、次から出なくなります。</p>
+    ${vs.length ? vs.map((g, gi) => `<div class="org-group" data-g="${gi}">
+      <h4>${esc(g.label)} <span class="muted">${g.values.reduce((s, v) => s + v.ids.length, 0)}曲</span><span class="sp"></span>
+        <button class="primary" data-act="apply">そろえる</button><button class="ghost" data-act="ignore">このままでいい</button></h4>
+      ${g.values.map((v, vi) => `<label class="org-row"><input type="radio" name="v${gi}" value="${vi}" ${vi === 0 ? 'checked' : ''}>
+        <span class="main-col">${esc(v.v)}</span><span class="fmt">${v.ids.length}曲</span></label>`).join('')}</div>`).join('')
+      : '<div class="empty-msg">表記ゆれは見つかりませんでした。</div>'}</div>`;
+  body.onclick = async e => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    e.preventDefault();
+    const g = vs[+b.closest('[data-g]').dataset.g];
+    if (b.dataset.act === 'ignore') {
+      ignoredVariants.add(g.field + ':' + g.key);
+      localStorage.setItem('mp.ignoreVariants', JSON.stringify([...ignoredVariants]));
+      render();
+      return;
+    }
+    const pick = g.values[+$(`input[name="v${b.closest('[data-g]').dataset.g}"]:checked`).value];
+    const ids = g.values.filter(v => v !== pick).flatMap(v => v.ids);
+    if (!(await ask(`${ids.length}曲の${g.label}を「${pick.v}」にそろえますか？（ファイルのタグを書き換えます）`, 'そろえる'))) return;
+    await withAudioReleased(ids, async () => {
+      try {
+        const r = await api('/api/tags', { ids, fields: { [g.field]: pick.v } });
+        replaceTracks(r.tracks);
+        toast(`${r.tracks.length}曲をそろえました` + (r.errors.length ? '\n' + r.errors.join('\n') : ''), !!r.errors.length);
+      } catch (err) { toast(err.message, true); }
+    });
+    render();
+  };
+}
+
+async function withAudioReleased(ids, fn) {
+  // 再生中のファイルはつかまれていて書き換え・移動ができないので、いったん手放す
+  const pid = S.queue[S.qi];
+  const hit = pid !== undefined && audio.src && ids.includes(pid);
+  const pos = audio.currentTime, paused = audio.paused;
+  if (hit) {
+    audio.pause(); audio.removeAttribute('src'); audio.load();
+    await new Promise(r => setTimeout(r, 300));
+  }
+  try { return await fn(); } finally {
+    if (hit && S.byId.has(pid)) playCurrent(!paused, pos);
+  }
+}
+
+function orgNoCover(body) {
+  const albums = noCoverAlbums();
+  const keys = new Set(albums.map(a => a.key));
+  body.innerHTML = '<div class="org-pad" style="padding-bottom:0"><p class="org-lead">ジャケットがないアルバムです。アルバムを選んで「タグを編集」→「候補を探す」で、ジャケットを付けられます。</p></div>';
+  showGrid(body, S.tracks.filter(t => keys.has(albumKey(t))));
+}
+
+function orgUntagged(body) {
+  body.classList.add('fill');
+  body.innerHTML = '<div class="org-pad" style="padding-bottom:0"><p class="org-lead">タイトル・アーティスト・アルバムのどれかがない曲です。選んで「タグを編集」→「候補を探す」が早いです。</p></div>';
+  renderList(body, S.tracks.filter(t => isUntagged(t) && matches(t)).sort(byAlbumOrder).map(t => t.id), { emptyText: 'タグが足りない曲はありません。' });
+}
+
+function orgRename(body) {
+  S.mode = 'org';
+  const presetName = Object.entries(ORG.presets).find(([, v]) => v === ORG.pattern)?.[0] || 'custom';
+  const labels = { artist_album: 'アーティスト \\ アルバム \\ 01 曲名', artist_album_year: 'アーティスト \\ アルバム (年) \\ 01 曲名', artist_dash_album: 'アーティスト - アルバム \\ 01 曲名', custom: '自分で書く' };
+  const R = ORG.rename;
+  const copy = !!ORG.copyMode;
+  const rel = p => {
+    const root = [...ORG.roots, ...(copy && ORG.copyDest ? [ORG.copyDest] : [])]
+      .find(r => p.toLowerCase().startsWith(r.toLowerCase().replace(/[\\/]$/, '') + '\\'));
+    return root ? p.slice(root.replace(/[\\/]$/, '').length + 1) : p;
+  };
+  body.innerHTML = `<div class="org-pad">
+    <p class="org-lead">タグに合わせて、ファイルの名前と入っているフォルダを直します。読み込むフォルダの中で動かすだけで、外には出しません。<br>
+    動かしても<b>プレイリスト・再生回数はそのまま</b>です。曲がいなくなって空になったフォルダはごみ箱へ移します（画像などが残っていればそのまま）。</p>
+    <div class="pattern-box">
+      <select id="rnPreset">${Object.keys(labels).map(k => `<option value="${k}" ${k === presetName ? 'selected' : ''}>${labels[k]}</option>`).join('')}</select>
+      <input id="rnPattern" value="${esc(ORG.pattern || '')}" spellcheck="false">
+      <button id="rnPreview" class="primary">確かめる</button>
+    </div>
+    <div class="tokens">使える言葉：${['albumartist', 'artist', 'album', 'year', 'no', 'track', 'disc', 'title', 'genre'].map(k => `<code data-tok="{${k}}">{${k}}</code>`).join(' ')}
+      <br>{no} はトラック番号（ディスク番号の付け方は下で選ぶ）。<code>/</code> でフォルダを分けます。</div>
+    <div class="pattern-box">
+      <label class="check">ディスク番号 <select id="rnDisc">
+        ${[['always', 'いつも付ける（1-01）'], ['multi', '2 枚組以上だけ（01・2-01）'], ['never', '付けない（01）']].map(([k, l]) => `<option value="${k}" ${ORG.opts.disc === k ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+      <label class="check">使えない文字（<code>* ? : " &lt; &gt; |</code> など） <select id="rnReplace">
+        ${[['space', '空白にする'], ['fullwidth', '全角にする（＊ ？）'], ['underscore', '_ にする'], ['remove', '消す']].map(([k, l]) => `<option value="${k}" ${ORG.opts.replace === k ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+    </div>
+    <div class="tokens">${ORG.optsSaved ? '前に整理したときの付け方です。' : '今のファイル名・フォルダ名から、多いほうを選んであります。'}
+      （今の名前の付け方：ディスク番号「${{ always: 'いつも付ける', multi: '2 枚組以上だけ', never: '付けない' }[ORG.detected.disc]}」・使えない文字「${{ space: '空白', fullwidth: '全角', underscore: '_', remove: '消す' }[ORG.detected.replace]}」）</div>
+    <label class="check" style="margin-bottom:12px"><input type="checkbox" id="rnSkipUntagged" ${ORG.skipUntagged !== false ? 'checked' : ''}> タグが足りない曲は動かさない（「不明なアーティスト」などに入るのを防ぐ）</label>
+    <div class="org-group mode-box">
+      <label class="org-row"><input type="radio" name="rnMode" value="move" ${copy ? '' : 'checked'}>
+        <span class="main-col"><b>このまま名前と場所を変える</b><small>ライブラリの中で動かします。あとから「元に戻す」で前回の整理をそっくり戻せます。</small></span></label>
+      <label class="org-row"><input type="radio" name="rnMode" value="copy" ${copy ? 'checked' : ''}>
+        <span class="main-col"><b>別のフォルダへコピーしながら整理する</b><small>元のファイルには触りません。コピー先は、読み込むフォルダの外（別のドライブなど）にしてください。同じ大きさのファイルがもうあれば飛ばします。</small></span></label>
+      <div class="org-row dest-row" ${copy ? '' : 'hidden'}>コピー先 <input id="rnDest" value="${esc(ORG.copyDest || '')}" placeholder="フォルダの場所"><button id="rnDestPick">選ぶ…</button></div>
+    </div>
+    ${ORG.undo && !copy ? `<div class="undo-box">前回の整理（${new Date(ORG.undo.at * 1000).toLocaleString('ja-JP')}・${ORG.undo.count}件）<span class="sp"></span><button id="rnUndo">元に戻す</button></div>` : ''}
+    <div id="rnResult">${R ? '' : `<div class="empty-msg">「確かめる」を押すと、${copy ? 'コピーする前と後' : '動かす前と後'}を一覧で見られます。まだ何も${copy ? 'コピーしません' : '動きません'}。</div>`}</div></div>`;
+  $$('input[name=rnMode]').forEach(r => {
+    r.onchange = () => { ORG.copyMode = r.value === 'copy'; ORG.rename = null; render(); };
+  });
+  if (copy) {
+    $('#rnDest').oninput = e => { ORG.copyDest = e.target.value.trim().replace(/^"(.*)"$/, '$1'); ORG.rename = null; };
+    $('#rnDestPick').onclick = async () => {
+      const r = await api('/api/pick-folder', {}).catch(e => toast(e.message, true));
+      if (r?.path) { ORG.copyDest = r.path; ORG.rename = null; render(); }
+    };
+  }
+  if ($('#rnUndo')) {
+    $('#rnUndo').onclick = async () => {
+      if (!(await ask(`前回の整理（${ORG.undo.count}件）を元に戻しますか？ ファイルを前の名前・場所へ戻します。`, '元に戻す'))) return;
+      await withAudioReleased(S.tracks.map(t => t.id), async () => {
+        try {
+          const r = await api('/api/organize/undo', {});
+          replaceTracks(r.tracks);
+          toast(`${r.tracks.length}件を元に戻しました` + (r.errors.length ? `\n戻さなかったもの:\n${r.errors.slice(0, 8).join('\n')}` : ''), !!r.errors.length);
+        } catch (e) { toast(e.message, true); }
+      });
+      ORG.rename = null;
+      await loadOrganize();
+      render();
+    };
+  }
+  $('#rnPreset').onchange = e => {
+    if (e.target.value !== 'custom') $('#rnPattern').value = ORG.presets[e.target.value];
+    ORG.pattern = $('#rnPattern').value;
+    ORG.rename = null;
+    render();
+  };
+  $('#rnPattern').oninput = e => { ORG.pattern = e.target.value; $('#rnPreset').value = 'custom'; };
+  $('.tokens').onclick = e => {
+    const tok = e.target.closest('[data-tok]')?.dataset.tok;
+    if (!tok) return;
+    const inp = $('#rnPattern');
+    const at = inp.selectionStart ?? inp.value.length;
+    inp.value = inp.value.slice(0, at) + tok + inp.value.slice(inp.selectionEnd ?? at);
+    ORG.pattern = inp.value;
+    $('#rnPreset').value = 'custom';
+    inp.focus();
+  };
+  $('#rnSkipUntagged').onchange = e => { ORG.skipUntagged = e.target.checked; };
+  for (const [id, key] of [['#rnDisc', 'disc'], ['#rnReplace', 'replace']]) {
+    $(id).onchange = e => { ORG.opts = { ...ORG.opts, [key]: e.target.value }; ORG.rename = null; render(); };
+  }
+  $('#rnPreview').onclick = async () => {
+    const ids = S.tracks.filter(t => !(ORG.skipUntagged !== false && isUntagged(t))).map(t => t.id);
+    if (copy && !ORG.copyDest) { toast('コピー先のフォルダを選んでください', true); return; }
+    try {
+      ORG.rename = await api(copy ? '/api/organize/copy-preview' : '/api/organize/preview',
+        { pattern: $('#rnPattern').value, ids, ...ORG.opts, ...(copy ? { dest: ORG.copyDest } : {}) });
+      ORG.rename.copy = copy;
+      ORG.pattern = ORG.rename.pattern;
+      render();
+    } catch (e) { toast(e.message, true); }
+  };
+  if (!R) return;
+  const box = $('#rnResult');
+  const short = copy && R.bytes > R.free;
+  const summary = copy
+    ? (R.items.length ? `${R.items.length}件をコピーします（${fmtSize(R.bytes)}・コピー先の空き ${fmtSize(R.free)}）` : 'コピーするものはありません')
+      + (R.skipped ? `・コピー済みで飛ばす ${R.skipped}件` : '') + (R.images?.length ? `・ジャケット画像 ${R.images.length}枚も` : '')
+    : (R.items.length ? `${R.items.length}件を動かします` : '動かすものはありません（もう整っています）');
+  box.innerHTML = `
+    <div class="org-actions">
+      <span class="${short ? 'warn-text' : 'muted'}">${summary}${short ? '（空きが足りません）' : ''}</span>
+      ${R.items.length ? `<button class="primary" id="rnApply" ${short ? 'disabled' : ''}>${copy ? 'チェックしたものをコピー' : 'チェックしたものを動かす'}</button><button class="ghost" id="rnAll">全部チェック</button><button class="ghost" id="rnNone">チェックを外す</button>` : ''}
+    </div>
+    ${R.errors.length ? `<div class="org-group"><h4>作れなかったもの（${R.errors.length}）</h4>${R.errors.map(e => `<div class="org-row"><span class="main-col">${esc(rel(e.from))}<small>${esc(e.error)}</small></span></div>`).join('')}</div>` : ''}
+    ${R.items.length ? `<div class="org-group">${R.items.slice(0, 2000).map(it => `
+      <label class="org-row"><input type="checkbox" data-id="${it.id}" checked>
+        <span class="main-col"><span class="old">${esc(rel(it.from))}</span><br><span class="arrow">→</span> ${esc(rel(it.to))}</span></label>`).join('')}</div>
+      ${R.items.length > 2000 ? `<p class="muted">ほか ${R.items.length - 2000}件（一覧には出していませんが、「全部チェック」のまま動かすと含まれます）</p>` : ''}` : ''}`;
+  if (!R.items.length) return;
+  $('#rnAll').onclick = () => $$('#rnResult input[data-id]').forEach(i => { i.checked = true; });
+  $('#rnNone').onclick = () => $$('#rnResult input[data-id]').forEach(i => { i.checked = false; });
+  $('#rnApply').onclick = async () => {
+    const shown = new Set(R.items.slice(0, 2000).map(it => it.id));
+    const unchecked = new Set($$('#rnResult input[data-id]:not(:checked)').map(i => +i.dataset.id));
+    const ids = R.items.map(it => it.id).filter(id => !unchecked.has(id) && (shown.has(id) || !unchecked.size));
+    if (!ids.length) { toast('チェックしたものがありません'); return; }
+    if (copy) {
+      if (!(await ask(`${ids.length}件を「${ORG.copyDest}」へコピーしますか？（元のファイルはそのまま）`, 'コピー'))) return;
+      try {
+        await api('/api/organize/copy', { pattern: ORG.pattern, ids, ...ORG.opts, dest: ORG.copyDest });
+        ORG.rename = null;
+        watchJob();
+        render();
+      } catch (e) { toast(e.message, true); }
+      return;
+    }
+    if (!(await ask(`${ids.length}件のファイルの名前と場所を変えますか？（あとで「元に戻す」ができます）`, '動かす'))) return;
+    const btn = $('#rnApply');
+    btn.disabled = true; btn.textContent = '動かしています…';
+    await withAudioReleased(ids, async () => {
+      try {
+        const r = await api('/api/organize/apply', { pattern: ORG.pattern, ids, ...ORG.opts });
+        replaceTracks(r.tracks);
+        toast(`${r.tracks.length}件を動かしました` + (r.errors.length ? `\nできなかったもの:\n${r.errors.slice(0, 8).join('\n')}` : ''), !!r.errors.length);
+      } catch (e) { toast(e.message, true); }
+    });
+    ORG.rename = null;
+    await loadOrganize();
+    render();
+  };
+}
+
+function orgBackup(body) {
+  S.mode = 'org';
+  const B = ORG.backup || {};
+  const P = ORG.bkPlan;
+  const last = B.last;
+  body.innerHTML = `<div class="org-pad">
+    <p class="org-lead">読み込むフォルダを丸ごと、別のフォルダへコピーします。2 回目からは<b>増えたもの・変わったものだけ</b>をコピーするので速く終わります。<br>
+    プレイリスト・再生回数などのデータも「_Kanade のデータ」に一緒に保存します。外付けドライブなど、<b>別のドライブ</b>がおすすめです。</p>
+    <div class="pattern-box">バックアップ先 <input id="bkDest" value="${esc(B.dest || '')}" placeholder="フォルダの場所"><button id="bkPick">選ぶ…</button>
+      <button class="primary" id="bkPreview">確かめる</button></div>
+    <label class="check"><input type="checkbox" id="bkMirror" ${B.mirror ? 'checked' : ''}> ライブラリから消えたファイルは、バックアップ先からも外す（ごみ箱へ）</label>
+    <div class="bk-last">${last ? `前回のバックアップ：${new Date(last.at * 1000).toLocaleString('ja-JP')}（${esc(last.dest)}・コピー ${last.copied}件${last.removed ? `・外した ${last.removed}件` : ''}${last.errors ? `・できなかった ${last.errors}件` : ''}）` : 'まだバックアップしていません。'}</div>
+    <div id="bkResult">${P ? '' : '<div class="empty-msg">「確かめる」を押すと、コピーするものの数と大きさが分かります。まだ何もコピーしません。</div>'}</div></div>`;
+  const save = () => { ORG.backup = { ...B, dest: $('#bkDest').value.trim().replace(/^"(.*)"$/, '$1'), mirror: $('#bkMirror').checked }; };
+  $('#bkDest').oninput = () => { save(); ORG.bkPlan = null; };
+  $('#bkMirror').onchange = () => { save(); ORG.bkPlan = null; render(); };
+  $('#bkPick').onclick = async () => {
+    const r = await api('/api/pick-folder', {}).catch(e => toast(e.message, true));
+    if (r?.path) { $('#bkDest').value = r.path; save(); ORG.bkPlan = null; render(); }
+  };
+  $('#bkPreview').onclick = async () => {
+    save();
+    if (!ORG.backup.dest) { toast('バックアップ先のフォルダを選んでください', true); return; }
+    try {
+      ORG.bkPlan = await api('/api/backup/preview', { dest: ORG.backup.dest, mirror: ORG.backup.mirror });
+      render();
+    } catch (e) { toast(e.message, true); }
+  };
+  if (!P) return;
+  const short = P.bytes > P.free;
+  $('#bkResult').innerHTML = `
+    <div class="bk-sum">
+      <span>新しい <b>${P.new}</b>件</span><span>変わった <b>${P.changed}</b>件</span>
+      <span>コピーする大きさ <b>${fmtSize(P.bytes)}</b></span><span>空き <b class="${short ? 'warn-text' : ''}">${fmtSize(P.free)}</b></span>
+      ${ORG.backup.mirror ? `<span>外す <b>${P.remove}</b>件</span>` : ''}
+    </div>
+    <div class="org-actions">
+      ${P.count || P.remove ? `<button class="primary" id="bkRun" ${short ? 'disabled' : ''}>バックアップする</button>` : '<span class="muted">もう最新です。コピーするものはありません（データだけ保存し直すなら「バックアップする」）</span><button id="bkRun">データだけ保存</button>'}
+      ${short ? '<span class="warn-text">空きが足りません</span>' : ''}
+    </div>
+    ${P.sample.length ? `<div class="org-group"><h4>コピーするもの <span class="muted">${P.count > 30 ? `（はじめの 30件）` : ''}</span></h4>${P.sample.map(s => `
+      <div class="org-row"><span class="main-col">${esc(s.src)}</span><span class="fmt">${s.reason === 'new' ? '新しい' : '変わった'}</span></div>`).join('')}</div>` : ''}
+    ${P.remove_sample.length ? `<div class="org-group"><h4>バックアップ先から外すもの（ごみ箱へ）<span class="muted">${P.remove > 30 ? '（はじめの 30件）' : ''}</span></h4>${P.remove_sample.map(p => `
+      <div class="org-row"><span class="main-col">${esc(p)}</span></div>`).join('')}</div>` : ''}`;
+  $('#bkRun').onclick = async () => {
+    if (P.remove && !(await ask(`バックアップ先の ${P.remove}件をごみ箱へ移します。よろしいですか？`, '続ける'))) return;
+    try {
+      await api('/api/backup/run', { dest: ORG.backup.dest, mirror: ORG.backup.mirror });
+      ORG.bkPlan = null;
+      watchJob();
+      render();
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+// ---------- 裏で動くコピー（バックアップ・整理しながらコピー） ----------
+
+let jobTimer = null;
+function watchJob() {
+  S.jobWatching = true;
+  pollJob();
+}
+
+async function pollJob() {
+  clearTimeout(jobTimer);
+  let j;
+  try { j = await api('/api/job'); } catch { return; }
+  const el = $('#jobStatus');
+  if (j.running) {
+    const p = j.total_bytes ? Math.round(j.bytes / j.total_bytes * 100) : (j.total ? Math.round(j.done / j.total * 100) : 0);
+    el.innerHTML = `<div class="job-box"><div class="row"><span>${esc(j.label)}中… ${p}%</span><button class="ghost" id="jobCancel">やめる</button></div>
+      <div>${j.done} / ${j.total}件・${j.kind === 'convert' ? `${fmt(j.bytes / 1000)} / ${fmt(j.total_bytes / 1000)}` : `${fmtSize(j.bytes)} / ${fmtSize(j.total_bytes)}`}</div>
+      <div class="progress"><div style="width:${p}%"></div></div></div>`;
+    $('#jobCancel').onclick = async () => {
+      if (await ask(`${j.label}をやめますか？（ここまでコピーしたものは残ります）`, 'やめる')) api('/api/job/cancel', {}).catch(() => {});
+    };
+    S.jobWatching = true;
+    jobTimer = setTimeout(pollJob, 600);
+    return;
+  }
+  el.innerHTML = '';
+  if (!S.jobWatching) return;
+  S.jobWatching = false;
+  const r = j.result || {};
+  const msg = r.cancelled ? `${j.label}をやめました（${j.done}件まで）`
+    : j.kind === 'convert' ? `${j.label}が終わりました（${(r.files || []).length}曲）`
+    : j.kind === 'import' ? `取り込みが終わりました（${r.imported || 0}曲${r.videos ? `・ミュージックビデオ ${r.videos}本` : ''}）`
+    : `${j.label}が終わりました（${j.done}件・${fmtSize(j.bytes)}${r.removed ? `・外した ${r.removed}件` : ''}）`;
+  toast(msg + (j.error_count ? `\nできなかったもの ${j.error_count}件:\n${j.errors.slice(0, 6).join('\n')}` : ''), !!j.error_count);
+  if (S.view === 'organize') { await loadOrganize(); render(); }
+  if (j.kind === 'cd' || j.kind === 'convert' || j.kind === 'import') { S.wasScanning = true; setTimeout(pollStatus, 500); if (S.view === 'cd') render(); }
+}
+
+// ---------- 再生中の曲が入っているアルバム・アーティストなどに印 ----------
+function paintPlaying() {
+  const id = S.queue[S.qi];
+  $$('.grid .card').forEach(c => {
+    const a = S.gridAlbums[+c.dataset.i];
+    c.classList.toggle('playing', !!(a && id != null && a.tracks.some(t => t.id === id)));
+  });
+  $$('.glist .gitem').forEach(b => {
+    const g = S.groupItems[+b.dataset.i];
+    b.classList.toggle('playing', !!(g && id != null && g.tracks.some(t => t.id === id)));
+  });
+}
+
+// ---------- 長い曲名は横に流す ----------
+// 入りきらないときだけ、ゆっくり左へ流して、端で少し止まってから戻る（同じ文字なら何もしない）
+function setMarquee(el, text) {
+  if (el.dataset.mq === text && el.firstElementChild) return;
+  el.dataset.mq = text;
+  el.innerHTML = `<span class="mq">${esc(text)}</span>`;
+  fitMarquee(el);
+}
+function fitMarquee(el) {
+  const span = el.firstElementChild;
+  if (!span) return;
+  span.classList.remove('run');
+  el.title = '';
+  requestAnimationFrame(() => {
+    const over = span.scrollWidth - el.clientWidth;
+    if (over <= 2) return;
+    el.title = el.dataset.mq;
+    span.style.setProperty('--mq-d', `-${over + 8}px`);
+    span.style.setProperty('--mq-t', `${Math.max(6, (over + 8) / 30 + 4)}s`);   // 1 秒に 30px くらい＋端で止まる分
+    span.classList.add('run');
+  });
+}
+window.addEventListener('resize', () => { clearTimeout(S.mqT); S.mqT = setTimeout(() => ['#nowTitle', '#nowSub'].forEach(q => fitMarquee($(q))), 200); });
+
+// ---------- スリープタイマー ----------
+
+var SLEEP = { at: 0, afterTrack: false, timer: 0, tick: 0, fading: false };   // var：起動中に pushRemote から見られても大丈夫なように
+function setSleep(min, afterTrack = false) {
+  clearTimeout(SLEEP.timer); clearInterval(SLEEP.tick);
+  Object.assign(SLEEP, { at: min ? Date.now() + min * 60000 : 0, afterTrack, fading: false });
+  if (min) SLEEP.timer = setTimeout(sleepNow, min * 60000);
+  if (min || afterTrack) SLEEP.tick = setInterval(updateSleepBtn, 15000);
+  updateSleepBtn();
+  toast(min ? `${min}分後に止めます` : afterTrack ? '今の曲が終わったら止めます' : 'スリープタイマーを取り消しました');
+}
+function updateSleepBtn() {
+  const b = $('#btnSleep');
+  const on = SLEEP.at || SLEEP.afterTrack;
+  b.classList.toggle('on', !!on);
+  $('#btnMore').classList.toggle('on', !!on);   // 「⋯」に隠れていても分かるように
+  pushRemote(true);   // ミニプレイヤーにも
+  b.title = SLEEP.at ? `スリープタイマー：あと ${Math.max(1, Math.ceil((SLEEP.at - Date.now()) / 60000))}分` : SLEEP.afterTrack ? 'スリープタイマー：今の曲が終わったら' : 'スリープタイマー';
+}
+// 10 秒かけて音を小さくしてから止める（音量のつまみは元に戻す）
+function sleepNow() {
+  clearInterval(SLEEP.tick);
+  SLEEP.at = 0; SLEEP.afterTrack = false;
+  updateSleepBtn();
+  if (!isPlaying()) return;
+  if (casting()) { doPause(); return; }
+  SLEEP.fading = true;
+  const v0 = audio.volume, t0 = Date.now();
+  const step = () => {
+    if (!SLEEP.fading) { audio.volume = v0; return; }
+    const k = (Date.now() - t0) / 10000;
+    if (k >= 1) { audio.pause(); audio.volume = v0; SLEEP.fading = false; toast('スリープタイマーで止めました'); return; }
+    audio.volume = v0 * (1 - k);
+    setTimeout(step, 100);
+  };
+  step();
+}
+function sleepMenuItems() {
+  const left = SLEEP.at ? `（あと ${Math.max(1, Math.ceil((SLEEP.at - Date.now()) / 60000))}分）` : '';
+  return [
+    ...[15, 30, 45, 60, 90, 120].map(m => ({ label: `${m}分後に止める`, fn: () => setSleep(m) })),
+    { label: '今の曲が終わったら止める', fn: () => setSleep(0, true) },
+    ...(SLEEP.at || SLEEP.afterTrack ? [{ sep: true }, { label: `取り消す${left}`, fn: () => setSleep(0) }] : []),
+  ];
+}
+$('#btnSleep').onclick = e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  showMenu(r.left - 120, r.top - 260, sleepMenuItems());
+};
+// 狭いウィンドウで隠れたボタンは「⋯」から
+$('#btnMore').onclick = e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const hidden = id => getComputedStyle($(id)).display === 'none';
+  const items = [];
+  if (hidden('#btnMini')) items.push({ label: 'ミニプレイヤー（Ctrl+M）', fn: () => openMini() });
+  if (hidden('#btnBig')) items.push({ label: '大きいジャケットで再生（F11）', fn: () => $('#btnBig').click() });
+  if (hidden('#btnLyr')) items.push({ label: `${$('#btnLyr').classList.contains('on') ? '✓ ' : ''}歌詞をバーに出す`, fn: () => $('#btnLyr').click() });
+  if (hidden('#btnSleep')) items.push({ label: `スリープタイマー${SLEEP.at || SLEEP.afterTrack ? '（オン）' : ''}`, sub: sleepMenuItems() });
+  showMenu(r.left - 150, r.top - 36 * items.length - 16, items);
+};
+// 曲の終わり：「今の曲が終わったら」なら次へ進まずに止める（audio の ended から呼ぶ）
+function sleepAfterTrack() {
+  if (!SLEEP.afterTrack) return false;
+  SLEEP.afterTrack = false; clearInterval(SLEEP.tick); updateSleepBtn();
+  setPlayingUI(false);
+  toast('スリープタイマーで止めました');
+  return true;
+}
+// 手で再生を始めたら、音を小さくしている途中でもやめる
+audio.addEventListener('play', () => { if (SLEEP.fading) SLEEP.fading = false; });
+
+// ---------- ミュージックビデオ ----------
+
+S.videos = []; S.videoByTrack = new Map(); S.videosByTrack = new Map();
+async function loadVideos(fresh = false) {
+  try {
+    const r = await api('/api/videos' + (fresh ? '?fresh=1' : ''));
+    S.videos = r.videos;
+    // 曲 → MV（いくつかあれば、いちばんの MV を先に。あとは名前順）
+    S.videosByTrack = new Map();
+    for (const v of r.videos) if (v.track_id) (S.videosByTrack.get(v.track_id) || S.videosByTrack.set(v.track_id, []).get(v.track_id)).push(v);
+    for (const l of S.videosByTrack.values()) l.sort((a, b) => (b.primary - a.primary) || collator.compare(vLabel(a), vLabel(b)));
+    S.videoByTrack = new Map([...S.videosByTrack].map(([k, l]) => [k, l[0]]));
+    if (S.view === 'videos') render();
+    if (S.view === 'nowplaying') render();
+  } catch { /* なくても困らない */ }
+}
+// MV のアーティスト：タグ → 結び付いた曲
+function vArtist(v) { const t = S.byId.get(v.track_id); return v.tags?.artist || (t ? tArtist(t) : ''); }
+function vSection(v, by) {
+  const t = S.byId.get(v.track_id);
+  if (by === 'artist') return vArtist(v) || 'アーティスト不明';
+  if (by === 'song') return t ? initialOf(tTitle(t)) : '曲と結び付いていない';
+  if (by === 'added') { const d = new Date(v.mtime * 1000); return `${d.getFullYear()}年${d.getMonth() + 1}月`; }
+  return initialOf(vLabel(v));
+}
+const VSORT_FN = {
+  name: (a, b) => collator.compare(vLabel(a), vLabel(b)),
+  artist: (a, b) => (!vArtist(a) - !vArtist(b)) || collator.compare(vArtist(a), vArtist(b)) || collator.compare(vLabel(a), vLabel(b)),
+  song: (a, b) => { const ta = S.byId.get(a.track_id), tb = S.byId.get(b.track_id);
+    return (!ta - !tb) || (ta && tb ? collator.compare(tTitle(ta), tTitle(tb)) : 0) || collator.compare(vLabel(a), vLabel(b)); },
+  added: (a, b) => b.mtime - a.mtime,
+  size: (a, b) => b.size - a.size,
+};
+function showVideos(c) {
+  $('#viewTitle').textContent = 'ミュージックビデオ';
+  let list = S.videos.filter(v => !S.search || normStr(v.name + ' ' + vLabel(v) + ' ' + vArtist(v) + ' ' + (S.byId.get(v.track_id) ? tTitle(S.byId.get(v.track_id)) : '')).includes(normStr(S.search)));
+  if (VSORT.show === 'linked') list = list.filter(v => S.byId.get(v.track_id));
+  if (VSORT.show === 'unlinked') list = list.filter(v => !S.byId.get(v.track_id));
+  list.sort(VSORT_FN[VSORT.by] || VSORT_FN.name);
+  if (VSORT.rev) list.reverse();
+  S.vlist = list;
+  if (!list.length) { c.innerHTML = `<div class="empty-msg">${S.videos.length ? (VSORT.show !== 'all' ? `「${VSHOW_LABEL[VSORT.show]}」で見つかりませんでした（下の「${VSORT_LABEL[VSORT.by]} ▾」で切り替え）。` : '見つかりませんでした。') : '読み込むフォルダの中に動画（MP4・WebM など）がありません。<br><span class="muted">曲と同じフォルダに「曲と同じ名前.mp4」で置くと、その曲の MV になります。</span>'}</div>`; return; }
+  const cand = v => (v.candidates || []).map(x => S.byId.get(x.track_id)).filter(Boolean);
+  // 区切りは数が多いときだけ（少ないと見出しばかりになる）
+  const seps = VSORT.sep && sepUseful(VSORT.by) && list.length >= 12;
+  let lastSec = null;
+  const playing = S.queue[S.qi];
+  c.innerHTML = `<div class="vgrid">${list.map((v, i) => {
+    const t = S.byId.get(v.track_id);
+    let head = '';
+    if (seps) { const s = vSection(v, VSORT.by); if (s !== lastSec) { lastSec = s; head = `<div class="gsep">${esc(s)}</div>`; } }
+    const thumb = v.tags?.has_cover ? `<img src="/video-cover/${v.id}?m=${v.mtime}" alt="">` : `<video muted preload="none" data-src="/video/${v.id}#t=20"></video>`;
+    const isNow = t && t.id === playing;
+    return `${head}<div class="vcard${isNow ? ' vplaying' : ''}" data-v="${v.id}" data-i="${i}" title="${esc(v.path)}">
+      <div class="vthumb">${thumb}<span class="vplay">▶</span>
+        ${isNow ? '<span class="vbadge">再生中の曲</span>' : ''}
+        ${t ? `<button class="vsong" data-song="${t.id}" title="この曲を曲の一覧で表示"><img src="/thumb/${t.id}" alt="" loading="lazy"><span>${esc(tTitle(t))}</span></button>` : ''}
+      </div>
+      <div class="vmeta"><div class="name">${esc(vLabel(v))}</div>
+        <div class="sub">${esc(vArtist(v) || basename(v.folder))}<span class="vsize">${fmtSize(v.size)}</span></div></div>
+    </div>`;
+  }).join('')}</div>`;  const grid = c.firstElementChild;
+  // 見えたところだけ動画の頭を読む（サムネイル代わり）
+  const io = new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) { const vd = e.target; if (!vd.src) { vd.preload = 'metadata'; vd.src = vd.dataset.src; } io.unobserve(vd); }
+  }), { root: c });
+  grid.querySelectorAll('video[data-src]').forEach(v => io.observe(v));
+  const setLink = async (v, track_id, msg) => {
+    try { await api('/api/videos/link', { id: v.id, track_id }); toast(msg); await loadVideos(true); } catch (er) { toast(er.message, true); }
+  };
+  grid.onclick = e => {
+    const card = e.target.closest('.vcard');
+    if (!card) return;
+    const song = e.target.closest('.vsong[data-song]');
+    if (song) { revealInSongs(+song.dataset.song); return; }
+    openVideo(card.dataset.v);
+  };
+  grid.oncontextmenu = e => {
+    const card = e.target.closest('.vcard');
+    if (!card) return;
+    e.preventDefault();
+    const v = S.videos.find(x => x.id === card.dataset.v);
+    showMenu(e.clientX, e.clientY, [
+      { label: '再生', fn: () => openVideo(v.id) },
+      ...(S.byId.get(v.track_id) ? [{ label: '曲として再生', fn: () => playQueue([v.track_id], 0) },
+        ...((S.videosByTrack.get(v.track_id) || []).length > 1 ? [{ label: v.primary ? '✓ この曲のいちばんの MV' : 'この曲のいちばんの MV にする', disabled: v.primary,
+          fn: async () => { try { await api('/api/videos/primary', { track_id: v.track_id, id: v.id }); toast('いちばんの MV にしました'); await loadVideos(true); } catch (er) { toast(er.message, true); } } }] : []),
+        { label: '曲の一覧で表示', fn: () => revealInSongs(v.track_id) },
+        { label: 'アルバムを開く', fn: () => navigate('album', albumKey(S.byId.get(v.track_id))) }] : []),
+      { sep: true },
+      ...(cand(v).filter(x => x.id !== v.track_id).length ? [{ label: v.track_id ? 'ほかの曲と結び付ける' : '曲と結び付ける', sub: cand(v).filter(x => x.id !== v.track_id).map(x =>
+        ({ label: `${tTitle(x)} — ${tArtist(x)}`, fn: () => setLink(v, x.id, `「${tTitle(x)}」の MV にしました`) })) }] : []),
+      ...(v.track_id ? [{ label: '曲との結び付けを外す', fn: () => setLink(v, 0, '結び付けを外しました') }] : []),
+      ...(v.manual ? [{ label: '結び付けを自動に戻す', fn: () => setLink(v, null, '自動に戻しました') }] : []),
+      { sep: true },
+      { label: v.taggable ? 'タグを編集…' : 'タグを編集（この形式は書けません）', fn: () => editVideoTags(v), disabled: !v.taggable },
+      { label: 'エクスプローラーで表示', fn: () => api(`/api/reveal-video/${v.id}`, {}).catch(er => toast(er.message, true)) },
+    ]);
+  };
+}
+function openVideo(id) {
+  const v = S.videos.find(x => x.id === id);
+  if (!v) return;
+  if (isPlaying()) doPause();   // 曲は止める（動画の音と重ならないように）
+  const t = S.byId.get(v.track_id);
+  $('#videoTitle').textContent = v.tags?.title || (t ? tTitle(t) : v.name);
+  $('#videoSub').textContent = ' ' + (v.tags?.artist || (t ? tArtist(t) : basename(v.folder)));
+  $('#videoSong').hidden = !t;
+  $('#videoSong').onclick = () => { closeVideo(); playQueue([t.id], 0); };
+  const el = $('#videoEl');
+  el.src = `/video/${v.id}`;
+  el.volume = Math.pow(+$('#volume').value / 100, 2);
+  if (PB.sinkId && el.setSinkId) el.setSinkId(PB.sinkId).catch(() => {});
+  $('#videoView').hidden = false;
+  el.play().catch(() => {});
+}
+function closeVideo() {
+  const el = $('#videoEl');
+  el.pause(); el.removeAttribute('src'); el.load();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  $('#videoView').hidden = true;
+}
+$('#videoClose').onclick = closeVideo;
+
+// ミュージックビデオのタグ（MP4・M4V・MOV）。表示はタグがあればタグ、なければファイル名
+function vLabel(v) { return v.tags?.title || v.name; }
+// 曲の右クリック：MV が 1本ならそのまま、いくつかあれば選ぶ
+function mvMenu(id) {
+  const l = S.videosByTrack?.get(id) || [];
+  if (!l.length) return [];
+  if (l.length === 1) return [{ label: 'ミュージックビデオを見る', fn: () => openVideo(l[0].id) }];
+  return [{ label: `ミュージックビデオを見る（${l.length}本）`, sub: l.map(v => ({ label: (v.primary ? '★ ' : '') + vLabel(v), fn: () => openVideo(v.id) })) }];
+}
+let VT = null;
+function editVideoTags(v) {
+  const t = S.byId.get(v.track_id) || S.byId.get(v.candidates?.[0]?.track_id);
+  VT = { v, cover: undefined };
+  const dlg = $('#vtagDlg');
+  $('#vtagFile').textContent = v.path;
+  $$('#vtagDlg [data-f]').forEach(i => { i.value = v.tags?.[i.dataset.f] || ''; });
+  const showCover = src => { $('#vtagCover').innerHTML = src ? `<img src="${src}" alt="">` : '<span class="muted">ジャケットなし</span>'; };
+  showCover(v.tags?.has_cover ? `/video-cover/${v.id}?m=${v.mtime}` : '');
+  VT.showCover = showCover;
+  // 曲のタグを写す（結び付いている曲か、いちばん似ている候補）
+  $('#vtagFromRow').innerHTML = t ? `<button class="ghost small" id="vtagFrom">「${esc(tTitle(t))} — ${esc(tArtist(t))}」のタグを写す</button>` : '';
+  if (t) $('#vtagFrom').onclick = async () => {
+    const set = (k, val) => { const el = $(`#vtagDlg [data-f="${k}"]`); if (el && val) el.value = val; };
+    set('title', t.title); set('artist', t.artist); set('album', t.album); set('albumartist', t.albumartist);
+    set('year', t.year ? String(t.year).slice(0, 4) : ''); set('genre', t.genre);
+    // ジャケット：曲の画像（埋め込み・フォルダの画像）を読んでそのまま入れる
+    try {
+      const r = await fetch(`/cover/${t.id}`);
+      if (r.ok && /image\/(jpeg|png)/.test(r.headers.get('content-type') || '')) { const b = await r.blob(); VT.cover = { data: await readAsBase64(b) }; showCover(URL.createObjectURL(b)); }
+    } catch { /* 画像なし */ }
+  };
+  dlg.showModal();
+}
+$('#vtagPick').onclick = () => $('#vtagFileInput').click();
+$('#vtagFileInput').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  VT.cover = { data: await readAsBase64(f) };
+  VT.showCover(URL.createObjectURL(f));
+};
+$('#vtagNoCover').onclick = () => { VT.cover = 'remove'; VT.showCover(''); };
+$('#vtagCancel').onclick = () => $('#vtagDlg').close();
+$('#vtagSave').onclick = async () => {
+  const fields = {};
+  $$('#vtagDlg [data-f]').forEach(i => { fields[i.dataset.f] = i.value.trim(); });
+  const btn = $('#vtagSave');
+  btn.disabled = true;
+  try {
+    if (!$('#videoView').hidden) closeVideo();   // 開いたままだと書き込めない
+    const r = await api(`/api/videos/${VT.v.id}/tags`, { fields, ...(VT.cover !== undefined ? { cover: VT.cover } : {}) });
+    $('#vtagDlg').close();
+    toast(r.moved ? `タグを保存して、ファイル名も付け直しました
+${r.moved}` : 'タグを保存しました');
+    await loadVideos(true);
+  } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
+};
+$('#videoFull').onclick = () => { const el = $('#videoEl'); document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen().catch(() => {}); };
+$('#videoEl').addEventListener('error', () => {
+  if ($('#videoView').hidden) return;
+  toast('この動画は再生できませんでした（MKV などは、中の形式によっては再生できません）', true);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#videoView').hidden && !document.fullscreenElement) closeVideo(); });
+loadVideos();
+
+// ---------- CD の取り込み ----------
+
+const CD = { drives: [], drive: '', disc_id: null, meta: null, candidates: [], pick: 0, looked: null, dest: '', verify: false, sel: null, busy: false, lookErr: '' };
+let cdTimer = 0;
+async function pollCd(force = false) {
+  clearTimeout(cdTimer);
+  let r;
+  try { r = await api('/api/cd'); } catch { cdTimer = setTimeout(pollCd, 15000); return; }
+  CD.drives = r.drives;
+  if (!CD.dest) CD.dest = r.dest || '';
+  CD.verify = CD.verify || r.verify;
+  $('#navCd').hidden = !r.drives.length;
+  const d = r.drives.find(x => x.drive === CD.drive) || r.drives.find(x => x.disc) || r.drives[0];
+  const changed = (d?.drive !== CD.drive) || (d?.disc_id || null) !== CD.disc_id;
+  if (d) CD.drive = d.drive;
+  CD.cur = d || null;
+  $('#cdBadge').textContent = d?.disc ? '●' : '';
+  if (changed) {
+    CD.disc_id = d?.disc_id || null;
+    CD.meta = null; CD.candidates = []; CD.pick = 0; CD.looked = null; CD.sel = null; CD.lookErr = '';
+    if (d?.disc) CD.meta = blankCdMeta(d);
+  }
+  if (S.view === 'cd' && (changed || force)) render();
+  // CD の画面を開いているときはこまめに、ほかは時々
+  cdTimer = setTimeout(pollCd, S.view === 'cd' ? 3000 : 15000);
+}
+function blankCdMeta(d) {
+  const audio = d.toc.tracks.filter(t => t.audio);
+  return { album: d.label && !/^audio ?cd$/i.test(d.label) ? d.label : '', albumartist: '', year: '', genre: '', disc: 1, disctotal: 1,
+    release_id: '', tracks: audio.map(t => ({ num: t.num, title: '', artist: '' })) };
+}
+function applyCandidate(i) {
+  const c = CD.candidates[i];
+  if (!c) return;
+  CD.pick = i;
+  const audio = CD.cur.toc.tracks.filter(t => t.audio);
+  const byNum = new Map(c.tracks.map(t => [t.num, t]));
+  CD.meta = { album: c.album, albumartist: c.albumartist, year: c.year, genre: CD.meta?.genre || '', disc: c.disc, disctotal: c.disctotal,
+    release_id: c.release_id, label: c.label, catalog: c.catalog, barcode: c.barcode, cover_url: c.cover_front ? c.cover_url : '', thumb: c.cover_front ? c.thumb : '',
+    tracks: audio.map(t => ({ num: t.num, title: byNum.get(t.num)?.title || '', artist: byNum.get(t.num)?.artist || c.albumartist,
+      mb_track: byNum.get(t.num)?.mb_track || '', mb_recording: byNum.get(t.num)?.mb_recording || '' })) };
+}
+async function lookupCd() {
+  if (!CD.cur?.disc || CD.busy) return;
+  CD.busy = true; CD.lookErr = '';
+  render();
+  try {
+    const r = await api('/api/cd/lookup', { drive: CD.drive });
+    CD.candidates = r.candidates;
+    CD.looked = CD.disc_id;
+    if (r.candidates.length) applyCandidate(0);
+  } catch (e) { CD.lookErr = e.message; }
+  CD.busy = false;
+  if (S.view === 'cd') render();
+}
+
+function showCd(c) {
+  $('#viewTitle').textContent = 'CD の取り込み';
+  clearTimeout(cdTimer); cdTimer = setTimeout(pollCd, 3000);   // 開いているあいだは、CD の出し入れをこまめに見る
+  const d = CD.cur;
+  if (!CD.drives.length) { c.innerHTML = '<div class="empty-msg">CD ドライブが見つかりません。</div>'; return; }
+  const driveSel = CD.drives.length > 1
+    ? `<select id="cdDrive">${CD.drives.map(x => `<option value="${x.drive}"${x.drive === CD.drive ? ' selected' : ''}>${x.drive}${x.disc ? '（CD あり）' : ''}</option>`).join('')}</select>` : `<b>${esc(CD.drive)}</b>`;
+  if (!d?.disc) {
+    c.innerHTML = `<div class="cd-view"><div class="row">ドライブ ${driveSel}<span class="sp" style="flex:1"></span><button id="cdEject" class="ghost">取り出す・入れる</button></div>
+      <div class="empty-msg">音楽 CD を入れてください。<br><span class="muted">入れると自動で読み込みます。</span>${d?.error ? `<br><span class="muted">${esc(d.error)}</span>` : ''}</div></div>`;
+    bindCd(c);
+    return;
+  }
+  // 初めて開いたら MusicBrainz で調べる（ディスク ID を送る）
+  if (CD.looked !== CD.disc_id && !CD.busy) setTimeout(lookupCd);
+  const audio = d.toc.tracks.filter(t => t.audio);
+  const m = CD.meta;
+  if (!CD.sel) CD.sel = new Set(audio.map(t => t.num));
+  const job = S.cdJob;
+  const total = sum(audio, t => t.seconds);
+  const cand = CD.candidates.length > 1
+    ? `<select id="cdCand">${CD.candidates.map((x, i) => `<option value="${i}"${i === CD.pick ? ' selected' : ''}>${esc(x.album)} / ${esc(x.albumartist)}${x.year ? `（${x.year}${x.country ? '・' + x.country : ''}）` : ''}${x.catalog ? ' ' + esc(x.catalog) : ''}</option>`).join('')}</select>` : '';
+  const status = CD.busy ? '<span class="muted">MusicBrainz で調べています…</span>'
+    : CD.lookErr ? `<span class="err-text">${esc(CD.lookErr)}</span>`
+    : CD.looked === CD.disc_id ? (CD.candidates.length ? `<span class="muted">MusicBrainz で ${CD.candidates.length}件 見つかりました${CD.candidates[CD.pick]?.by === 'toc' ? '（目次が近いもの。確かめてください）' : ''}</span>` : '<span class="muted">MusicBrainz に見つかりませんでした。曲名を入れてください。</span>') : '';
+  c.innerHTML = `<div class="cd-view">
+    <div class="row">ドライブ ${driveSel}<span class="muted">${audio.length}曲 · ${fmt(total)}${d.toc.tracks.length > audio.length ? ' · データトラックあり' : ''}</span>
+      <span class="sp" style="flex:1"></span><button id="cdLookup" class="ghost"${CD.busy ? ' disabled' : ''}>MusicBrainz で調べ直す</button><button id="cdEject" class="ghost">取り出す</button></div>
+    <div class="row">${status}${cand}</div>
+    <div class="cd-head">
+      <div class="cd-art">${m.thumb ? `<img src="${esc(m.thumb)}" alt="" referrerpolicy="no-referrer">` : '♪'}</div>
+      <div class="cd-fields">
+        <label class="field">アルバム<input data-m="album" value="${esc(m.album)}"></label>
+        <label class="field">アルバムアーティスト<input data-m="albumartist" value="${esc(m.albumartist)}"></label>
+        <div class="row" style="margin:0">
+          <label class="field" style="width:90px">年<input data-m="year" value="${esc(m.year)}"></label>
+          <label class="field" style="flex:1">ジャンル<input data-m="genre" value="${esc(m.genre)}"></label>
+          <label class="field" style="width:110px">ディスク<span class="row" style="margin:0;gap:4px"><input data-m="disc" type="number" min="1" value="${m.disc}" style="width:48px">/<input data-m="disctotal" type="number" min="1" value="${m.disctotal}" style="width:48px"></span></label>
+        </div>
+      </div>
+    </div>
+    <table class="cd-tracks"><thead><tr><th><input type="checkbox" id="cdAll"${CD.sel.size === audio.length ? ' checked' : ''}></th><th>#</th><th>曲名</th><th>アーティスト</th><th class="r">時間</th></tr></thead><tbody>
+      ${audio.map((t, i) => { const mt = m.tracks[i] || {}; return `<tr><td><input type="checkbox" data-sel="${t.num}"${CD.sel.has(t.num) ? ' checked' : ''}></td><td class="r">${t.num}</td>
+        <td><input data-t="${i}" data-k="title" value="${esc(mt.title || '')}" placeholder="Track ${String(t.num).padStart(2, '0')}"></td>
+        <td><input data-t="${i}" data-k="artist" value="${esc(mt.artist || '')}" placeholder="${esc(m.albumartist || '')}"></td>
+        <td class="r muted">${fmt(t.seconds)}</td></tr>`; }).join('')}
+    </tbody></table>
+    <div class="cd-save">
+      <label class="field">保存先のフォルダ<span class="row" style="margin:0"><input id="cdDest" value="${esc(CD.dest)}" style="flex:1"><button id="cdPick" class="ghost">選ぶ…</button></span></label>
+      <label class="check"><input type="checkbox" id="cdVerify"${CD.verify ? ' checked' : ''}> 2 回読んで確かめる（時間は倍。傷のある CD のときに）</label>
+      <p class="muted" style="margin:4px 0">FLAC（ロスレス）で保存します。名前の付け方は「整理 → ファイル名の整理」と同じです。<span id="cdPlan"></span></p>
+      <div class="row end"><button id="cdRip" class="primary"${jobBusy() ? ' disabled' : ''}>選んだ ${CD.sel.size}曲を取り込む</button></div>
+    </div></div>`;
+  bindCd(c);
+  planCd();
+}
+const jobBusy = () => !!S.jobWatching;
+let planTimer = 0;
+function planCd() {
+  clearTimeout(planTimer);
+  planTimer = setTimeout(async () => {
+    const el = $('#cdPlan');
+    if (!el || !CD.meta) return;
+    try {
+      const r = await api('/api/cd/plan', { meta: CD.meta, tracks: [...CD.sel].slice(0, 1), dest: CD.dest });
+      const it = r.items[0];
+      el.textContent = it ? `例：${it.path}${it.exists ? '（同じ名前のファイルがあるので飛ばします）' : ''}` : '';
+    } catch (e) { el.textContent = e.message; }
+  }, 300);
+}
+function bindCd(c) {
+  $('#cdDrive', c)?.addEventListener('change', e => { CD.drive = e.target.value; CD.disc_id = '?'; pollCd(true); });
+  $('#cdEject', c)?.addEventListener('click', async () => {
+    try { await api('/api/cd/eject', { drive: CD.drive }); setTimeout(() => pollCd(true), 1500); } catch (e) { toast(e.message, true); }
+  });
+  $('#cdLookup', c)?.addEventListener('click', () => { CD.looked = null; lookupCd(); });
+  $('#cdCand', c)?.addEventListener('change', e => { applyCandidate(+e.target.value); render(); });
+  c.querySelectorAll('[data-m]').forEach(el => el.addEventListener('input', () => {
+    const k = el.dataset.m;
+    CD.meta[k] = el.type === 'number' ? +el.value || 1 : el.value;
+    if (k === 'albumartist') c.querySelectorAll('[data-k=artist]').forEach(x => { x.placeholder = el.value; });
+    planCd();
+  }));
+  c.querySelectorAll('[data-t]').forEach(el => el.addEventListener('input', () => { CD.meta.tracks[+el.dataset.t][el.dataset.k] = el.value; planCd(); }));
+  c.querySelectorAll('[data-sel]').forEach(el => el.addEventListener('change', () => {
+    el.checked ? CD.sel.add(+el.dataset.sel) : CD.sel.delete(+el.dataset.sel);
+    $('#cdRip').textContent = `選んだ ${CD.sel.size}曲を取り込む`;
+    planCd();
+  }));
+  $('#cdAll', c)?.addEventListener('change', e => {
+    const audio = CD.cur.toc.tracks.filter(t => t.audio);
+    CD.sel = new Set(e.target.checked ? audio.map(t => t.num) : []);
+    render();
+  });
+  $('#cdDest', c)?.addEventListener('input', e => { CD.dest = e.target.value.trim(); planCd(); });
+  $('#cdPick', c)?.addEventListener('click', async () => {
+    const r = await api('/api/pick-folder', {}).catch(() => ({}));
+    if (r.path) { CD.dest = r.path; $('#cdDest').value = r.path; planCd(); }
+  });
+  $('#cdVerify', c)?.addEventListener('change', e => { CD.verify = e.target.checked; });
+  $('#cdRip', c)?.addEventListener('click', async () => {
+    if (!CD.sel.size) { toast('取り込むトラックを選んでください', true); return; }
+    const m = CD.meta;
+    // 曲名が空のトラックは「Track 01」に
+    const meta = { ...m, tracks: m.tracks.map(t => ({ ...t, title: t.title || `Track ${String(t.num).padStart(2, '0')}`, artist: t.artist || m.albumartist })) };
+    try {
+      await api('/api/cd/rip', { drive: CD.drive, meta, tracks: [...CD.sel].sort((a, b) => a - b), dest: CD.dest, verify: CD.verify, cover_url: m.cover_url || '' });
+      toast('取り込みを始めました。左下に進み具合が出ます');
+      S.jobWatching = true;
+      pollJob();
+      render();
+    } catch (e) { toast(e.message, true); }
+  });
+}
+pollCd();
+
+// ---------- そのほかの操作 ----------
+
+// 左のメニューの開け閉め（覚えておく）
+const SIDE = Object.assign({ music: false, lib: true, pl: true }, JSON.parse(localStorage.getItem('mp.side') || '{}'));
+function applySide() {
+  $('.app').classList.toggle('no-side', !!SIDE.hidden);
+  $('.side').classList.toggle('open-music', !!SIDE.music);
+  for (const k of ['lib', 'pl']) {
+    $(`.fold-head[data-fold="${k}"]`).classList.toggle('closed', !SIDE[k]);
+    $(`[data-fold-body="${k}"]`).classList.toggle('closed', !SIDE[k]);
+  }
+  localStorage.setItem('mp.side', JSON.stringify(SIDE));
+}
+$$('.fold-head').forEach(h => {
+  h.addEventListener('click', e => {
+    if (e.target.closest('button')) return;  // 「＋」は別
+    SIDE[h.dataset.fold] = !SIDE[h.dataset.fold];
+    applySide();
+  });
+});
+const toggleSide = () => { SIDE.hidden = !SIDE.hidden; applySide(); };
+$('#btnSide').onclick = toggleSide;
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleSide(); }
+});
+applySide();
+
+$('#nav').onclick = async e => {
+  if (e.target.closest('[data-subtoggle]')) { SIDE.music = !SIDE.music; applySide(); return; }
+  const sub = e.target.closest('#libSub button[data-tab]');
+  if (sub) { navigate(sub.dataset.tab); return; }
+  const b = e.target.closest('button[data-nav]');
+  if (!b) return;
+  navigate(b.dataset.nav === 'library' ? S.tab : b.dataset.nav);
+};
+$('#vtabs').onclick = e => {
+  const b = e.target.closest('button[data-tab]');
+  if (!b) return;
+  navigate(b.dataset.tab);
+};
+$('#btnBack').onclick = goBack;
+let searchTimer;
+$('#search').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    S.search = $('#search').value.trim();
+    // 再生中の画面で検索したら曲の一覧へ
+    if (!isLibraryView() && !['recent', 'top', 'untagged', 'playlist', 'playlists', 'videos'].includes(S.view)) { S.view = 'songs'; S.tab = 'songs'; }
+    render();
+  }, 150);
+});
+$('#toolbar').onclick = e => {
+  const b = e.target.closest('button[data-act]');
+  const ids = selectedIds();
+  if (!b || !ids.length) return;
+  const act = b.dataset.act;
+  if (act === 'play') playQueue(ids, 0);
+  else if (act === 'next') addToQueue(ids, true);
+  else if (act === 'queue') addToQueue(ids, false);
+  else if (act === 'tags') openPanel('tags');
+  else if (act === 'playlist') {
+    const r = b.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 4, playlistSubmenu(ids));
+  }
+};
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('#menu').hidden) { hideMenu(); return; }
+  if (e.target.closest?.('input, textarea, select, dialog')) return;
+  if (e.key === ' ') {
+    e.preventDefault();
+    togglePlay();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    if (S.mode === 'list' && S.visible.length) { e.preventDefault(); setSel(new Set(S.visible)); }
+    else if (S.mode === 'grid') { e.preventDefault(); setSelAlb(new Set(S.gridAlbums.map(a => a.key))); }
+  } else if (e.key === 'Enter') {
+    const ids = selectedIds();
+    if (ids.length) playQueue(ids, 0);
+  } else if (e.key === 'Delete' && S.view === 'playlist' && S.sel.size) {
+    removeFromPlaylist();
+  } else if (e.key === 'Escape') {
+    if (S.sel.size) setSel(new Set());
+    if (S.selAlb.size) setSelAlb(new Set());
+  } else if (e.key === 'Backspace' && S.history.length) {
+    $('#btnBack').click();
+  }
+});
+window.addEventListener('resize', () => drawRows());
+window.addEventListener('beforeunload', saveState);
+
+// ---------- はじめ ----------
+
+(async () => {
+  try {
+    await loadTracks();
+    restoreState();
+    renderEqBands();  // 「EQ」ボタンの色（使っているか）
+    updateCastUI();   // 📺 ボタンに、選んでいる機器の名前
+    const st = await api('/api/status');
+    updateCleanup(st.problems);
+    if (st.scanning) { S.wasScanning = true; pollStatus(); }
+    pollJob();  // 画面を開き直したときに、裏のコピーが動いていれば進み具合を出す
+    const set = await api('/api/settings');
+    if (!set.folders.length) openSettings();
+  } catch (e) {
+    toast('サーバーにつながりません: ' + e.message, true);
+  }
+})();
+
+// ===== タグのJSON一括入出力 =====
+const TAG_JSON_KEYS = ['title', 'artist', 'album', 'albumartist', 'track', 'tracktotal', 'disc', 'disctotal',
+  'year', 'genre', 'composer', 'lyricist', 'originalartist', 'grouping', 'publisher', 'bpm', 'copyright',
+  'comment', 'titlesort', 'artistsort', 'albumsort', 'albumartistsort', 'composersort', 'lyrics'];
+
+function tagJsonExport(ts) {
+  return {
+    tracks: ts.map(t => {
+      const fields = {};
+      for (const k of TAG_JSON_KEYS) fields[k] = String(t[k] ?? '');
+      return { id: t.id, track: t.track ?? '', title: t.title ?? '', fields };
+    }),
+  };
+}
+
+function bindTagJson(ts) {
+  const body = $('#panelBody');
+  const sec = $('[data-tsec="json"]', body);
+  if (!sec) return;
+  const text = $('#tagJsonText', sec);
+  const previewBox = $('#tagJsonPreview', sec);
+  const applyBtn = $('#tagJsonApply', sec);
+  let plan = null;
+
+  $('#tagJsonExport', sec).onclick = () => {
+    text.value = JSON.stringify(tagJsonExport(ts), null, 2);
+    plan = null; applyBtn.disabled = true; previewBox.innerHTML = '';
+  };
+
+  $('#tagJsonCopyPrompt', sec).onclick = async () => {
+    const data = JSON.stringify(tagJsonExport(ts), null, 2);
+    const prompt = '次のJSONは音楽ライブラリのタグです。空欄や不足している項目（作曲者・作詞者・レーベル・年・ジャンルなど）を調べて補完し、同じ形式のJSONで返してください。id・track・titleは変えないでください。分からない項目は空欄のままにしてください。\n\n' + data;
+    try { await navigator.clipboard.writeText(prompt); toast('AIへのお願い文つきでコピーしました'); }
+    catch { text.value = prompt; text.select(); toast('コピーできなかったので欄に表示しました'); }
+  };
+
+  $('#tagJsonPreviewBtn', sec).onclick = () => {
+    plan = null; applyBtn.disabled = true; previewBox.innerHTML = '';
+    let data;
+    try { data = JSON.parse(text.value); }
+    catch (e) { previewBox.innerHTML = '<p class="muted">JSONとして読めませんでした</p>'; return; }
+    const rows = Array.isArray(data) ? data : data.tracks;
+    if (!Array.isArray(rows)) { previewBox.innerHTML = '<p class="muted">tracks の配列が見つかりません</p>'; return; }
+    const byId = new Map(ts.map(t => [t.id, t]));
+    const byTrack = new Map(ts.map(t => [String(t.track ?? ''), t]));
+    const byTitle = new Map(ts.map(t => [String(t.title ?? ''), t]));
+    const out = [], notes = [];
+    for (const row of rows) {
+      const target = (row.id != null && byId.get(+row.id)) || byTrack.get(String(row.track ?? '')) || byTitle.get(String(row.title ?? ''));
+      if (!target) { notes.push('見つからない曲: ' + (row.title ?? row.track ?? row.id ?? '?')); continue; }
+      const src = row.fields && typeof row.fields === 'object' ? row.fields : row;
+      const fields = {}, changes = [];
+      for (const k of TAG_JSON_KEYS) {
+        if (!(k in src)) continue;
+        const to = String(src[k] ?? '').trim();
+        const from = String(target[k] ?? '');
+        if (to !== from) { fields[k] = to; changes.push({ k, from, to }); }
+      }
+      if (changes.length) out.push({ id: target.id, title: target.title, fields, changes });
+    }
+    if (notes.length) previewBox.innerHTML = '<p class="muted">' + notes.map(esc).join('<br>') + '</p>';
+    if (!out.length) { previewBox.innerHTML += '<p class="muted">変わるところはありません</p>'; return; }
+    plan = out;
+    previewBox.innerHTML += out.map(p => '<div><b>' + esc(p.title || '') + '</b><br>' +
+      p.changes.map(c => esc(c.k) + ': 「' + esc(c.from) + '」→「' + esc(c.to) + '」').join('<br>') + '</div>').join('<hr>');
+    applyBtn.disabled = false;
+  };
+
+  applyBtn.onclick = async () => {
+    if (!plan || !plan.length) return;
+    applyBtn.disabled = true; applyBtn.textContent = '保存しています…';
+    const ids = plan.map(p => p.id);
+    try {
+      const changed = new Map(), errors = [];
+      await withAudioReleased(ids, async () => {
+        for (const p of plan) {
+          const r = await api('/api/tags', { ids: [p.id], fields: p.fields });
+          r.tracks.forEach(t => changed.set(t.id, t));
+          errors.push(...r.errors);
+        }
+        replaceTracks([...changed.values()]);
+      });
+      if (errors.length) toast('保存できなかったものがあります:\n' + errors.join('\n'), true);
+      else toast(changed.size + '曲を保存しました');
+      plan = null;
+      render();
+      S.tagEdit = false;
+      renderPanel();
+    } catch (e) {
+      toast('保存できませんでした: ' + e.message, true);
+      applyBtn.disabled = false; applyBtn.textContent = 'この内容で保存';
+    }
+  };
+}

@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kanade</title>
+<link rel="icon" href="/static/icon.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="side-sec fold-head" data-fold="lib"><span><i class="fold">▾</i>ライブラリ</span></div>
+    <nav id="nav" data-fold-body="lib">
+      <button data-nav="library"><span><i class="caret" data-subtoggle title="開く・たたむ">▸</i>ミュージック</span></button>
+      <div class="subnav" id="libSub">
+        <button data-tab="songs">曲</button><button data-tab="albums">アルバム</button><button data-tab="artists">アーティスト</button>
+        <button data-tab="genres">ジャンル</button><button data-tab="years">年</button><button data-tab="folders">フォルダ</button>
+        <button data-tab="videos" title="ミュージックビデオ（読み込むフォルダの中の動画）">ミュージックビデオ</button>
+      </div>
+      <button data-nav="nowplaying">再生中</button>
+      <button data-nav="recent">最近追加</button>
+      <button data-nav="top">よく聴く</button>
+      <button data-nav="cd" id="navCd" hidden title="CD を取り込む">CD の取り込み <span class="badge cd-badge" id="cdBadge"></span></button>
+    </nav>
+    <div class="side-sec fold-head" data-fold="pl"><span><i class="fold">▾</i>プレイリスト</span> <span class="sp" style="flex:1"></span><button id="btnPlAll" class="ghost mini" title="プレイリストの一覧">☰</button><button id="btnNewPl" class="ghost mini" title="新しいプレイリスト（曲をここへドラッグしても作れます）">＋</button></div>
+    <nav id="plNav" data-fold-body="pl"></nav>
+    <div class="side-foot">
+      <div id="scanStatus" class="scan-status"></div>
+      <div id="jobStatus" class="scan-status"></div>
+
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <button id="btnSide" class="ghost side-btn" title="左のメニューを出す・隠す（Ctrl+B）"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+      <button id="btnBack" class="ghost back" hidden title="戻る">←</button>
+      <h1 id="viewTitle"></h1>
+      <div class="vtabs" id="vtabs">
+        <button data-tab="songs">曲</button>
+        <button data-tab="albums">アルバム</button>
+        <button data-tab="artists">アーティスト</button>
+        <button data-tab="genres">ジャンル</button>
+        <button data-tab="years">年</button>
+        <button data-tab="folders">フォルダ</button>
+        <button data-tab="videos" class="mv-tab" title="ミュージックビデオ">MV</button>
+      </div>
+      <div class="search-box"><input id="search" type="search" placeholder="検索" title="曲名・アーティストなど。artist:… album:… year:… も使える（右のボタンで詳細検索）"><button id="btnAdvSearch" class="ghost" title="詳細検索（条件を選んで絞り込む）"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button></div>
+      <button id="btnAi" class="ghost hdr-icon ai-btn" hidden title="AI からのタグの変更案（承認するまで保存されません）">AI<span class="badge" id="aiCount"></span></button>
+      <button id="btnSettings" class="ghost hdr-icon" title="設定・整理（片付け・重複かも・表記ゆれ・タグが足りない曲・ファイル名の整理・バックアップ・再生・ライブラリのフォルダ・操作・AI 連携）">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+      <button id="btnQueue" class="ghost queue-btn" title="キューを出す・隠す">☰<span class="qlabel"> キュー</span></button>
+    </header>
+    <div class="toolbar empty" id="toolbar">
+      <button data-act="play">▶ 再生</button>
+      <button data-act="next">次に再生</button>
+      <button data-act="queue">キューに追加</button>
+      <button data-act="playlist">プレイリストに追加 ▾</button>
+      <button data-act="tags">タグを編集</button>
+      <span id="hint" class="hint"></span>
+    </div>
+    <div id="content" class="content"></div>
+    <div class="statusbar">
+      <span id="status"></span>
+      <button id="albSort" class="ghost sort-btn" hidden title="アルバムの並べ替え（空いているところの右クリックでも）"></button>
+      <label class="zoom" id="zoomBox" title="ジャケットの大きさ">▫<input type="range" id="zoom" min="72" max="220" value="120">▣</label>
+    </div>
+  </main>
+
+  <aside class="panel" id="panel" hidden>
+    <div class="panel-head">
+      <b id="panelTitle" class="panel-title"></b>
+      <button class="ghost" id="panelClose" title="閉じる">✕</button>
+    </div>
+    <div class="panel-body" id="panelBody"></div>
+  </aside>
+
+  <footer class="player">
+    <div class="now" id="nowBox" title="再生中の画面を開く">
+      <img id="nowCover" alt="" hidden>
+      <div class="now-cover-empty" id="nowCoverEmpty">♪</div>
+      <div class="now-text">
+        <div id="nowTitle" class="now-title">　</div>
+        <div id="nowSub" class="now-sub"></div>
+      </div>
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-btns">
+        <button id="btnShuffle" class="ghost icon" title="シャッフル">⤮</button>
+        <button id="btnStop" class="ghost icon" title="停止">■</button>
+        <button id="btnPrev" class="ghost icon" title="前の曲">⏮</button>
+        <button id="btnPlay" class="play" title="再生／一時停止（Space）">▶</button>
+        <button id="btnNext" class="ghost icon" title="次の曲">⏭</button>
+        <button id="btnRepeat" class="ghost icon" title="リピート">↻</button>
+      </div>
+      <div class="seek">
+        <span id="tCur">0:00</span>
+        <input id="seek" type="range" min="0" max="1000" value="0">
+        <span id="tDur">0:00</span>
+      </div>
+    </div>
+    <div class="right">
+      <button id="btnMore" class="ghost icon" title="ほかの操作（ミニプレイヤー・スリープタイマー・歌詞など）">⋯</button>
+      <button id="btnSleep" class="ghost icon" title="スリープタイマー">⏾</button>
+      <button id="btnMini" class="ghost icon" title="ミニプレイヤー（Ctrl+M）"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="12" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
+      <button id="btnBig" class="ghost icon" title="大きいジャケットで再生（F11）">⛶</button>
+      <button id="btnOut" class="ghost cast-btn" title="このパソコンのどの機器で鳴らすか">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M17 2H7c-1.1 0-2 .9-2 2v16c0 1.1.9 1.99 2 1.99L17 22c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-5 2c1.1 0 2 .9 2 2s-.9 2-2 2c-1.11 0-2-.9-2-2s.89-2 2-2zm0 16c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg><span id="outName"></span></button>
+      <button id="btnCast" class="ghost cast-btn" title="テレビなどで再生（キャスト）">
+        <svg viewBox="0 0 24 24" width="18" height="18" id="castIcon"><path fill="currentColor" d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg><span id="castName"></span></button>
+      <button id="btnLyr" class="ghost eq-btn" title="歌詞をバーに出す（時刻つきの歌詞のとき）">歌詞</button>
+      <button id="btnEq" class="ghost eq-btn" title="イコライザー">EQ</button>
+      <div class="vol-wrap" id="volWrap">
+        <button id="btnMute" class="ghost icon vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="19" height="19" id="volIcon"></svg></button>
+        <div class="vol-pop"><span id="volPct">80</span><input id="volume" type="range" min="0" max="100" value="80" title="音量"></div>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<div id="menu" class="menu" hidden></div>
+
+<div id="videoView" class="video-view" hidden>
+  <div class="video-bar"><b id="videoTitle"></b><span id="videoSub" class="muted"></span><span style="flex:1"></span>
+    <button id="videoSong" class="ghost" hidden>曲として再生</button>
+    <button id="videoFull" class="ghost" title="全画面">⛶</button>
+    <button id="videoClose" class="ghost" title="閉じる（Esc）">✕</button></div>
+  <video id="videoEl" controls playsinline></video>
+</div>
+
+<div id="outPop" class="cast-pop" hidden>
+  <div class="eq-head"><b>このパソコンで鳴らす機器</b><button id="outClose" class="ghost" title="閉じる">✕</button></div>
+  <div id="outList" class="cast-list"></div>
+  <p class="muted cast-note">HDMI でつないだテレビや、Bluetooth でつないだ Echo（「アレクサ、ペアリングして」）もここに出ます。</p>
+</div>
+
+<div id="castPop" class="cast-pop" hidden>
+  <div class="eq-head"><b>キャスト</b><button id="castRescan" class="ghost">もう一度探す</button><button id="castClose" class="ghost" title="閉じる">✕</button></div>
+  <div id="castList" class="cast-list"></div>
+  <p class="muted cast-note">Google Cast の機器（Chromecast・Nest Hub など）へは、機器のほうから曲を取りに来ます。はじめて使うときに Windows の「ファイアウォール」の確認が出たら、<b>プライベート ネットワーク</b>を許可してください。<br>
+  AirPlay の機器（REGZA など）へは、このパソコンから音を送ります（曲のあいだは空けずにつなぎます）。</p>
+</div>
+
+<div id="big" class="big" hidden>
+  <div class="big-bg" id="bigBg"></div>
+  <div class="big-top">
+    <span id="bigCast" class="big-cast"></span>
+    <span class="sp"></span>
+    <div class="vol-wrap big-vol" id="bigVolWrap">
+      <button id="bigMute" class="ghost vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="20" height="20" id="bigVolIcon"></svg></button>
+      <div class="vol-pop"><input id="bigVol" type="range" min="0" max="100" value="80" title="音量"><span id="bigVolPct">80</span></div>
+    </div>
+    <button id="bigEq" class="ghost" title="イコライザー">EQ</button>
+    <button id="bigSleep" class="ghost" title="スリープタイマー">⏾</button>
+    <button id="bigLyr" class="ghost" title="歌詞を出す・隠す">歌詞</button>
+    <button id="bigJk" class="ghost" title="ジャケットを大きく出して、曲名・操作・歌詞をその上に重ねる（J）">ジャケット</button>
+    <button id="bigFull" class="ghost" title="画面いっぱい（ダブルクリックでも）">⛶ 全画面</button>
+    <button id="bigClose" class="ghost" title="戻る（Esc）">✕</button>
+  </div>
+  <div class="big-main">
+    <div class="big-art" id="bigArt"></div>
+    <div class="big-info">
+      <div class="big-title" id="bigTitle"></div>
+      <div class="big-artist" id="bigArtist"></div>
+      <div class="big-album" id="bigAlbum"></div>
+      <div class="big-seek" id="bigSeek"><div id="bigBar"></div></div>
+      <div class="big-times"><span id="bigCur">0:00</span><span id="bigDur">0:00</span></div>
+      <div class="big-ctrl">
+        <button id="bigShuffle" class="ghost side" title="シャッフル">⤮</button>
+        <button id="bigPrev" class="ghost" title="前の曲">⏮</button>
+        <button id="bigPlay" class="play big-play" title="再生／一時停止（Space）">▶</button>
+        <button id="bigNext" class="ghost" title="次の曲">⏭</button>
+        <button id="bigRepeat" class="ghost side" title="リピート">↻</button>
+      </div>
+      <div class="big-lyrics" id="bigLyrics" hidden></div>
+      <div class="big-next" id="bigNext2"></div>
+    </div>
+  </div>
+</div>
+
+<div id="eqPop" class="eq-pop" hidden>
+  <div class="eq-head">
+    <b>イコライザー</b>
+    <label class="check"><input type="checkbox" id="eqOn"> 使う</label>
+    <select id="eqPreset"></select>
+    <button id="eqReset" class="ghost">フラット</button>
+    <button id="eqClose" class="ghost" title="閉じる">✕</button>
+  </div>
+  <div class="eq" id="eqBands"></div>
+</div>
+
+<dialog id="settings">
+  <div class="set-head">
+    <h2>設定</h2>
+    <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="ops">操作</button><button data-st="ai">AI 連携</button></div>
+    <button class="ghost set-close" data-close title="閉じる（Esc）">✕ 閉じる</button>
+  </div>
+
+  <section data-sec="org" hidden>
+    <h3>整理</h3>
+    <p class="muted">ライブラリを片付ける道具です。選ぶと、曲の一覧の画面で開きます（曲を聴いたり、タグを直したりしながら使えます）。</p>
+    <div id="orgCards" class="org-cards"></div>
+  </section>
+
+  <section data-sec="play" hidden>
+    <h3>再生機器</h3>
+    <p class="muted">音を出す機器（スピーカー・ヘッドホン・USB DAC など）。「Windows の既定」にすると、Windows の設定に合わせて切り替わります。</p>
+    <div class="row" style="margin-top:0"><select id="sinkSelect"><option value="">Windows の既定の機器</option></select>
+      <button id="sinkRefresh" class="ghost" title="機器の一覧を読み直す">↻</button><button id="sinkTest">試しに鳴らす</button></div>
+    <p class="muted" id="sinkNote"></p>
+
+    <h3>音量をそろえる（ReplayGain）</h3>
+    <p class="muted">曲に ReplayGain の情報が入っていれば、曲ごとの音量の差をなくします。情報のない曲はそのままです。</p>
+    <div class="row" style="margin-top:0">
+      <select id="rgMode"><option value="off">そろえない</option><option value="track">曲ごとにそろえる</option><option value="album">アルバムごとにそろえる（アルバムの中の差は残す）</option></select>
+      <label class="check">全体を <input type="number" id="rgPre" min="-12" max="12" step="1" style="width:64px"> dB</label>
+    </div>
+    <p class="muted" id="rgNote"></p>
+
+    <h3>歌詞</h3>
+    <label class="check"><input type="checkbox" id="lyricsOnline"> 歌詞がない曲は、ネットの LRCLIB（lrclib.net）で探す</label>
+    <p class="muted">探すときに、曲名・アーティスト名・アルバム名・長さを LRCLIB へ送ります。見つけた歌詞はこのアプリのデータに取っておき、曲のファイルは書き換えません（再生中の画面の「曲に保存」で書き込めます）。</p>
+
+    <h3>起動したとき</h3>
+    <label class="check"><input type="checkbox" id="resumePlay"> 前回の続きから自動で再生する</label>
+    <div class="row end"><button class="ghost" data-close>閉じる</button></div>
+  </section>
+
+  <section data-sec="ai" hidden>
+    <h3>AI から操作する（MCP）</h3>
+    <p class="muted">Claude などの AI から、曲を探す・タグを読む・タグの変更案を出す・再生・プレイリストを作る、ができるようになります。
+      タグは AI が直接書き換えず、右上の「AI」で差分を見て承認したものだけ保存されます。ファイルの削除・移動・整理は AI にはさせません。</p>
+    <div id="mcpRows" class="mcp-rows"></div>
+    <p class="muted" style="font-size:12px">登録したら、その AI を一度終了して開き直してください（Claude Desktop はタスクトレイのアイコンを右クリック →「終了」）。
+      使うときはこのアプリを開いておいてください。</p>
+    <h3>別の PC の AI から使う（HTTP）</h3>
+    <p class="muted">ほかの PC で動いている AI エージェント（Muse など）から、ネット越しにつなぐための入口です。
+      Tailscale でつながっている PC からだけ使う想定です。</p>
+    <div id="mcpHttp" class="mcp-http"></div>
+    <div class="row end"><button class="ghost" data-close>閉じる</button></div>
+  </section>
+
+  <section data-sec="ops" hidden>
+    <h3>マウスの横のボタン（戻る・進む）</h3>
+    <div class="row" style="margin-top:0"><select id="mouseSide">
+      <option value="nav">画面を戻る・進む（ブラウザと同じ）</option>
+      <option value="track">前の曲・次の曲</option>
+    </select></div>
+    <p class="muted">「前の曲・次の曲」にしても、Alt+← → と Backspace で画面を戻れます。</p>
+
+    <h3>キーボード</h3>
+    <table class="keys">
+      <tr><td><kbd>Space</kbd></td><td>再生・一時停止</td></tr>
+      <tr><td>メディアキー</td><td>再生・一時停止・前の曲・次の曲（Windows のメディア表示からも）</td></tr>
+      <tr><td>タスクバー</td><td>アイコンにマウスを乗せると、前の曲・再生/一時停止・次の曲のボタン</td></tr>
+      <tr><td><kbd>Enter</kbd></td><td>選んだ曲・アルバムを再生</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>全部選ぶ</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>選ぶのをやめる・メニューや大きい画面を閉じる</td></tr>
+      <tr><td><kbd>Delete</kbd></td><td>プレイリストから外す</td></tr>
+      <tr><td><kbd>Alt</kbd>+<kbd>←</kbd> <kbd>→</kbd>・<kbd>Backspace</kbd></td><td>画面を戻る・進む</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td>左のメニューを出す・隠す</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>M</kbd></td><td>ミニプレイヤー（小さいウィンドウ。いつも前に出る）</td></tr>
+      <tr><td><kbd>F11</kbd></td><td>大きいジャケットの画面（全画面）</td></tr>
+      <tr><td><kbd>←</kbd> <kbd>→</kbd>（大きい画面で）</td><td>前の曲・次の曲</td></tr>
+      <tr><td><kbd>A</kbd>〜<kbd>Z</kbd>・<kbd>0</kbd>〜<kbd>9</kbd>（アルバム一覧で）</td><td>その頭文字のアルバムへ飛ぶ（T → た行 など、ローマ字でかなの行へも）</td></tr>
+    </table>
+    <div class="row end"><button class="ghost" data-close>閉じる</button></div>
+  </section>
+
+  <section data-sec="lib" hidden>
+  <h3>取り込み先（管理フォルダ）</h3>
+  <p class="muted">エクスプローラーから曲やフォルダをこのアプリに<b>ドロップ</b>すると、曲とミュージックビデオをそれぞれここへ<b>コピー</b>して取り込みます（元のファイルはそのまま）。</p>
+  <div id="managedBox"></div>
+
+  <h3>読み込むフォルダ</h3>
+  <p class="muted">中のフォルダも全部読みます。いくつでも足せます。</p>
+  <div class="folder-box" data-list="folders"></div>
+
+  <h3>除外するフォルダ</h3>
+  <p class="muted">このフォルダとその中は読みません。</p>
+  <div class="folder-box" data-list="exclude_dirs"></div>
+
+  <h3>除外する名前</h3>
+  <p class="muted">ファイル名かフォルダ名がこれに当てはまると読みません。1行に1つ。<code>*</code> は何文字でも、大文字・小文字は区別しません。<br>例：<code>*.wav</code>（WAV を全部）、<code>*ライブ*</code>（名前に「ライブ」）、<code>Podcasts</code>（このフォルダ名）</p>
+  <textarea id="patternInput" rows="3" placeholder="*.wav"></textarea>
+  <div class="row end">
+    <button id="btnRescan" class="ghost">読み直す</button>
+    <button id="btnSettingsSave" class="primary">保存して読み込む</button>
+    <button class="ghost" data-close>閉じる</button>
+  </div>
+  </section>
+</dialog>
+
+<dialog id="vtagDlg" class="vtag-dlg">
+  <h2>ミュージックビデオのタグ</h2>
+  <p class="muted" id="vtagFile"></p>
+  <div class="vtag-grid">
+    <div class="vtag-cover"><div id="vtagCover" class="vtag-img"></div>
+      <div class="row"><button class="small" id="vtagPick">画像を選ぶ…</button><button class="ghost small" id="vtagNoCover">外す</button></div>
+      <input type="file" id="vtagFileInput" accept="image/png,image/jpeg" hidden></div>
+    <div class="vtag-fields">
+      <label class="field">曲名<input data-f="title"></label>
+      <label class="field">アーティスト<input data-f="artist"></label>
+      <label class="field">アルバム<input data-f="album"></label>
+      <div class="row" style="gap:8px;margin:0"><label class="field" style="flex:1">年<input data-f="year"></label><label class="field" style="flex:2">ジャンル<input data-f="genre"></label></div>
+    </div>
+  </div>
+  <div class="row" id="vtagFromRow"></div>
+  <div class="row end">
+    <button class="ghost" id="vtagCancel">やめる</button>
+    <button class="primary" id="vtagSave">保存</button>
+  </div>
+</dialog>
+
+<dialog id="importDlg" class="import-dlg">
+  <h2>取り込み</h2>
+  <div id="importBody"></div>
+  <div class="row end">
+    <button class="ghost" id="importCancel">やめる</button>
+    <button class="primary" id="importGo">取り込む</button>
+  </div>
+</dialog>
+<div id="dropHint" class="drop-hint" hidden><div>ここに落とすと取り込みます<small>管理フォルダへコピーします（元のファイルはそのまま）</small></div></div>
+
+<dialog id="ruleDlg">
+  <h2 style="margin-top:0">自動のプレイリスト</h2>
+  <p class="muted rule-note" style="margin-top:0">条件に合う曲が自動で入ります。曲を足したり、再生したりすると中身が変わります。</p>
+  <label class="field">名前<input id="ruleName"></label>
+  <div class="field-label">条件（全部に当てはまる曲。なければ全部の曲）</div>
+  <div id="ruleRows" class="rule-rows"></div>
+  <div class="row" style="margin-top:6px"><button id="ruleAddRow" type="button">＋ 条件を足す</button><span class="sp" style="flex:1"></span><b id="ruleCount"></b></div>
+  <details id="ruleAdv" class="rule-adv"><summary>書き方で入力する（くわしい人向け）</summary>
+    <label class="field">検索と同じ書き方<input id="ruleQ" placeholder="例：rating:4 -played:<90　genre:ボカロ year:2010-2015"></label>
+    <div class="row" style="margin-top:4px"><button id="ruleHelp" class="ghost" type="button">書き方を見る</button></div>
+  </details>
+  <div class="row">
+    <label class="field" style="flex:1">並べ方<select id="ruleSort"></select></label>
+    <label class="field" style="width:130px">何曲まで<input id="ruleLimit" type="number" min="0" max="10000" placeholder="すべて"></label>
+  </div>
+  <div class="row end"><button id="ruleCancel" class="ghost">キャンセル</button><button id="ruleOk" class="primary">作る</button></div>
+</dialog>
+
+<dialog id="aiDlg">
+  <div class="row" style="margin:0 0 6px;align-items:center"><h2 style="margin:0">AI からのタグの変更案</h2><span style="flex:1"></span>
+    <label class="check"><input type="checkbox" id="aiShowDone"> 済んだものも見る</label></div>
+  <p class="muted" style="margin-top:0;font-size:12px">AI（Claude など）が MCP から送ってきた変更案です。チェックした曲だけ、ファイルのタグに保存します。</p>
+  <div id="aiList" class="ai-list"></div>
+  <div class="row end"><button id="aiClose" class="ghost">閉じる</button></div>
+</dialog>
+
+<dialog id="convDlg">
+  <h2 style="margin-top:0">形式を変換</h2>
+  <p class="muted" style="margin-top:0" id="convWhat"></p>
+  <div class="row conv-row"><label class="field" style="width:200px">変換先の形式<select id="convFmt">
+    <option value="mp3">MP3（どこでも再生できる）</option><option value="opus">Opus（小さくて音がよい）</option>
+    <option value="ogg">OGG Vorbis</option><option value="flac">FLAC（ロスレス）</option><option value="wav">WAV（ロスレス・圧縮なし）</option></select></label>
+    <div id="convOpts" class="conv-opts"></div></div>
+  <div class="field-label">保存先</div>
+  <label class="check"><input type="radio" name="convDest" value="same" checked> 元の曲と同じフォルダ（拡張子だけ変える）</label>
+  <label class="check"><input type="radio" name="convDest" value="folder"> 別のフォルダへ（名前の付け方は「ファイル名の整理」と同じ）</label>
+  <div class="row" id="convDestRow" style="margin:4px 0 0 24px"><input id="convDest" style="flex:1" placeholder="例：D:\スマホ用"><button id="convPick" class="ghost" type="button">選ぶ…</button></div>
+  <label class="check" style="margin-top:6px"><input type="checkbox" id="convOverwrite"> 同じ名前のファイルがあったら上書きする</label>
+  <div class="conv-sum" id="convSum"></div>
+  <p class="muted" style="font-size:12px">元のファイルはそのままです。タグとジャケットも写します。</p>
+  <div class="row end"><button id="convCancel" class="ghost">キャンセル</button><button id="convOk" class="primary">変換する</button></div>
+</dialog>
+
+<dialog id="advSearch">
+  <h2 style="margin-top:0">詳細検索</h2>
+  <div class="row adv-head">
+    <select id="advMode"><option value="all">すべての</option><option value="any">いずれかの</option></select><span>条件に当てはまる曲</span>
+    <span class="sp" style="flex:1"></span><b id="advCount"></b>
+  </div>
+  <div id="advRows" class="rule-rows"></div>
+  <div class="row" style="margin-top:6px"><button id="advAdd" type="button">＋ 条件を足す</button><button id="advReset" class="ghost" type="button">リセット</button></div>
+  <p class="muted" style="font-size:12px;margin:10px 0 0">検索欄には <code id="advQ"></code> と入ります。<a href="#" id="btnSearchHelp">書き方を見る</a></p>
+  <div class="row end" style="margin-top:12px">
+    <label class="check" style="margin-right:auto"><input type="checkbox" id="advAutoClose"> 適用したら閉じる</label>
+    <button id="advClose" class="ghost">閉じる</button><button id="advApply" class="primary">適用</button>
+  </div>
+</dialog>
+
+<dialog id="searchHelp">
+  <h2 style="margin-top:0">検索の書き方</h2>
+  <table class="keys">
+    <tr><td>ふつうに打つ</td><td>曲名・アーティスト・アルバム・ジャンル・年・ファイル名をまとめて探す。空白で区切ると「全部含む」</td></tr>
+    <tr><td><code>列:値</code></td><td>その列だけで探す<br><code>artist:DECO</code>　<code>album:GHOST</code>　<code>genre:ボカロ</code>　<code>title:</code>　<code>composer:</code>　<code>albumartist:</code>　<code>file:</code>　<code>folder:</code></td></tr>
+    <tr><td><code>"…"</code></td><td>空白を含む値：<code>album:"VOCALOID COLLECTION"</code></td></tr>
+    <tr><td>数</td><td><code>year:2018</code>　<code>year:2010-2015</code>　<code>year:&gt;=2020</code>　<code>rating:4</code>（★4以上）　<code>plays:&gt;10</code>　<code>bits:24</code>　<code>khz:96</code></td></tr>
+    <tr><td>日数</td><td><code>played:&lt;30</code>（30日以内に再生）　<code>-played:&lt;90</code>（90日再生していない）　<code>added:&lt;7</code>（7日以内に追加）　<code>plays:=0</code>（まだ再生していない）</td></tr>
+    <tr><td>形式</td><td><code>format:flac</code>　<code>format:mp3</code></td></tr>
+    <tr><td>印</td><td><code>hr</code>（ハイレゾ）　<code>lossless</code>（ロスレス）　<code>nocover</code>（ジャケットなし）</td></tr>
+    <tr><td><code>-</code></td><td>頭に付けると「含まない」：<code>-genre:アニメ</code>　<code>-hr</code></td></tr>
+    <tr><td><code>^</code> <code>=</code></td><td>「で始まる」：<code>artist:^DECO</code>　「と同じ」：<code>artist:=DECO*27</code></td></tr>
+    <tr><td><code>OR</code></td><td>「どれか」に当てはまる：<code>artist:DECO OR artist:ピノキオP</code>（検索欄の右のボタンの「詳細検索」でも選べます）</td></tr>
+    <tr><td>日本語でも</td><td><code>アーティスト:DECO</code>　<code>アルバム:GHOST</code>　<code>年:2018</code>　<code>評価:4</code>　<code>ハイレゾ</code></td></tr>
+  </table>
+  <p class="muted">曲を右クリック →「この値で絞り込む」でも、この書き方で検索欄に入ります。</p>
+  <div class="row end"><button class="primary" onclick="this.closest('dialog').close()">閉じる</button></div>
+</dialog>
+
+<dialog id="ask">
+  <p id="askText"></p>
+  <input id="askInput" hidden>
+  <div class="row end">
+    <button id="askNo" class="ghost">キャンセル</button>
+    <button id="askYes" class="primary">OK</button>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+<div id="dragGhost" class="drag-ghost"></div>
+<audio id="audio" preload="auto"></audio>
+<script src="/static/app.js"></script>
+</body>
+</html>

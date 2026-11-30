@@ -1,0 +1,7 @@
+.venv/
+data/
+__pycache__/
+*.pyc
+# 手元の試し用の曲・動画（公開しない）
+test/
+Video/

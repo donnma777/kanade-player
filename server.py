@@ -1,0 +1,2065 @@
+"""Kanade（音楽プレイヤー）のローカルサーバー。127.0.0.1 だけで待ち受ける。"""
+import base64
+import glob
+import hashlib
+import io
+import json
+import mimetypes
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+import wave
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import backup
+import cast
+import jobs
+import lyrics as lyrics_mod
+import organize
+import suggest
+import tags
+from library import Library
+
+HOST, PORT = '127.0.0.1', 8765
+BASE = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(BASE, 'static')
+THUMBS = os.path.join(BASE, 'data', 'thumbs')
+PCM_DIR = os.path.join(BASE, 'data', 'pcm')  # AirPlay 用に画面で読み解いた M4A（WAV）
+LYRICS = lyrics_mod.Cache(os.path.join(BASE, 'data', 'lyrics'))  # ネットで見つけた歌詞
+
+
+def pcm_path(t):
+    return os.path.join(PCM_DIR, f'{t["id"]}_{int(t["mtime"] or 0)}.wav')
+
+
+CONV_DIR = os.path.join(BASE, 'data', 'convtmp')   # 変換のために画面で読み解いた M4A
+
+
+def conv_pcm_path(t):
+    return os.path.join(CONV_DIR, f'{t["id"]}_{int(t["mtime"] or 0)}.wav')
+AUDIO_TYPES = {'mp3': 'audio/mpeg', 'flac': 'audio/flac', 'm4a': 'audio/mp4', 'mp4': 'audio/mp4',
+               'ogg': 'audio/ogg', 'oga': 'audio/ogg', 'opus': 'audio/ogg', 'wav': 'audio/wav'}
+ALLOWED_HOSTS = {f'{HOST}:{PORT}', f'localhost:{PORT}'}
+
+lib = Library(os.path.join(BASE, 'data', 'library.db'))
+# アプリ（app.py）から差し替える：フォルダ選択、ウィンドウを前に出す、全画面
+hooks = {'pick_folder': None, 'focus': None, 'fullscreen': None,
+         'mini': None,        # ミニプレイヤーを開く・閉じる
+         'remote_state': None,  # 再生の様子が変わったとき（タスクバーのボタンを変える）
+         'drag_files': None,    # 曲のファイルを Windows のドラッグで外へ（コピーだけ）
+         'clipboard_files': None}  # 曲のファイルをクリップボードへ
+
+
+class Events:
+    """画面へのお知らせ（Server-Sent Events）。ミニプレイヤー・タスクバーのボタンから本体の画面へ操作を送る"""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.subs = []  # [(who, queue)]
+
+    def subscribe(self, who):
+        import queue
+        q = queue.Queue(maxsize=200)
+        with self.lock:
+            self.subs.append((who, q))
+        return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            self.subs = [s for s in self.subs if s[1] is not q]
+
+    def publish(self, event, data, to=None):
+        with self.lock:
+            subs = list(self.subs)
+        for who, q in subs:
+            if to is None or who == to:
+                try:
+                    q.put_nowait((event, data))
+                except Exception:
+                    pass
+
+    def count(self, who):
+        with self.lock:
+            return sum(1 for w, _ in self.subs if w == who)
+
+
+EVENTS = Events()
+REMOTE = {'state': {}}  # 本体の画面が知らせてくる再生の様子（曲名・再生中か・位置など）
+REMOTE_CMDS = {'play', 'pause', 'toggle', 'next', 'prev', 'stop', 'seek', 'volume', 'open_main', 'lyrics', 'sleep', 'shuffle', 'repeat', 'mute',
+               'play_ids', 'queue_ids'}   # play_ids・queue_ids：AI（MCP）から曲を再生・キューへ
+
+
+# ---------- CD ----------
+CD_CACHE = {}   # ドライブ → (目次, ディスク ID)
+
+
+def cd_toc(letter):
+    import cdrom
+    letter = str(letter or '').strip().rstrip('\\').upper()
+    if letter not in cdrom.drives():
+        raise ApiError(404, 'CD ドライブが見つかりません')
+    if jobs.state['running'] and jobs.state['kind'] == 'cd' and letter in CD_CACHE:
+        return letter, CD_CACHE[letter]['toc']
+    with cdrom.Drive(letter) as d:
+        change = d.has_disc()
+        if change is None:
+            CD_CACHE.pop(letter, None)
+            raise ApiError(404, 'CD が入っていません')
+        c = CD_CACHE.get(letter)
+        if c and c.get('change') == change:
+            return letter, c['toc']
+        toc = d.toc()
+        CD_CACHE[letter] = {'toc': toc, 'disc_id': cdrom.musicbrainz_disc_id(toc), 'change': change, 'label': d.label()}
+    return letter, toc
+
+
+def cd_status():
+    """ドライブと、入っている CD の目次"""
+    import cdrom
+    out = []
+    for letter in cdrom.drives():
+        item = {'drive': letter, 'disc': False}
+        busy = jobs.state['running'] and jobs.state['kind'] == 'cd'
+        try:
+            if not (busy and letter in CD_CACHE):
+                cd_toc(letter)   # 入れ替えていなければ、前に読んだ目次を使う
+            item.update(disc=True, **{k: v for k, v in CD_CACHE[letter].items() if k != 'change'})
+        except ApiError:
+            pass   # 入っていない
+        except (OSError, KeyError) as e:
+            item['error'] = str(e)
+        out.append(item)
+    folders = lib.folders()
+    return {'drives': out, 'dest': lib.get_setting('cd_dest', folders[0] if folders else ''),
+            'verify': lib.get_setting('cd_verify', False),
+            'pattern': lib.get_setting('organize_pattern', organize.PRESETS['artist_album'])}
+
+
+def clean_cd_meta(m):
+    s = lambda v, n=300: str(v or '').strip()[:n]
+    tracks = []
+    for t in m.get('tracks') or []:
+        try:
+            num = int(t.get('num'))
+        except (TypeError, ValueError):
+            continue
+        tracks.append({'num': num, 'title': s(t.get('title')), 'artist': s(t.get('artist')),
+                       'mb_track': s(t.get('mb_track'), 64), 'mb_recording': s(t.get('mb_recording'), 64)})
+
+    def num(v, d):
+        try:
+            return max(1, min(99, int(v)))
+        except (TypeError, ValueError):
+            return d
+    return {'album': s(m.get('album')), 'albumartist': s(m.get('albumartist')), 'year': s(m.get('year'), 10),
+            'genre': s(m.get('genre'), 100), 'disc': num(m.get('disc'), 1), 'disctotal': num(m.get('disctotal'), 1),
+            'release_id': s(m.get('release_id'), 64), 'label': s(m.get('label')), 'catalog': s(m.get('catalog'), 100),
+            'barcode': s(m.get('barcode'), 40), 'tracks': tracks}
+
+
+def cd_dest(body):
+    dest = os.path.normpath(str(body.get('dest') or '').strip().strip('"')) if body.get('dest') else ''
+    if not dest or not os.path.isdir(dest):
+        raise ApiError(400, '保存先のフォルダが見つかりません')
+    pattern = lib.get_setting('organize_pattern', organize.PRESETS['artist_album'])
+    opts = lib.get_setting('organize_opts') or organize.detect(lib.all())
+    return dest, pattern, opts
+
+
+# ---------- AI からの変更案（MCP サーバー mcp_server.py から） ----------
+# AI はタグを直接書き換えない。変更案として預かり、画面でユーザーが承認したものだけ保存する
+AI_FILE = os.path.join(BASE, 'data', 'ai_proposals.json')
+AI_LOCK = threading.Lock()
+
+
+def ai_load():
+    try:
+        with open(AI_FILE, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def ai_save(items):
+    os.makedirs(os.path.dirname(AI_FILE), exist_ok=True)
+    tmp = AI_FILE + '.part'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(items[-200:], f, ensure_ascii=False)   # 古いものは 200 件まで
+    os.replace(tmp, AI_FILE)
+
+
+def ai_current_tags(t):
+    """今ファイルに入っているタグ（基本＋詳細）"""
+    cur = {k: '' for k in tags.FIELDS + tags.EXTRA}
+    try:
+        info = tags.read(t['path'])
+        cur.update({k: info.get(k) for k in tags.FIELDS if k in info})
+        cur.update(tags.read_extra(t['path']))
+    except Exception:
+        cur.update({k: t.get(k) for k in tags.FIELDS})
+    return {k: '' if v is None else str(v) for k, v in cur.items()}
+
+
+def ai_propose(body):
+    note = str(body.get('note') or '').strip()[:1000]
+    changes = body.get('changes')
+    if not isinstance(changes, list) or not changes:
+        raise ApiError(400, 'changes（[{id, fields}]）を入れてください')
+    if len(changes) > 2000:
+        raise ApiError(400, '一度に出せる変更案は 2000 曲までです')
+    allowed = set(tags.FIELDS + tags.EXTRA)
+    out, skipped = [], []
+    for c in changes:
+        try:
+            tid = int(c.get('id'))
+        except (TypeError, ValueError, AttributeError):
+            skipped.append({'id': c.get('id') if isinstance(c, dict) else None, 'reason': 'id がない'})
+            continue
+        t = lib.get(tid)
+        if not t:
+            skipped.append({'id': tid, 'reason': '曲が見つからない'})
+            continue
+        fields = c.get('fields') or {}
+        bad = [k for k in fields if k not in allowed]
+        cur = ai_current_tags(t)
+        diff = {}
+        for k, v in fields.items():
+            if k not in allowed:
+                continue
+            v = '' if v is None else str(v).strip()[:5000]
+            if v != cur.get(k, ''):
+                diff[k] = {'from': cur.get(k, ''), 'to': v}
+        if bad:
+            skipped.append({'id': tid, 'reason': '変えられない項目: ' + ', '.join(bad)})
+        if diff:
+            out.append({'id': tid, 'title': t.get('title') or t.get('file'), 'artist': t.get('artist') or '', 'album': t.get('album') or '',
+                        'diff': diff})
+    if not out:
+        return {'id': None, 'count': 0, 'skipped': skipped, 'message': '今のタグと同じなので、変更案はありません'}
+    with AI_LOCK:
+        items = ai_load()
+        pid = (max([p['id'] for p in items] or [0]) + 1)
+        items.append({'id': pid, 'at': time.time(), 'note': note, 'status': 'pending', 'changes': out})
+        ai_save(items)
+    EVENTS.publish('proposal', {'id': pid, 'count': len(out)}, to='main')
+    return {'id': pid, 'count': len(out), 'skipped': skipped,
+            'message': 'アプリに変更案として届けました。ユーザーが画面で承認するまで、ファイルは書き換わりません。'}
+
+
+def ai_resolve(pid, body):
+    status = body.get('status')
+    if status not in ('applied', 'rejected', 'partial'):
+        raise ApiError(400, 'status は applied・rejected・partial')
+    with AI_LOCK:
+        items = ai_load()
+        p = next((x for x in items if x['id'] == pid), None)
+        if not p:
+            raise ApiError(404, '変更案が見つかりません')
+        p['status'] = status
+        p['resolved_at'] = time.time()
+        p['applied_ids'] = [int(i) for i in body.get('applied_ids') or []]
+        ai_save(items)
+    return {'ok': True}
+
+
+# ---------- 形式の変換 ----------
+
+def convert_plan(body):
+    """変換先のパス。dest_mode：same＝元と同じフォルダ（拡張子だけ変える）／folder＝別のフォルダへ（名前の付け方は整理と同じ）"""
+    import converter
+    fmt = str(body.get('fmt') or '')
+    if fmt not in converter.FORMATS:
+        raise ApiError(400, '変換先の形式を選んでください')
+    o = body.get('opts') or {}
+    opts = {'kbps': int(o.get('kbps') or 0) or None, 'vbr': bool(o.get('vbr')), 'quality': o.get('quality') if o.get('quality') in ('high', 'normal', 'small') else 'normal',
+            'bits': 24 if o.get('bits') == 24 else 'keep' if o.get('bits') == 'keep' else 16,
+            'max_rate': int(o.get('max_rate') or 0) or None}
+    dest_mode = 'folder' if body.get('dest_mode') == 'folder' else 'same'
+    dest = os.path.normpath(str(body.get('dest') or '').strip().strip('"')) if body.get('dest') else ''
+    if dest_mode == 'folder' and (not dest or not os.path.isdir(dest)):
+        raise ApiError(400, '保存先のフォルダが見つかりません')
+    ext = converter.FORMATS[fmt]['ext']
+    pattern = lib.get_setting('organize_pattern', organize.PRESETS['artist_album'])
+    oopts = lib.get_setting('organize_opts') or organize.detect(lib.all())
+    items, seen = [], set()
+    for tid in body.get('ids') or []:
+        t = lib.get(int(tid))
+        if not t:
+            continue
+        same_fmt = (t['format'] == fmt) or (fmt == 'ogg' and t['format'] == 'oga')
+        if dest_mode == 'same':
+            dst = os.path.splitext(t['path'])[0] + ext
+        else:
+            dst = os.path.join(dest, *organize.render(pattern, t, oopts)) + ext
+        key = os.path.normcase(dst)
+        skip = '同じ形式' if same_fmt and dest_mode == 'same' else '同じ名前が重なる' if key in seen else None
+        seen.add(key)
+        items.append({'id': t['id'], 'src': t['path'], 'dst': dst, 'exists': os.path.exists(dst), 'skip': skip,
+                      'm4a': t['format'] in ('m4a', 'mp4'), 'seconds': t['duration'] or 0})
+    secs = sum(i['seconds'] for i in items if not i['skip'])
+    return {'fmt': fmt, 'opts': opts, 'dest_mode': dest_mode, 'dest': dest, 'items': items,
+            'size': int(converter.estimate_size(fmt, secs, opts)), 'seconds': secs}
+
+
+RULE_SORTS = {'added', 'plays', 'last_played', 'not_played', 'rating', 'random', 'album', 'title', 'year'}
+
+
+def clean_rule(r):
+    """自動のプレイリストの条件：検索の書き方（q）・並べ方・何曲まで"""
+    if not isinstance(r, dict):
+        raise ApiError(400, '条件が正しくありません')
+    q = str(r.get('q') or '').strip()[:500]
+    sort = r.get('sort') if r.get('sort') in RULE_SORTS else 'album'
+    try:
+        limit = max(0, min(10000, int(r.get('limit') or 0)))
+    except (TypeError, ValueError):
+        limit = 0
+    return {'q': q, 'sort': sort, 'limit': limit}
+
+
+def apply_moves(items, auto=False):
+    """整理の計画（[{id, from, to}]）どおりにファイルを動かす。ジャケット画像も一緒に、空になったフォルダはごみ箱へ。
+    元に戻すための記録（organize_undo）を残す。auto（管理フォルダの自動の付け直し）のときは、
+    手で整理した記録を消さないように、前の記録も auto のときだけ書き足す。→ (動かした id, できなかったもの)"""
+    moved, failed = {}, []
+    log = {'at': time.time(), 'moves': [], 'images': [], 'auto': auto}
+    dests = {}  # 元のフォルダ → 行き先のフォルダ
+    for it in items:
+        try:
+            organize.move(it['from'], it['to'])
+            lib.update_path(it['id'], it['to'])
+            moved[it['id']] = None
+            log['moves'].append(it)
+            dests.setdefault(os.path.dirname(it['from']), set()).add(os.path.dirname(it['to']))
+        except PermissionError:
+            failed.append(f'{os.path.basename(it["from"])}: ほかのソフトが使っています（再生中の曲は止めてから）')
+        except Exception as e:
+            failed.append(f'{os.path.basename(it["from"])}: {e}')
+    # フォルダのジャケット画像も、曲が全部同じ行き先へ移ったなら一緒に動かす
+    for old, news in dests.items():
+        fc = lib.folder_cover(old)
+        new = next(iter(news))
+        if fc and len(news) == 1 and not lib.by_dir(old) and not lib.folder_cover(new):
+            to = os.path.join(new, os.path.basename(fc))
+            try:
+                organize.move(fc, to)
+                log['images'].append({'from': fc, 'to': to})
+            except Exception as e:
+                failed.append(f'{os.path.basename(fc)}: {e}')
+        lib.refresh_folder_cover(old)
+        for n in news:
+            lib.refresh_folder_cover(n)
+    # 曲がいなくなって空になったフォルダはごみ箱へ（画像などが残っていれば残す）
+    for d in sorted(dests, key=len, reverse=True):
+        lib._trash_empty_parents(d)
+    if log['moves']:
+        old = lib.get_setting('organize_undo')
+        if auto and old:
+            if not old.get('auto'):
+                return list(moved), failed   # 手で整理した記録を残す（自動のぶんは戻せない）
+            log['moves'] = (old['moves'] + log['moves'])[-2000:]
+            log['images'] = old['images'] + log['images']
+        lib.set_setting('organize_undo', log)
+    return list(moved), failed
+
+
+# ---------- 管理フォルダ・取り込み ----------
+# 管理フォルダ：ドロップした曲の取り込み先。auto がオンなら、タグを直した曲（管理フォルダの中だけ）の
+# ファイル名とフォルダを、タグに合わせて自動で付け直す。名前の付け方は「ファイル名の整理」と同じ。
+
+# ミュージックビデオの並べ方（タグの曲名がない動画は、元の名前のまま）
+VIDEO_PRESETS = {
+    'artist_title': '{artist}/{title}',
+    'artist_dash_title': '{artist} - {title}',
+    'title': '{title}',
+    'keep': '',   # 元の名前のまま
+}
+
+
+def managed_conf():
+    c = {'dir': '', 'video_dir': '', 'auto': False, 'video_pattern': 'artist_title', 'video_auto': False,
+         **(lib.get_setting('managed') or {})}
+    if c['dir'] and not os.path.isdir(c['dir']):
+        c['missing'] = True
+    if c['video_dir'] and not os.path.isdir(c['video_dir']):
+        c['missing_video'] = True
+    return c
+
+
+def video_target(path, tg, vdir, c=None):
+    """動画の行き先（タグと並べ方から）。曲名のタグがない・「元の名前のまま」なら None"""
+    c = c or managed_conf()
+    pattern = VIDEO_PRESETS.get(c.get('video_pattern'), '')
+    if not pattern or not (tg or {}).get('title'):
+        return None
+    t = {'path': path, **{k: tg.get(k) or '' for k in ('title', 'artist', 'albumartist', 'album', 'year', 'genre')}}
+    if not t['artist']:
+        t['artist'] = t['albumartist']
+    opts = {'disc': 'never', 'replace': name_rule()[1].get('replace', 'fullwidth')}
+    return os.path.join(vdir, *organize.render(pattern, t, opts)) + os.path.splitext(path)[1]
+
+
+def video_rename(v):
+    """MV の自動の付け直し（タグを保存したあと。動画の管理フォルダの中だけ）。→ 新しい場所か None"""
+    c = managed_conf()
+    vdir = c['video_dir']
+    if not c['video_auto'] or not vdir or c.get('missing_video'):
+        return None
+    if not os.path.normcase(os.path.abspath(v['path'])).startswith(os.path.normcase(os.path.abspath(vdir)).rstrip('\\/') + os.sep):
+        return None
+    import videos
+    dst = video_target(v['path'], videos.read_tags(v['path']), vdir, c)
+    if not dst or os.path.normcase(dst) == os.path.normcase(v['path']):
+        return None
+    base, ext = os.path.splitext(dst)
+    n = 2
+    while os.path.exists(dst):
+        dst, n = f'{base} ({n}){ext}', n + 1
+    if len(dst) > organize.MAX_PATH:
+        raise ApiError(400, '場所の文字数が長すぎます')
+    organize.move(v['path'], dst)
+    # 手で決めた曲との結び付けは、動画の id（場所から作る）が変わるので付け替える
+    links = dict(lib.get_setting('video_links') or {})
+    if v['id'] in links:
+        links[videos.vid(dst)] = links.pop(v['id'])
+        lib.set_setting('video_links', links)
+    prim = dict(lib.get_setting('video_primary') or {})
+    if v['id'] in prim.values():
+        lib.set_setting('video_primary', {k: (videos.vid(dst) if x == v['id'] else x) for k, x in prim.items()})
+    lib._trash_empty_parents(os.path.dirname(v['path']))
+    videos.forget()
+    return dst
+
+
+def name_rule():
+    pattern = lib.get_setting('organize_pattern', organize.PRESETS['artist_album'])
+    opts = lib.get_setting('organize_opts') or organize.detect(lib.all())
+    return pattern, opts
+
+
+def in_managed(path, c=None):
+    c = c or managed_conf()
+    if not c['dir'] or c.get('missing'):
+        return False
+    return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(os.path.abspath(c['dir'])).rstrip('\\/') + os.sep)
+
+
+def managed_rename(tracks):
+    """管理フォルダの自動の付け直し（タグを保存したあと）。→ (新しい曲の情報, できなかったもの)"""
+    c = managed_conf()
+    if not c['auto']:
+        return [], []
+    ts = [t for t in tracks if t and in_managed(t['path'], c)]
+    if not ts or lib.status['scanning'] or jobs.state['running']:
+        return [], []
+    pattern, opts = name_rule()
+    items, errors = organize.plan(ts, [c['dir']], pattern, opts)
+    if not items:
+        return [], [f'{os.path.basename(e["from"])}: {e["error"]}' for e in errors]
+    moved, failed = apply_moves(items, auto=True)
+    return [lib.get(i) for i in moved], failed + [f'{os.path.basename(e["from"])}: {e["error"]}' for e in errors]
+
+
+def import_plan(paths):
+    c = managed_conf()
+    import importer
+    pattern, opts = name_rule()
+    mdir = c['dir'] if c['dir'] and not c.get('missing') else None
+    vdir = c['video_dir'] if c['video_dir'] and not c.get('missing_video') else None
+    import videos
+    p = importer.plan(paths, mdir, pattern, opts, [t['path'] for t in lib.all()], lib.folders(), vdir,
+                      lambda f: video_target(f, videos.read_tags(f), vdir, c))
+    p['bytes'] = sum(i['size'] for i in p['items']) + sum(os.path.getsize(im['from']) for im in p['images'])
+    # 空き：曲と動画で別のドライブのこともあるので、行き先ごとに見る
+    need = {}
+    for i in p['items'] + p['images']:
+        d = vdir if i.get('video') else mdir
+        need[d] = need.get(d, 0) + (i.get('size') or os.path.getsize(i['from']))
+    p['free'] = min([jobs.free_space(d) - n + p['bytes'] for d, n in need.items()] or [0])
+    p['dest'] = mdir or ''
+    p['video_dest'] = vdir or ''
+    p['pattern'] = pattern
+    return p
+
+
+def import_start(paths):
+    if jobs.state['running']:
+        raise ApiError(409, 'ほかのコピーが終わってからにしてください')
+    p = import_plan(paths)
+    if not p['items']:
+        raise ApiError(400, '取り込む曲がありません')
+    if p['bytes'] > p['free']:
+        raise ApiError(400, '取り込み先の空きが足りません')
+    items, images = p['items'], p['images']
+
+    def run(job):
+        done = nvid = 0
+        for it in items + images:
+            job['current'] = it['from']
+            try:
+                jobs.copy_file(it['from'], it['to'], job)
+                done += 'size' in it and not it.get('video')
+                nvid += bool(it.get('video'))
+            except jobs.Cancelled:
+                raise
+            except OSError as e:
+                job['errors'].append(f'{os.path.basename(it["from"])}: {e}')
+            job['done'] += 1
+        lib.scan()   # 取り込んだ曲を一覧へ
+        return {'imported': done, 'videos': nvid, 'dest': p['dest']}
+
+    jobs.start('import', '取り込み', len(items) + len(images), p['bytes'], run)
+    return jobs.public()
+
+
+DRAG_DIR = os.path.join(BASE, 'data', 'dragout')
+
+
+def _safe_name(s):
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', s).strip().rstrip('. ')
+    return s[:120]
+
+
+def album_out_folder(name, artist, files):
+    """アルバムを外へ出すときのフォルダ。
+    ① 曲の入っているフォルダに、そのアルバムの曲しかなければ、そのフォルダをそのまま（ジャケット画像なども一緒に）
+    ② ほかの曲と同じフォルダなら、アルバム名のフォルダを data/dragout に作り、ハードリンクで曲を並べる
+       （ハードリンクは場所を取らず、元のファイルには触らない）
+    作れないとき（名前がない・別のドライブ）は None → 曲のファイルをそのまま渡す"""
+    if not files:
+        return None
+    want = {os.path.normcase(os.path.abspath(p)) for p in files}
+    try:
+        common = os.path.commonpath([os.path.dirname(p) for p in files])
+    except ValueError:   # ドライブがまたがっている
+        common = None
+    roots = {os.path.normcase(os.path.abspath(r)) for r in lib.folders()}
+    if common and os.path.dirname(common) != common:
+        nc = os.path.normcase(os.path.abspath(common))
+        # ライブラリのフォルダそのものやその上は出さない（全部の曲になってしまう）
+        if not any(nc == r or r.startswith(nc + os.sep) for r in roots):
+            import tags
+            import videos
+            clean = True
+            for dp, _dn, fn in os.walk(common):
+                for f in fn:
+                    p = os.path.join(dp, f)
+                    if os.path.splitext(f)[1].lower() not in tags.EXTS:
+                        continue
+                    if os.path.normcase(os.path.abspath(p)) in want:
+                        continue
+                    if f.lower().endswith('.mp4') and videos.is_video_file(p):
+                        continue   # ミュージックビデオは一緒でよい
+                    clean = False
+                    break
+                if not clean:
+                    break
+            if clean:
+                return common
+    # ② ハードリンクでまとめる
+    folder = _safe_name(name)
+    if not folder:
+        return None
+    os.makedirs(DRAG_DIR, exist_ok=True)
+    import shutil
+    for d in os.listdir(DRAG_DIR):   # 前のぶん（1日たったもの。コピーの途中かもしれないので、すぐには消さない）
+        p = os.path.join(DRAG_DIR, d)
+        try:
+            if time.time() - os.path.getmtime(p) > 86400:
+                shutil.rmtree(p, ignore_errors=True)
+        except OSError:
+            pass
+    base = os.path.join(DRAG_DIR, f'{time.time():.6f}'.replace('.', ''))
+    dest = os.path.join(base, folder)
+    try:
+        os.makedirs(dest)
+        for p in files:
+            rel = os.path.relpath(p, common) if common else os.path.basename(p)
+            if rel.startswith('..'):
+                rel = os.path.basename(p)
+            q = os.path.join(dest, rel)
+            os.makedirs(os.path.dirname(q), exist_ok=True)
+            n = 2
+            while os.path.exists(q):
+                s, e = os.path.splitext(os.path.join(dest, rel))
+                q, n = f'{s} ({n}){e}', n + 1
+            os.link(p, q)
+        return dest
+    except OSError as e:
+        print('アルバムのフォルダを作れませんでした:', e)
+        shutil.rmtree(base, ignore_errors=True)
+        return None
+
+
+def remote_command(cmd, arg=None):
+    """ミニプレイヤー・タスクバーのボタンから本体の画面へ"""
+    if cmd not in REMOTE_CMDS:
+        raise ApiError(400, '知らない操作です')
+    if cmd == 'open_main':
+        if hooks['mini']:
+            hooks['mini'](False)
+        if hooks['focus']:
+            hooks['focus']()
+        return
+    EVENTS.publish('cmd', {'cmd': cmd, 'arg': arg}, to='main')
+
+# 外のサイトで探す（右クリックの「YouTube で探す」など）。ここに無いところは開かない
+SEARCH_SITES = {
+    'youtube': 'https://www.youtube.com/results?search_query={q}',
+    'niconico': 'https://www.nicovideo.jp/search/{q}',
+    'seiga': 'https://seiga.nicovideo.jp/search/{q}',
+    'google': 'https://www.google.com/search?q={q}',
+    'googleimg': 'https://www.google.com/search?tbm=isch&q={q}',
+}
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def pick_folder():
+    """Windows のフォルダ選択ダイアログ"""
+    result = {}
+
+    def run():
+        import tkinter
+        from tkinter import filedialog
+        root = tkinter.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        result['path'] = filedialog.askdirectory(title='音楽のフォルダを選ぶ', mustexist=True)
+        root.destroy()
+
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    p = result.get('path')
+    return os.path.normpath(p) if p else None
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # ---------- 共通 ----------
+
+    def _send(self, status, body=b'', ctype='application/json; charset=utf-8', headers=None):
+        self.send_response(status)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def _json(self, obj, status=200):
+        self._send(status, json.dumps(obj, ensure_ascii=False).encode('utf-8'))
+
+    def _body(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 30 * 1024 * 1024:
+            raise ApiError(413, '送る内容が大きすぎます')
+        raw = self.rfile.read(n) if n else b''
+        return json.loads(raw.decode('utf-8')) if raw else {}
+
+    def _check(self, write):
+        # DNS リバインディングと、ほかのサイトからの書き換えを防ぐ
+        if self.headers.get('Host') not in ALLOWED_HOSTS:
+            raise ApiError(403, 'forbidden')
+        if write:
+            origin = self.headers.get('Origin')
+            if self.headers.get('X-MP') != '1' or (origin and origin.split('//', 1)[-1] not in ALLOWED_HOSTS):
+                raise ApiError(403, 'forbidden')
+
+    def _dispatch(self, write):
+        try:
+            self._check(write)
+            url = urlparse(self.path)
+            route = self.route_post if write else self.route_get
+            route(url.path, parse_qs(url.query))
+        except ApiError as e:
+            self._json({'error': str(e)}, e.status)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            try:
+                self._json({'error': f'{type(e).__name__}: {e}'}, 500)
+            except Exception:
+                pass
+
+    def do_GET(self):
+        self._dispatch(False)
+
+    def do_HEAD(self):
+        self._dispatch(False)
+
+    def do_POST(self):
+        self._dispatch(True)
+
+    def convert_start(self, body):
+        import converter
+        plan = convert_plan(body)
+        if not plan['items']:
+            raise ApiError(400, '変換できる曲がありません')
+        fmt, opts = plan['fmt'], plan['opts']
+        items, missing = [], []
+        for it in plan['items']:
+            if it.get('skip'):
+                continue
+            t = lib.get(it['id'])
+            src, tag_src = t['path'], None
+            if t['format'] in ('m4a', 'mp4'):
+                # M4A は画面で読み解いた WAV から（先に /api/convert/pcm へ送ってもらう）
+                src, tag_src = conv_pcm_path(t), t['path']
+                if not os.path.isfile(src):
+                    missing.append(t['id'])
+                    continue
+            items.append({'src': src, 'dst': it['dst'], 'tag_src': tag_src, 'seconds': t['duration'] or 0,
+                          'folder_cover': None if t.get('has_cover') else lib.folder_cover(os.path.dirname(t['path']))})
+        if missing:
+            raise ApiError(409, 'M4A の読み込みが終わっていません')
+        if not items:
+            raise ApiError(400, '変換できる曲がありません（同じ形式の曲は飛ばします）')
+        lib.set_setting('convert_opts', {'fmt': fmt, 'opts': opts, 'dest_mode': plan['dest_mode'], 'dest': plan['dest']})
+        roots = [os.path.normcase(os.path.abspath(r)) for r in lib.folders()]
+        in_lib = any(os.path.normcase(os.path.abspath(i['dst'])).startswith(tuple(r + os.sep for r in roots)) for i in items)
+
+        def run(job):
+            if WATCH:
+                WATCH.pause(3600)
+            try:
+                r = converter.run(job, items, fmt, {**opts, 'overwrite': bool(body.get('overwrite'))})
+            finally:
+                if WATCH:
+                    WATCH.paused_until = 0
+                for i in items:   # 読み解いた M4A の WAV は消す
+                    if i.get('tag_src'):
+                        try:
+                            os.remove(i['src'])
+                        except OSError:
+                            pass
+            if in_lib:
+                lib.scan()
+            return r
+        total = sum(int(i['seconds'] * 1000) for i in items)
+        label = f'{converter.FORMATS[fmt]["label"].split("（")[0]} への変換'
+        if not jobs.start('convert', label, len(items), total, run):
+            raise ApiError(409, 'ほかのコピーや取り込みが動いています。終わってから試してください')
+        return self._json({'ok': True, 'count': len(items)})
+
+    def cd_rip(self, body):
+        import cdrom
+        import ripper
+        letter, toc = cd_toc(body.get('drive'))
+        meta = clean_cd_meta(body.get('meta') or {})
+        dest, pattern, opts = cd_dest(body)
+        audio = {t['num']: t for t in toc['tracks'] if t['audio']}
+        nums = [int(n) for n in body.get('tracks') or [] if int(n) in audio]
+        if not nums:
+            raise ApiError(400, '取り込むトラックを選んでください')
+        paths = ripper.plan_paths(meta, nums, dest, pattern, opts)
+        verify = bool(body.get('verify'))
+        lib.set_setting('cd_dest', dest)
+        lib.set_setting('cd_verify', verify)
+        cover = None
+        url = str(body.get('cover_url') or '')
+        if url:
+            try:
+                cover = suggest.fetch_cover(url)
+            except Exception as e:
+                print('ジャケットを取れませんでした:', e)
+        total_bytes = sum(audio[n]['sectors'] for n in nums) * cdrom.SECTOR * (2 if verify else 1)
+
+        def run(job):
+            if WATCH:
+                WATCH.pause(3600)   # 書いている途中で読み込まないように（終わったら自分で読み込む）
+            try:
+                r = ripper.rip(job, letter, toc, meta, nums, paths, verify, cover)
+            finally:
+                if WATCH:
+                    WATCH.paused_until = 0
+            lib.scan()
+            return r
+        if not jobs.start('cd', f'CD の取り込み（{meta.get("album") or letter}）', len(nums), total_bytes, run):
+            raise ApiError(409, 'ほかのコピーや取り込みが動いています。終わってから試してください')
+        return self._json({'ok': True, 'items': [{'num': n, 'path': p} for n, p in paths.items()]})
+
+    def event_stream(self, who):
+        """Server-Sent Events：つながっているあいだ、お知らせを流し続ける"""
+        import queue
+        if who not in ('main', 'mini'):
+            raise ApiError(400, 'who は main か mini')
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+        self.send_header('Cache-Control', 'no-cache')
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.close_connection = True
+        q = EVENTS.subscribe(who)
+        if who == 'mini':
+            EVENTS.publish('mini', {'count': EVENTS.count('mini')}, to='main')
+        try:
+            if who == 'mini' and REMOTE['state']:
+                q.put_nowait(('state', REMOTE['state']))
+            self.wfile.write(b': hello\n\n')
+            self.wfile.flush()
+            while True:
+                try:
+                    ev, data = q.get(timeout=20)
+                    msg = f'event: {ev}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n'
+                except queue.Empty:
+                    msg = ': ping\n\n'   # つながっているかの確かめ
+                self.wfile.write(msg.encode('utf-8'))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+        finally:
+            EVENTS.unsubscribe(q)
+            if who == 'mini':
+                EVENTS.publish('mini', {'count': EVENTS.count('mini')}, to='main')
+
+    def _track(self, tid):
+        t = lib.get(int(tid))
+        if not t:
+            raise ApiError(404, '曲が見つかりません')
+        return t
+
+    # ---------- GET ----------
+
+    def route_get(self, path, q):
+        if path == '/' or path.startswith('/static/'):
+            return self.static('index.html' if path == '/' else path[len('/static/'):])
+        if path == '/api/tracks':
+            return self._json({'tracks': lib.all()})
+        if path == '/api/status':
+            return self._json(lib.status)
+        if path == '/api/events':
+            return self.event_stream((q.get('who') or ['main'])[0])
+        if path == '/api/remote/state':
+            return self._json(REMOTE['state'])
+        if path == '/api/settings':
+            return self._json({'folders': lib.folders(), **lib.excludes()})
+        m = re.fullmatch(r'/audio/(\d+)', path)
+        if m:
+            return self.audio(self._track(m.group(1)))
+        m = re.fullmatch(r'/(cover|thumb)/(\d+)', path)
+        if m:
+            src = (q.get('src') or ['auto'])[0]
+            return self.art(self._track(m.group(2)), src, small=m.group(1) == 'thumb')
+        if path == '/api/playlists':
+            return self._json({'playlists': lib.playlists()})
+        if path == '/api/cleanup':
+            return self._json({'problems': lib.problems, 'auto_clean': lib.get_setting('auto_clean', False)})
+        if path == '/api/organize':
+            saved = lib.get_setting('organize_opts')
+            detected = organize.detect(lib.all())
+            undo = lib.get_setting('organize_undo')
+            return self._json({'presets': organize.PRESETS,
+                               'pattern': lib.get_setting('organize_pattern', organize.PRESETS['artist_album']),
+                               'opts': saved or detected, 'detected': detected, 'saved': bool(saved),
+                               'undo': {'at': undo['at'], 'count': len(undo['moves'])} if undo else None,
+                               'copy_dest': lib.get_setting('organize_copy_dest', '')})
+        if path == '/api/backup':
+            return self._json({'dest': lib.get_setting('backup_dest', ''), 'mirror': lib.get_setting('backup_mirror', False),
+                               'last': lib.get_setting('last_backup')})
+        if path == '/api/job':
+            return self._json(jobs.public())
+        if path == '/api/cd':
+            return self._json(cd_status())
+        if path == '/api/app-info':
+            # アプリのウィンドウで開いているか（外へのドラッグ・クリップボードが使えるか）
+            return self._json({'app': bool(hooks['drag_files'])})
+        if path == '/api/mcp/status':
+            import mcp_setup
+            return self._json(mcp_setup.status())
+        if path == '/api/mcp/http':
+            return self._json(MCP_HTTP.status())
+        if path == '/api/managed':
+            return self._json({**managed_conf(), 'pattern': name_rule()[0]})
+        if path == '/api/ai/proposals':
+            items = ai_load()
+            if q.get('status'):
+                items = [p for p in items if p['status'] == q['status'][0]]
+            return self._json({'proposals': items[::-1]})
+        m = re.fullmatch(r'/api/tracks/(\d+)/tags', path)
+        if m:
+            # 1 曲のタグ全部（基本＋詳細）。AI 用（MCP の get_tracks）
+            t = self._track(m.group(1))
+            return self._json({'id': t['id'], 'path': t['path'], 'format': t['format'], 'duration': t['duration'],
+                               'tags': ai_current_tags(t)})
+        if path == '/api/convert/opts':
+            folders = lib.folders()
+            return self._json(lib.get_setting('convert_opts') or {'fmt': 'mp3', 'opts': {'kbps': 256}, 'dest_mode': 'same', 'dest': ''})
+        if path == '/api/videos':
+            import videos
+            vs = videos.apply_links(videos.find(lib, 0 if q.get('fresh') else 30), lib.get_setting('video_links') or {})
+            prim = lib.get_setting('video_primary') or {}   # 曲 → いちばんの MV（1つの曲に MV がいくつかあるとき）
+            for v in vs:
+                v['primary'] = bool(v.get('track_id')) and prim.get(str(v['track_id'])) == v['id']
+            return self._json({'videos': vs})
+        m = re.fullmatch(r'/video-cover/([0-9a-f]{16})', path)
+        if m:
+            # ミュージックビデオのタグのジャケット（一覧のサムネイル）
+            import videos
+            v = next((x for x in videos.find(lib) if x['id'] == m.group(1)), None)
+            c = None
+            if v and v['taggable']:
+                try:
+                    c = tags.read_cover(v['path'])
+                except Exception:
+                    c = None
+            if not c:
+                raise ApiError(404, 'ジャケットがありません')
+            data, mime = c
+            self.send_response(200)
+            self.send_header('Content-Type', mime)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-cache')
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        m = re.fullmatch(r'/video/([0-9a-f]{16})', path)
+        if m:
+            import videos
+            v = next((x for x in videos.find(lib) if x['id'] == m.group(1)), None)
+            if not v:
+                raise ApiError(404, '動画が見つかりません')
+            return self.audio({'path': v['path'], 'format': v['format']})
+        if path == '/api/cast/devices':
+            return self._json({'devices': discover_all()})
+        if path == '/api/cast/status':
+            return self._json(CAST.status())
+        m = re.fullmatch(r'/api/tracks/(\d+)/info', path)
+        if m:
+            t = self._track(m.group(1))
+            if not os.path.isfile(t['path']):
+                raise ApiError(404, 'ファイルが見つかりません')
+            st = os.stat(t['path'])
+            # 曲と同じ名前の .lrc（歌詞のファイル）もあれば読む
+            lrc, lrc_path = None, os.path.splitext(t['path'])[0] + '.lrc'
+            if os.path.isfile(lrc_path):
+                raw = open(lrc_path, 'rb').read()
+                for enc in ('utf-8-sig', 'cp932'):
+                    try:
+                        lrc = raw.decode(enc)
+                        break
+                    except UnicodeDecodeError:
+                        continue
+            return self._json({'lrc': lrc, 'extra': tags.read_extra(t['path']), 'audio': tags.audio_info(t['path']),
+                               'pictures': tags.list_pictures(t['path']),
+                               'file': {'size': st.st_size, 'created': st.st_ctime, 'modified': st.st_mtime}})
+        m = re.fullmatch(r'/api/tracks/(\d+)/lyrics-online', path)
+        if m:
+            return self._json(LYRICS.lookup(self._track(m.group(1))))
+        m = re.fullmatch(r'/api/tracks/(\d+)/picture/(\d+)', path)
+        if m:
+            t = self._track(m.group(1))
+            p = tags.get_picture(t['path'], int(m.group(2)))
+            if not p:
+                raise ApiError(404, '画像がありません')
+            return self._send(200, p['data'], p['mime'], {'Cache-Control': 'no-cache'})
+        m = re.fullmatch(r'/api/suggest/(\d+)', path)
+        if m:
+            t = self._track(m.group(1))
+            return self._json(suggest.suggest(t, lib.by_dir(os.path.dirname(t['path'])), lib.folders()))
+        raise ApiError(404, 'not found')
+
+    def static(self, rel):
+        full = os.path.normpath(os.path.join(STATIC, rel))
+        if not full.startswith(STATIC + os.sep) or not os.path.isfile(full):
+            raise ApiError(404, 'not found')
+        ctype = mimetypes.guess_type(full)[0] or 'application/octet-stream'
+        if ctype.startswith('text/') or ctype.endswith('javascript'):
+            ctype += '; charset=utf-8'
+        with open(full, 'rb') as f:
+            self._send(200, f.read(), ctype, {'Cache-Control': 'no-cache'})
+
+    def audio(self, t):
+        path = t['path']
+        if not os.path.isfile(path):
+            raise ApiError(404, 'ファイルが見つかりません')
+        size = os.path.getsize(path)
+        import videos
+        ctype = AUDIO_TYPES.get(t['format']) or videos.VIDEO_TYPES.get(t['format'], 'application/octet-stream')
+        start, end = 0, size - 1
+        rng = self.headers.get('Range')
+        status = 200
+        if rng:
+            m = re.fullmatch(r'bytes=(\d*)-(\d*)', rng.strip())
+            if not m or (not m.group(1) and not m.group(2)):
+                return self._send(416, headers={'Content-Range': f'bytes */{size}'})
+            if m.group(1):
+                start = int(m.group(1))
+                if m.group(2):
+                    end = min(int(m.group(2)), size - 1)
+            else:
+                start = max(0, size - int(m.group(2)))
+            if start > end:
+                return self._send(416, headers={'Content-Range': f'bytes */{size}'})
+            status = 206
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('Content-Length', str(length))
+        if status == 206:
+            self.send_header('Content-Range', f'bytes {start}-{end}/{size}')
+        self.end_headers()
+        if self.command == 'HEAD':
+            return
+        with open(path, 'rb') as f:
+            f.seek(start)
+            left = length
+            while left > 0:
+                chunk = f.read(min(256 * 1024, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    def _art_source(self, t, src):
+        """ジャケットの元。src: embed（曲に埋め込み）／folder（フォルダの画像）／auto（埋め込み→フォルダ）
+        返り値: (読み出す関数, サムネイルの名前の元)"""
+        d = os.path.dirname(t['path'])
+        if src in ('embed', 'auto') and t['has_cover'] and os.path.isfile(t['path']):
+            return (lambda: tags.read_cover(t['path'])), f'{t["id"]}_{int(t["mtime"] or 0)}'
+        fc = lib.folder_cover(d) if src in ('folder', 'auto') else None
+        if fc:
+            def read():
+                with open(fc, 'rb') as f:
+                    data = f.read()
+                return data, tags.sniff_mime(data) or 'image/jpeg'
+            key = hashlib.md5(os.path.normcase(fc).encode('utf-8')).hexdigest()[:16]
+            return read, f'f{key}_{int(os.path.getmtime(fc))}'
+        raise ApiError(404, 'ジャケットがありません')
+
+    def art(self, t, src, small):
+        read, key = self._art_source(t, src)
+        cache = {'Cache-Control': 'private, max-age=31536000'}
+        if not small:
+            data, mime = read()
+            return self._send(200, data, mime, cache)
+        # 一覧用の小さいジャケット（320px の JPEG）。作ったものは data/thumbs に取っておく
+        full = os.path.join(THUMBS, key + '.jpg')
+        if not os.path.isfile(full):
+            data, mime = read()
+            try:
+                from PIL import Image
+            except ImportError:
+                return self._send(200, data, mime, cache)
+            os.makedirs(THUMBS, exist_ok=True)
+            im = Image.open(io.BytesIO(data))
+            im.draft('RGB', (640, 640))  # 大きい JPEG は縮めながら読む
+            im = im.convert('RGB')
+            im.thumbnail((320, 320), Image.LANCZOS)
+            tmp = full + f'.{threading.get_ident()}.tmp'
+            im.save(tmp, 'JPEG', quality=86)
+            os.replace(tmp, full)
+            prefix = key.rsplit('_', 1)[0] + '_'
+            for old in glob.glob(os.path.join(THUMBS, prefix + '*.jpg')):
+                if old != full:
+                    try:
+                        os.remove(old)
+                    except OSError:
+                        pass
+        with open(full, 'rb') as f:
+            self._send(200, f.read(), 'image/jpeg', cache)
+
+    # ---------- POST ----------
+
+    def route_post(self, path, q):
+        m = re.fullmatch(r'/api/cast/pcm/(\d+)', path)
+        if m:
+            return self.receive_pcm(self._track(m.group(1)))
+        m = re.fullmatch(r'/api/convert/pcm/(\d+)', path)
+        if m:
+            return self.receive_pcm(self._track(m.group(1)), convert=True)
+        body = self._body()
+        if path == '/api/scan':
+            lib.scan()
+            return self._json(lib.status)
+        if path == '/api/settings':
+            def dirs(key):
+                return list(dict.fromkeys(os.path.normpath(f.strip()) for f in body.get(key, []) if f.strip()))
+            folders, ex_dirs = dirs('folders'), dirs('exclude_dirs')
+            bad = [f for f in folders + ex_dirs if not os.path.isdir(f)]
+            if bad:
+                raise ApiError(400, 'フォルダが見つかりません: ' + ', '.join(bad))
+            patterns = list(dict.fromkeys(p.strip() for p in body.get('exclude_patterns', []) if p.strip()))
+            lib.set_setting('folders', folders)
+            lib.set_setting('exclude_dirs', ex_dirs)
+            lib.set_setting('exclude_patterns', patterns)
+            lib.scan()
+            if WATCH:
+                WATCH.set_roots(lib.folders())
+            return self._json({'folders': lib.folders(), **lib.excludes()})
+        if path == '/api/pick-folder':
+            return self._json({'path': (hooks['pick_folder'] or pick_folder)()})
+        if path == '/api/window/fullscreen':
+            if not hooks['fullscreen']:
+                return self._json({'ok': False})  # ブラウザで開いているとき
+            hooks['fullscreen'](bool(body.get('on')))
+            return self._json({'ok': True})
+        if path == '/api/focus':
+            if hooks['focus']:
+                hooks['focus']()
+            return self._json({'ok': bool(hooks['focus'])})
+        if path == '/api/remote/state':
+            # 本体の画面から：今の再生の様子。ミニプレイヤーへ知らせ、タスクバーのボタンを変える
+            st = {k: body.get(k) for k in ('id', 'title', 'artist', 'album', 'art', 'playing', 'pos', 'dur',
+                                            'volume', 'has_prev', 'has_next', 'casting', 'lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track', 'shuffle', 'repeat')}
+            st['at'] = time.time()
+            REMOTE['state'] = st
+            EVENTS.publish('state', st, to='mini')
+            if hooks['remote_state']:
+                try:
+                    hooks['remote_state'](st)
+                except Exception as e:
+                    print('タスクバーのボタン:', e)
+            return self._json({'ok': True})
+        if path == '/api/remote/cmd':
+            remote_command(str(body.get('cmd') or ''), body.get('arg'))
+            return self._json({'ok': True, 'main': EVENTS.count('main')})
+        if path == '/api/mini':
+            # ミニプレイヤーを開く（on=true）・閉じる
+            if not hooks['mini']:
+                return self._json({'ok': False})  # ブラウザで開いているとき
+            hooks['mini'](bool(body.get('on')))
+            return self._json({'ok': True})
+        if path == '/api/cd/lookup':
+            import ripper
+            letter, toc = cd_toc(body.get('drive'))
+            try:
+                return self._json(ripper.lookup(toc))
+            except Exception as e:
+                raise ApiError(502, f'MusicBrainz で調べられませんでした: {e}')
+        if path == '/api/cd/eject':
+            import cdrom
+            if jobs.state['running'] and jobs.state['kind'] == 'cd':
+                raise ApiError(409, '取り込み中です')
+            with cdrom.Drive(str(body.get('drive') or '')) as d:
+                d.eject()
+            CD_CACHE.clear()
+            return self._json({'ok': True})
+        if path == '/api/cd/plan':
+            import ripper
+            meta = clean_cd_meta(body.get('meta') or {})
+            dest, pattern, opts = cd_dest(body)
+            nums = [int(n) for n in body.get('tracks') or []]
+            paths = ripper.plan_paths(meta, nums, dest, pattern, opts)
+            return self._json({'dest': dest, 'pattern': pattern,
+                               'items': [{'num': n, 'path': p, 'exists': os.path.exists(p)} for n, p in paths.items()]})
+        if path == '/api/cd/rip':
+            return self.cd_rip(body)
+        if path in ('/api/drag-out', '/api/clipboard-files'):
+            # 曲のファイルを外へ（ドラッグ・コピー）。ライブラリの曲のファイルだけ
+            hook = hooks['drag_files' if path == '/api/drag-out' else 'clipboard_files']
+            if not hook:
+                return self._json({'ok': False})   # ブラウザで開いているとき
+            def files(ids):
+                out = []
+                for i in ids or []:
+                    t = lib.get(int(i))
+                    if t and os.path.isfile(t['path']):
+                        out.append(t['path'])
+                return out
+            groups = body.get('groups')
+            if groups:
+                # アルバムごと：フォルダにして渡す
+                paths, folders, count = [], 0, 0
+                for g in groups[:500]:
+                    fs = files(g.get('ids'))
+                    count += len(fs)
+                    d = album_out_folder(g.get('name') or '', g.get('artist') or '', fs)
+                    if d:
+                        paths.append(d)
+                        folders += 1
+                    else:
+                        paths += fs
+            else:
+                paths = files(body.get('ids'))
+                folders, count = 0, len(paths)
+            if not paths:
+                raise ApiError(404, 'ファイルが見つかりません')
+            hook(paths[:5000])
+            return self._json({'ok': True, 'count': count, 'folders': folders})
+        if path == '/api/videos/primary':
+            # この曲のいちばんの MV にする（id が空なら決めない）
+            tid = int(body.get('track_id') or 0)
+            if not lib.get(tid):
+                raise ApiError(404, '曲が見つかりません')
+            prim = dict(lib.get_setting('video_primary') or {})
+            vid_ = str(body.get('id') or '')
+            if vid_:
+                if not re.fullmatch(r'[0-9a-f]{16}', vid_):
+                    raise ApiError(400, '動画の id が正しくありません')
+                prim[str(tid)] = vid_
+            else:
+                prim.pop(str(tid), None)
+            lib.set_setting('video_primary', prim)
+            return self._json({'ok': True})
+        if path == '/api/videos/link':
+            # ミュージックビデオと曲を手で結び付ける（track_id: 曲 / 0: 結び付けない / null: 自動に戻す）
+            vid_ = str(body.get('id') or '')
+            if not re.fullmatch(r'[0-9a-f]{16}', vid_):
+                raise ApiError(400, '動画の id が正しくありません')
+            links = dict(lib.get_setting('video_links') or {})
+            tid = body.get('track_id')
+            if tid is None:
+                links.pop(vid_, None)
+            else:
+                tid = int(tid)
+                if tid and not lib.get(tid):
+                    raise ApiError(404, '曲が見つかりません')
+                links[vid_] = tid
+            lib.set_setting('video_links', links)
+            return self._json({'ok': True})
+        if path == '/api/managed':
+            # 設定のライブラリ：管理フォルダ（取り込み先）と、タグに合わせた自動の付け直し
+            c = managed_conf()
+            c.pop('missing', None)
+            added = False
+            c.pop('missing_video', None)
+            for key in ('dir', 'video_dir'):
+                if key not in body:
+                    continue
+                d = os.path.normpath(str(body.get(key) or '').strip().strip('"')) if body.get(key) else ''
+                if d:
+                    if not os.path.isdir(d):
+                        raise ApiError(400, 'フォルダが見つかりません')
+                    if os.path.dirname(d.rstrip('\\/')) == d.rstrip('\\/') or len(d.rstrip('\\/')) <= 3:
+                        raise ApiError(400, 'ドライブそのもの（D:\\ など）は選べません。中にフォルダを作って選んでください')
+                    # 読み込むフォルダの外なら、読み込むフォルダに足す（取り込んだ曲が一覧に出るように）
+                    if not organize.find_root(os.path.join(d, 'x'), lib.folders()):
+                        lib.set_setting('folders', lib.folders() + [d])
+                        if WATCH:
+                            WATCH.set_roots(lib.folders())
+                        lib.scan()
+                        added = True
+                c[key] = d
+            if 'auto' in body:
+                c['auto'] = bool(body['auto'])
+            if 'video_auto' in body:
+                c['video_auto'] = bool(body['video_auto'])
+            if body.get('video_pattern') in VIDEO_PRESETS:
+                c['video_pattern'] = body['video_pattern']
+            lib.set_setting('managed', c)
+            return self._json({**managed_conf(), 'pattern': name_rule()[0], 'added': added})
+        if path in ('/api/import/preview', '/api/import/start'):
+            # ドロップした曲を管理フォルダへ取り込む（コピー）
+            paths = [str(p) for p in (body.get('paths') or [])][:2000]
+            if not paths:
+                raise ApiError(400, '取り込むものがありません')
+            if path.endswith('preview'):
+                p = import_plan(paths)
+                nv = sum(1 for i in p['items'] if i.get('video'))
+                return self._json({**p, 'items': p['items'][:500], 'count': len(p['items']) - nv, 'videos': nv,
+                                   'skipped': p['skipped'][:200], 'skipped_count': len(p['skipped'])})
+            return self._json(import_start(paths))
+        if path == '/api/mcp/http':
+            # 設定の「AI 連携」：別の PC から使う HTTP の入口を開く・閉じる・場所を変える・トークンを作り直す
+            c = MCP_HTTP.conf()
+            if 'host' in body:
+                h = str(body['host'])
+                if h != '127.0.0.1' and h not in [a['host'] for a in MCP_HTTP.addresses()]:
+                    raise ApiError(400, 'その場所では待てません')
+                c['host'] = h
+            if 'port' in body:
+                p = int(body['port'])
+                if not 1024 <= p <= 65535 or p == PORT:
+                    raise ApiError(400, 'ポートは 1024〜65535（8765 以外）')
+                c['port'] = p
+            if body.get('new_token'):
+                c['token'] = secrets.token_urlsafe(32)
+            if 'on' in body:
+                c['on'] = bool(body['on'])
+            lib.set_setting('mcp_http', c)
+            if c['on']:
+                MCP_HTTP.start()   # 場所・トークンが変わったときも開き直す
+            else:
+                MCP_HTTP.stop()
+                MCP_HTTP.error = ''
+            return self._json(MCP_HTTP.status())
+        if path == '/api/mcp/register':
+            # 設定画面の「AI 連携」から：Claude Desktop・Claude Code に登録する・外す
+            import mcp_setup
+            target, on = body.get('target'), bool(body.get('on'))
+            try:
+                if target == 'desktop':
+                    mcp_setup.desktop_set(on)
+                elif target == 'code':
+                    mcp_setup.code_set(on)
+                else:
+                    raise ApiError(400, 'target は desktop か code')
+            except RuntimeError as e:
+                raise ApiError(400, str(e))
+            return self._json(mcp_setup.status())
+        if path == '/api/ai/proposals':
+            return self._json(ai_propose(body))
+        m = re.fullmatch(r'/api/ai/proposals/(\d+)/resolve', path)
+        if m:
+            return self._json(ai_resolve(int(m.group(1)), body))
+        if path == '/api/convert/plan':
+            return self._json(convert_plan(body))
+        if path == '/api/convert':
+            return self.convert_start(body)
+        if path == '/api/search-web':
+            site = SEARCH_SITES.get(str(body.get('site') or ''))
+            words = str(body.get('q') or '').strip()[:300]
+            if not site or not words:
+                raise ApiError(400, '探すところと言葉を指定してください')
+            from urllib.parse import quote
+            webbrowser.open(site.format(q=quote(words)))
+            return self._json({'ok': True})
+        m = re.fullmatch(r'/api/play/(\d+)', path)
+        if m:
+            lib.played(int(m.group(1)))
+            return self._json({'ok': True})
+        m = re.fullmatch(r'/api/videos/([0-9a-f]{16})/tags', path)
+        if m:
+            # ミュージックビデオのタグを書く（MP4・M4V・MOV だけ）。cover は曲と同じ書き方
+            import videos
+            v = next((x for x in videos.find(lib, 0) if x['id'] == m.group(1)), None)
+            if not v or not os.path.isfile(v['path']):
+                raise ApiError(404, '動画が見つかりません')
+            if not v['taggable']:
+                raise ApiError(400, 'この形式（WebM・MKV など）にはタグを書けません')
+            fields = {k: str(val or '') for k, val in (body.get('fields') or {}).items()
+                      if k in ('title', 'artist', 'album', 'albumartist', 'year', 'genre')}
+            try:
+                tags.write(v['path'], fields, self._image(body.get('cover')))
+            except PermissionError:
+                raise ApiError(409, 'ほかのソフトが使っているか、書き込めません（再生中なら閉じてから）')
+            except ApiError:
+                raise
+            except Exception as e:
+                raise ApiError(400, f'書けませんでした: {e}')
+            videos.forget()
+            # 動画の管理フォルダの中なら、タグに合わせてファイル名も付け直す（設定でオンのとき）
+            moved = None
+            try:
+                moved = video_rename(v)
+            except PermissionError:
+                raise ApiError(409, 'タグは保存しましたが、ファイル名は変えられませんでした（ほかのソフトが使っています）')
+            except ApiError:
+                raise
+            except Exception as e:
+                raise ApiError(400, f'タグは保存しましたが、ファイル名は変えられませんでした: {e}')
+            return self._json({'ok': True, 'moved': moved, 'id': videos.vid(moved) if moved else v['id']})
+        m = re.fullmatch(r'/api/reveal-video/([0-9a-f]{16})', path)
+        if m:
+            import videos
+            v = next((x for x in videos.find(lib) if x['id'] == m.group(1)), None)
+            if not v or not os.path.isfile(v['path']):
+                raise ApiError(404, '動画が見つかりません')
+            subprocess.Popen(f'explorer /select,"{v["path"]}"')
+            return self._json({'ok': True})
+        m = re.fullmatch(r'/api/reveal/(\d+)', path)
+        if m:
+            p = self._track(m.group(1))['path']
+            if not os.path.isfile(p):
+                raise ApiError(404, 'ファイルが見つかりません')
+            subprocess.Popen(f'explorer /select,"{p}"')
+            return self._json({'ok': True})
+        if path == '/api/playlists':
+            name = str(body.get('name') or '').strip()[:200]
+            if not name:
+                raise ApiError(400, '名前を入れてください')
+            rule = clean_rule(body['rule']) if body.get('rule') else None
+            pid = lib.create_playlist(name, body.get('ids') or [], rule)
+            return self._json({'id': pid, 'playlists': lib.playlists()})
+        m = re.fullmatch(r'/api/playlists/(\d+)/note', path)
+        if m:
+            lib.set_playlist_note(int(m.group(1)), str(body.get('note') or '').strip()[:1000])
+            return self._json({'playlists': lib.playlists()})
+        m = re.fullmatch(r'/api/playlists/(\d+)/rule', path)
+        if m:
+            lib.set_playlist_rule(int(m.group(1)), clean_rule(body.get('rule') or {}))
+            return self._json({'playlists': lib.playlists()})
+        m = re.fullmatch(r'/api/playlists/(\d+)/(rename|delete|add|set)', path)
+        if m:
+            pid, act = int(m.group(1)), m.group(2)
+            added = None
+            if act == 'rename':
+                name = str(body.get('name') or '').strip()[:200]
+                if not name:
+                    raise ApiError(400, '名前を入れてください')
+                lib.rename_playlist(pid, name)
+            elif act == 'delete':
+                lib.delete_playlist(pid)
+            elif act == 'add':
+                added = lib.add_playlist_items(pid, body.get('ids') or [])
+            else:
+                lib.set_playlist_items(pid, body.get('ids') or [])
+            return self._json({'added': added, 'playlists': lib.playlists()})
+        if path == '/api/tags':
+            return self.save_tags(body)
+        if path == '/api/tracks/settings':
+            v = body.get('values') or {}
+            clean = {}
+            for k, x in v.items():
+                if k == 'rating':
+                    clean[k] = max(0, min(5, int(x or 0)))
+                elif k == 'vol_adj':
+                    clean[k] = max(-12.0, min(12.0, float(x or 0)))
+                elif k in ('start_time', 'end_time'):
+                    clean[k] = float(x) if x not in (None, '') and float(x) > 0 else None
+                elif k in ('no_play', 'no_shuffle'):
+                    clean[k] = 1 if x else 0
+            ids = [int(i) for i in body.get('ids') or []]
+            lib.set_user(ids, clean)
+            return self._json({'tracks': [lib.get(i) for i in ids]})
+        if path == '/api/tracks/extra':
+            out = {}
+            for i in (body.get('ids') or [])[:500]:
+                t = lib.get(int(i))
+                if t and os.path.isfile(t['path']):
+                    try:
+                        out[t['id']] = tags.read_extra(t['path'])
+                    except Exception:
+                        pass
+            return self._json({'extra': out})
+        m = re.fullmatch(r'/api/tracks/(\d+)/pictures', path)
+        if m:
+            t = self._track(m.group(1))
+            data = base64.b64decode(body['data']) if body.get('data') else None
+            mime = tags.sniff_mime(data) if data else None
+            if body.get('op') == 'add' and not mime:
+                raise ApiError(400, '画像は JPEG か PNG にしてください')
+            try:
+                tags.edit_pictures(t['path'], body.get('op'), body.get('index'), body.get('type'), data, mime)
+            except PermissionError:
+                raise ApiError(409, 'ほかのソフトが使っているか、書き込めません')
+            return self._json({'pictures': tags.list_pictures(t['path']), 'track': lib.refresh(t['path'])})
+        if path == '/api/trash':
+            removed, errors = lib.trash_tracks(body.get('ids') or [])
+            return self._json({'removed': removed, 'errors': errors})
+        if path in ('/api/organize/preview', '/api/organize/apply'):
+            return self.organize(body, apply=path.endswith('apply'))
+        if path == '/api/organize/undo':
+            return self.organize_undo()
+        if path in ('/api/organize/copy-preview', '/api/organize/copy'):
+            return self.organize_copy(body, start=path.endswith('/copy'))
+        if path in ('/api/backup/preview', '/api/backup/run'):
+            return self.backup(body, start=path.endswith('run'))
+        if path == '/api/cast/connect':
+            CAST.connect(body.get('device') or {})
+            return self._json(CAST.status())
+        if path == '/api/cast/load':
+            CAST.load(self._track(body.get('id')), float(body.get('start') or 0), bool(body.get('autoplay', True)))
+            return self._json(CAST.status())
+        if path == '/api/cast/next':
+            nid = body.get('id')
+            return self._json(CAST.set_next(self._track(nid) if nid is not None else None))
+        if path == '/api/cast/control':
+            CAST.control(str(body.get('action') or '').upper(), body.get('value'))
+            return self._json(CAST.status())
+        if path == '/api/cast/disconnect':
+            CAST.disconnect()
+            return self._json(CAST.status())
+        if path == '/api/job/cancel':
+            jobs.state['cancel'] = True
+            return self._json(jobs.public())
+        if path == '/api/cleanup':
+            if 'auto_clean' in body:
+                lib.set_setting('auto_clean', bool(body['auto_clean']))
+            result = lib.clean([str(p) for p in body.get('paths') or []])
+            return self._json({**result, 'problems': lib.problems})
+        raise ApiError(404, 'not found')
+
+    def receive_pcm(self, t, convert=False):
+        """画面（WebView2）で読み解いた M4A の音（44.1kHz・16bit・ステレオ、リトルエンディアン）を WAV にしておく。
+        convert：形式の変換に使う分（変換が終わったら消す。数で間引かない）"""
+        n = int(self.headers.get('Content-Length') or 0)
+        if not n or n > 2 * 1024 ** 3 or n % 4:
+            raise ApiError(400, '音のデータがおかしいです')
+        os.makedirs(CONV_DIR if convert else PCM_DIR, exist_ok=True)
+        dst = conv_pcm_path(t) if convert else pcm_path(t)
+        tmp = dst + '.part'
+        with wave.open(tmp, 'wb') as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(44100)
+            left = n
+            while left:
+                chunk = self.rfile.read(min(4 * 1024 * 1024, left))
+                if not chunk:
+                    raise ApiError(400, '途中で切れました')
+                w.writeframesraw(chunk)
+                left -= len(chunk)
+        os.replace(tmp, dst)
+        if convert:
+            return self._json({'ok': True})
+        # 古いものは消す（最近の 12 曲分だけ残す）
+        files = sorted(glob.glob(os.path.join(PCM_DIR, '*.wav')), key=os.path.getmtime, reverse=True)
+        for old in files[12:]:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+        return self._json({'ok': True})
+
+    def _organize_args(self, body):
+        pattern = organize.PRESETS.get(body.get('preset')) or str(body.get('pattern') or '').strip()
+        if not pattern or '{' not in pattern:
+            raise ApiError(400, 'パターンを選んでください')
+        if lib.status['scanning']:
+            raise ApiError(409, '読み込みが終わってからにしてください')
+        if jobs.state['running']:
+            raise ApiError(409, 'コピーが終わってからにしてください')
+        opts = {'disc': body.get('disc') if body.get('disc') in organize.DISC_MODES else 'multi',
+                'replace': body.get('replace') if body.get('replace') in organize.REPLACE_MODES else 'fullwidth'}
+        lib.set_setting('organize_pattern', pattern)
+        ids = body.get('ids')
+        tracks = [lib.get(int(i)) for i in ids] if ids is not None else lib.all()
+        return pattern, opts, [t for t in tracks if t]
+
+    def organize(self, body, apply):
+        pattern, opts, tracks = self._organize_args(body)
+        if apply:
+            lib.set_setting('organize_opts', opts)  # 実際に動かしたときの付け方を覚えておく
+        items, errors = organize.plan(tracks, lib.folders(), pattern, opts)
+        if not apply:
+            return self._json({'pattern': pattern, 'items': items, 'errors': errors})
+        moved, failed = apply_moves(items)
+        failed = [f'{os.path.basename(e["from"])}: {e["error"]}' for e in errors] + failed
+        return self._json({'tracks': [lib.get(i) for i in moved], 'errors': failed})
+
+    def organize_undo(self):
+        """前回の整理をそっくり戻す。そのあとでまた動いたファイルには触らない"""
+        log = lib.get_setting('organize_undo')
+        if not log:
+            raise ApiError(400, '元に戻せる整理がありません')
+        if jobs.state['running'] or lib.status['scanning']:
+            raise ApiError(409, '読み込み・コピーが終わってからにしてください')
+        back, failed, dirs = [], [], set()
+        for it in reversed(log['moves']):
+            t = lib.get(it['id'])
+            if not t or os.path.normcase(t['path']) != os.path.normcase(it['to']):
+                failed.append(f'{os.path.basename(it["to"])}: 整理のあとで動いたので戻しません')
+                continue
+            try:
+                organize.move(it['to'], it['from'])
+                lib.update_path(it['id'], it['from'])
+                back.append(it['id'])
+                dirs.update({os.path.dirname(it['to']), os.path.dirname(it['from'])})
+            except Exception as e:
+                failed.append(f'{os.path.basename(it["to"])}: {e}')
+        for im in log['images']:
+            try:
+                if os.path.exists(im['to']) and not os.path.exists(im['from']):
+                    organize.move(im['to'], im['from'])
+                    dirs.update({os.path.dirname(im['to']), os.path.dirname(im['from'])})
+            except Exception as e:
+                failed.append(f'{os.path.basename(im["to"])}: {e}')
+        for d in dirs:
+            lib.refresh_folder_cover(d)
+        for d in sorted(dirs, key=len, reverse=True):
+            lib._trash_empty_parents(d)
+        lib.set_setting('organize_undo', None)
+        return self._json({'tracks': [lib.get(i) for i in back], 'errors': failed})
+
+    def organize_copy(self, body, start):
+        """別のフォルダへコピーしながら整理する。元のファイルには触らない"""
+        pattern, opts, tracks = self._organize_args(body)
+        dest = str(body.get('dest') or '').strip()
+        try:
+            jobs.check_dest(dest, lib.folders())
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        items, errors, images, skipped = organize.plan_copy(tracks, dest, pattern, opts, lib.folder_cover)
+        need = sum(i['size'] for i in items) + sum(os.path.getsize(im['from']) for im in images)
+        free = jobs.free_space(dest)
+        if not start:
+            return self._json({'pattern': pattern, 'items': items, 'errors': errors, 'images': images,
+                               'skipped': skipped, 'bytes': need, 'free': free})
+        if need > free:
+            raise ApiError(400, 'コピー先の空きが足りません')
+        lib.set_setting('organize_copy_dest', dest)
+
+        def run(job):
+            for it in items + images:
+                job['current'] = it['from']
+                try:
+                    jobs.copy_file(it['from'], it['to'], job)
+                except jobs.Cancelled:
+                    raise
+                except OSError as e:
+                    job['errors'].append(f'{os.path.basename(it["from"])}: {e}')
+                job['done'] += 1
+            return {'copied': len(items), 'dest': dest}
+
+        jobs.start('organize_copy', '整理しながらコピー', len(items) + len(images), need, run)
+        return self._json(jobs.public())
+
+    def backup(self, body, start):
+        dest = str(body.get('dest') or '').strip()
+        mirror = bool(body.get('mirror'))
+        if jobs.state['running']:
+            raise ApiError(409, 'ほかのコピーが終わってからにしてください')
+        try:
+            p = backup.plan(lib.folders(), dest, lib.excludes()['exclude_dirs'], mirror)
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        lib.set_setting('backup_dest', dest)
+        lib.set_setting('backup_mirror', mirror)
+        summary = {k: p[k] for k in ('bytes', 'free', 'new', 'changed')} | {
+            'remove': len(p['remove']), 'remove_sample': p['remove'][:30],
+            'sample': [{'src': c['src'], 'reason': c['reason']} for c in p['copy'][:30]], 'count': len(p['copy'])}
+        if not start:
+            return self._json(summary)
+        if p['bytes'] > p['free']:
+            raise ApiError(400, 'バックアップ先の空きが足りません')
+        jobs.start('backup', 'バックアップ', len(p['copy']), p['bytes'], lambda job: backup.run(job, p, lib, dest))
+        return self._json(jobs.public())
+
+    @staticmethod
+    def _image(c):
+        """画面から来たジャケットの指定 → None（そのまま）／False（外す）／(bytes, mime)"""
+        if c is None:
+            return None
+        if c == 'remove':
+            return False
+        if isinstance(c, dict) and c.get('data'):
+            data = base64.b64decode(c['data'])
+        elif isinstance(c, dict) and c.get('url'):
+            try:
+                data = suggest.fetch_cover(c['url'])
+            except Exception as e:
+                raise ApiError(400, f'ジャケットを取れませんでした: {e}')
+        else:
+            return None
+        mime = tags.sniff_mime(data)
+        if not mime:
+            raise ApiError(400, 'ジャケットは JPEG か PNG にしてください')
+        return data, mime
+
+    def save_tags(self, body):
+        """fields と cover（曲に埋め込む）は ids の曲へ。folder_cover は ids の曲が入っているフォルダへ"""
+        ids = [int(i) for i in body.get('ids', [])]
+        fields = {k: v for k, v in (body.get('fields') or {}).items() if k in tags.FIELDS or k in tags.EXTRA}
+        cover = self._image(body.get('cover'))
+        folder_img = self._image(body.get('folder_cover'))
+        # URL のジャケットを両方に使うときに2回取りに行かない
+        if body.get('cover') == body.get('folder_cover') and cover:
+            folder_img = cover
+        tracks = [t for t in (lib.get(i) for i in ids) if t]
+        updated, errors = {}, []
+        if fields or cover is not None:
+            for t in tracks:
+                try:
+                    tags.write(t['path'], fields, cover)
+                    updated[t['id']] = lib.refresh(t['path'])
+                except PermissionError:
+                    errors.append(f'{t["file"]}: ほかのソフトが使っているか、書き込めません')
+                except Exception as e:
+                    errors.append(f'{t["file"]}: {e}')
+        if folder_img is not None:
+            for d in dict.fromkeys(os.path.dirname(t['path']) for t in tracks):
+                try:
+                    lib.set_folder_cover(d, folder_img or None)
+                except OSError as e:
+                    errors.append(f'{os.path.basename(d)} のフォルダの画像: {e}')
+                # 同じフォルダの曲は全部ジャケットの表示が変わる
+                for t in lib.by_dir(d):
+                    updated[t['id']] = t
+        renamed = 0
+        if fields:
+            # 管理フォルダの曲は、タグに合わせてファイル名・フォルダも付け直す（設定でオンのとき）
+            moved, errs = managed_rename([updated.get(t['id']) for t in tracks])
+            for t in moved:
+                updated[t['id']] = t
+            renamed = len(moved)
+            errors += errs
+        return self._json({'tracks': list(updated.values()), 'errors': errors, 'renamed': renamed})
+
+
+# ---------- キャスト ----------
+# 機器（テレビなど）が曲を取りに来るための入口。キャストしている間だけ家のネットワークに開く。
+# 入れるのは「合言葉付きの、曲とジャケットだけ」。合言葉は起動のたびに変わる。
+
+class LanHandler(Handler):
+    def _check(self, write):
+        if write or not self.path.startswith(f'/c/{CAST.token}/'):
+            raise ApiError(404, 'not found')
+
+    def end_headers(self):
+        self.send_header('Access-Control-Allow-Origin', '*')
+        super().end_headers()
+
+    def route_get(self, path, q):
+        m = re.fullmatch(rf'/c/{CAST.token}/(audio|art)/(\d+)', path)
+        if not m:
+            raise ApiError(404, 'not found')
+        t = self._track(m.group(2))
+        return self.audio(t) if m.group(1) == 'audio' else self.art(t, 'auto', small=False)
+
+
+class CastManager:
+    def __init__(self):
+        self.token = secrets.token_urlsafe(24)
+        self.conn = None
+        self.ap = None
+        self.device = None
+        self.track_id = None
+        self.lan = None
+        self.lock = threading.Lock()
+
+    def _lan_url(self, host):
+        # 機器から見たこのパソコンの住所
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((host, 9))
+            ip = s.getsockname()[0]
+        finally:
+            s.close()
+        if not self.lan:
+            for port in (8770, 0):
+                try:
+                    self.lan = Server(('0.0.0.0', port), LanHandler)
+                    break
+                except OSError:
+                    continue
+            threading.Thread(target=self.lan.serve_forever, daemon=True).start()
+        return f'http://{ip}:{self.lan.server_address[1]}/c/{self.token}/'
+
+    def connect(self, dev):
+        with self.lock:
+            self._close()
+            try:
+                if dev.get('kind') == 'airplay':
+                    # AirPlay はこちらから音を送り込むので、家のネットワーク向けの入口は要らない
+                    self.ap = airplay_mod().Session(dev)
+                    # 前にこの機器で使った音量から始める（はじめては控えめに）
+                    self.ap.volume = (lib.get_setting('airplay_volumes', {}) or {}).get(dev.get('id'))
+                    # 曲が自動で切り替わったあとの一時停止・シークで、曲のファイルを引けるように
+                    self.ap.resolver = lambda tid: (lambda t: self._ap_source(t) if t else None)(lib.get(int(tid)))
+                else:
+                    self.conn = cast.Connection(dev['host'], int(dev['port']))
+                    self.conn.launch()
+                    self.base = self._lan_url(dev['host'])
+            except Exception as e:
+                self._close()
+                raise ApiError(502, f'{dev.get("name", "機器")}につなげませんでした（{e}）')
+            self.device = {k: dev.get(k) for k in ('kind', 'name', 'model', 'host', 'port', 'id')}
+
+    def _artwork(self, t):
+        """AirPlay の機器に見せるジャケット（600px の JPEG）"""
+        c = tags.read_cover(t['path']) if t['has_cover'] else None
+        if not c and t.get('folder_cover'):
+            fc = lib.folder_cover(os.path.dirname(t['path']))
+            if fc:
+                with open(fc, 'rb') as f:
+                    c = (f.read(), None)
+        if not c:
+            return None
+        try:
+            from PIL import Image
+            im = Image.open(io.BytesIO(c[0])).convert('RGB')
+            im.thumbnail((600, 600))
+            out = io.BytesIO()
+            im.save(out, 'JPEG', quality=88)
+            return out.getvalue()
+        except Exception:
+            return c[0]
+
+    def _ap_source(self, t):
+        """AirPlay で読むファイルとメタデータ。M4A などは画面で読み解いた WAV がなければ None"""
+        ap = airplay_mod()
+        path = t['path'] if ap.can_read(t['path']) else pcm_path(t)
+        if not os.path.isfile(path):
+            return None
+        meta = ap.Session.make_meta(t['title'] or os.path.splitext(t['file'])[0], t['artist'] or t['albumartist'] or '',
+                                    t['album'] or '', t['duration'], self._artwork(t))
+        return t['id'], path, meta, t.get('start_time') or 0, t.get('end_time')
+
+    def load(self, t, start=0.0, autoplay=True):
+        if self.ap:
+            src = self._ap_source(t)
+            if not src:
+                raise ApiError(409, 'need_pcm')  # 画面で読み解いてから、もう一度
+            try:
+                self.ap.load(src[0], src[1], start, src[2], autoplay, end=src[4])
+            except Exception as e:
+                raise ApiError(502, str(e))
+            self.track_id = t['id']
+            return
+        if not self.conn or not self.conn.alive:
+            raise ApiError(409, 'キャストしていません')
+        base = self.base
+        art = f'{base}art/{t["id"]}?v={int(t["mtime"] or 0)}' if (t['has_cover'] or t.get('folder_cover')) else None
+        meta = {'title': t['title'] or os.path.splitext(t['file'])[0], 'artist': t['artist'] or t['albumartist'] or '',
+                'album': t['album'] or '', 'albumartist': t['albumartist'] or '', 'image': art, 'duration': t['duration']}
+        try:
+            self.conn.load(f'{base}audio/{t["id"]}', AUDIO_TYPES.get(t['format'], 'audio/mpeg'), meta, start, autoplay)
+        except cast.CastError as e:
+            raise ApiError(502, str(e))
+        self.track_id = t['id']
+
+    def set_next(self, t):
+        """次に流す曲（AirPlay は曲のあいだを空けずにつなぐ）。Google Cast は今は使わない"""
+        if not self.ap:
+            return {'ok': True}
+        if t is None:
+            self.ap.set_next(None, None, None)
+            return {'ok': True}
+        src = self._ap_source(t)
+        if not src:
+            return {'ok': False, 'need_pcm': True}
+        self.ap.set_next(*src)
+        return {'ok': True}
+
+    def control(self, action, value=None):
+        if self.ap:
+            try:
+                self.ap.control(action, value)
+            except Exception as e:
+                raise ApiError(502, f'AirPlay の操作ができませんでした（{e}）')
+            if action == 'VOLUME' and self.device:
+                # 機器ごとの音量を覚えておく
+                vols = lib.get_setting('airplay_volumes', {}) or {}
+                vols[self.device['id']] = self.ap.volume
+                lib.set_setting('airplay_volumes', vols)
+            return
+        c = self.conn
+        if not c or not c.alive:
+            raise ApiError(409, 'キャストしていません')
+        if action in ('PLAY', 'PAUSE', 'STOP'):
+            c.media(action)
+        elif action == 'SEEK':
+            c.media('SEEK', currentTime=float(value or 0))  # 再生中なら再生のまま、止めていれば止めたまま
+        elif action == 'VOLUME':
+            c.set_volume(float(value))
+
+    def status(self):
+        c = self.ap or self.conn
+        if not c:
+            return {'connected': False}
+        return {'connected': c.alive, 'device': self.device, 'track_id': self.track_id, **c.now()}
+
+    def _close(self, stop_app=True):
+        if self.conn:
+            self.conn.close(stop_app)
+        if self.ap:
+            self.ap.close()
+        self.conn = None
+        self.ap = None
+        self.device = None
+        self.track_id = None
+        if self.lan:
+            self.lan.shutdown()
+            self.lan.server_close()
+            self.lan = None
+
+    def disconnect(self):
+        with self.lock:
+            self._close()
+
+
+CAST = CastManager()
+_airplay = []
+
+
+def airplay_mod():
+    """AirPlay の部品は重い（pyatv）ので、はじめて使うときに読む"""
+    if not _airplay:
+        import airplay
+        _airplay.append(airplay)
+    return _airplay[0]
+
+
+def discover_all():
+    """Google Cast と AirPlay を同時に探す"""
+    found = {}
+
+    def run(key, fn):
+        try:
+            found[key] = fn(3.0)
+        except Exception as e:
+            print('機器を探せませんでした:', key, e)
+            found[key] = []
+    ts = [threading.Thread(target=run, args=('cast', cast.discover)),
+          threading.Thread(target=run, args=('airplay', lambda t: airplay_mod().discover(t)))]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    for d in found.get('cast', []):
+        d['kind'] = 'cast'
+    return found.get('cast', []) + found.get('airplay', [])
+
+
+class Server(ThreadingHTTPServer):
+    # Windows ではこれが有効だと、使用中のポートにもう1つ立ってしまう
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # 画面を閉じたときなどに接続が切れるのはよくあることなので、記録しない
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
+
+URL = f'http://{HOST}:{PORT}/'
+
+
+WATCH = None   # フォルダの見張り（create_server で始める）
+
+
+def rescan_from_watch():
+    """見張りから：読み込み直して、曲が増えた・変わったら画面へ知らせる"""
+    if not lib.scan(auto=True, wait=True):
+        return False
+    n = lib.status.get('changed') or 0
+    if n:
+        EVENTS.publish('library', {'changed': n}, to='main')
+    return True
+
+
+def start_watch():
+    global WATCH
+    try:
+        import watcher
+        WATCH = watcher.Watcher(rescan_from_watch)
+        WATCH.set_roots(lib.folders())
+    except Exception as e:
+        print('フォルダを見張れません:', e)
+
+
+class McpHttp:
+    """別の PC の AI（Tailscale など）から使う MCP の HTTP サーバー（mcp_server.py --http）を、アプリから動かす。
+    設定は lib の mcp_http：{on, host, port, token}。127.0.0.1 以外ではトークンを必ず付ける。
+    アプリが終われば一緒に終わる（MP_PARENT_PID で親を見張る）"""
+    LOG = os.path.join(BASE, 'data', 'mcp_http.log')
+
+    def __init__(self):
+        self.proc = None
+        self.error = ''
+        self.lock = threading.Lock()
+
+    def conf(self):
+        c = {'on': False, 'host': '127.0.0.1', 'port': 8766, 'token': '', **(lib.get_setting('mcp_http') or {})}
+        if not c['token']:
+            c['token'] = secrets.token_urlsafe(32)
+            lib.set_setting('mcp_http', c)
+        return c
+
+    @staticmethod
+    def addresses():
+        """待てる場所：この PC だけ＋Tailscale の IP（100.64.0.0/10）。0.0.0.0 は出さない"""
+        ips = set()
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ips.add(info[4][0])
+        except OSError:
+            pass
+        ts = sorted(ip for ip in ips if ip.startswith('100.') and 64 <= int(ip.split('.')[1]) <= 127)
+        return [{'host': '127.0.0.1', 'label': 'この PC だけ（127.0.0.1）'}] + \
+               [{'host': ip, 'label': f'Tailscale（{ip}）'} for ip in ts]
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def status(self):
+        c = self.conf()
+        host = c['host']
+        return {**c, 'running': self.running(), 'error': self.error, 'addresses': self.addresses(),
+                'url': f'http://{host}:{c["port"]}/mcp', 'auth': host != '127.0.0.1'}
+
+    def stop(self):
+        with self.lock:
+            p, self.proc = self.proc, None
+        if p and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(5)
+            except Exception:
+                p.kill()
+
+    def start(self):
+        self.stop()
+        c = self.conf()
+        self.error = ''
+        if c['host'] != '127.0.0.1' and c['host'] not in [a['host'] for a in self.addresses()]:
+            self.error = f'{c["host"]} がこの PC に見つかりません（Tailscale がつながっていないかも）'
+            return False
+        env = {**os.environ, 'MP_HTTP_HOST': c['host'], 'MP_URL': URL.rstrip('/'), 'MP_PARENT_PID': str(os.getpid())}
+        env.pop('MP_HTTP_TOKEN', None)
+        if c['host'] != '127.0.0.1':
+            env['MP_HTTP_TOKEN'] = c['token']   # 外へ出すときはいつもトークンあり
+        log = open(self.LOG, 'w', encoding='utf-8')
+        try:
+            p = subprocess.Popen([sys.executable, os.path.join(BASE, 'mcp_server.py'), '--http', str(int(c['port']))],
+                                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=BASE,
+                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        finally:
+            log.close()
+        try:
+            p.wait(1.2)   # すぐ終わったら失敗（ポートが使われているなど）
+        except subprocess.TimeoutExpired:
+            with self.lock:
+                self.proc = p
+            return True
+        try:
+            with open(self.LOG, encoding='utf-8') as f:
+                lines = [ln.strip() for ln in f if ln.strip()]
+        except OSError:
+            lines = []
+        msg = lines[-1] if lines else ''
+        if 'WinError 10048' in msg or 'Address already in use' in msg:
+            msg = f'ポート {c["port"]} はほかのソフトが使っています。別の番号にしてください'
+        self.error = msg or '起動できませんでした'
+        return False
+
+    def autostart(self):
+        if self.conf()['on']:
+            threading.Thread(target=self.start, daemon=True).start()
+
+
+MCP_HTTP = McpHttp()
+
+
+def create_server():
+    """サーバーを作る。もう動いていれば None"""
+    try:
+        server = Server((HOST, PORT), Handler)
+    except OSError:
+        return None
+    if lib.folders():
+        lib.scan()
+    start_watch()
+    return server
+
+
+def main():
+    """開発用：ブラウザで開く。ふだんは app.py（アプリのウィンドウ）を使う"""
+    server = create_server()
+    if not server:
+        webbrowser.open(URL)
+        return
+    print(f'Kanade: {URL}')
+    if '--no-browser' not in sys.argv:
+        webbrowser.open(URL)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == '__main__':
+    main()

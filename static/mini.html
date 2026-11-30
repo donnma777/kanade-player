@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ミニプレイヤー</title>
+<style>
+  :root { --bg: #121318; --bg2: #191b22; --bg3: #262a35; --line: #2a2e3a; --text: #e8eaf0; --muted: #8d93a3; --accent: #7c9cff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif; overflow: hidden; user-select: none; }
+  .wrap { display: flex; height: 100%; }
+  .art { flex: none; height: 100%; max-width: 50%; aspect-ratio: 1; background: var(--bg3) center / cover no-repeat; display: grid; place-items: center; color: var(--muted); font-size: 30px; }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 8px 10px 6px; }
+  .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .a { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 長い曲名は横に流す */
+  .mq { display: inline-block; white-space: nowrap; }
+  .mq.run { animation: mq var(--mq-t, 8s) ease-in-out infinite; }
+  @keyframes mq { 0%, 20% { transform: translateX(0); } 50%, 70% { transform: translateX(var(--mq-d)); } 100% { transform: translateX(0); } }
+  .t:has(.mq.run), .a:has(.mq.run) { text-overflow: clip; }
+  /* 歌詞：今の行（色付き）と次の行。入りきるだけ出す */
+  .lyr { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; padding: 3px 0 0; }
+  .lyr[hidden] { display: none; }
+  .lyr div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lyr .now { color: var(--accent); font-weight: 600; font-size: clamp(14px, 7vh, 24px); line-height: 1.3; }
+  .lyr .next { color: var(--muted); font-size: clamp(12px, 5vh, 17px); }
+  .sp0 { flex: 1; }
+  .row { display: flex; align-items: center; gap: 2px; }
+  button { white-space: nowrap; flex: none; background: transparent; border: 0; color: var(--text); font: inherit; cursor: pointer; border-radius: 6px; padding: 3px 8px; font-size: 15px; line-height: 1; }
+  button:hover { background: #ffffff14; }
+  #play { width: 34px; height: 34px; border-radius: 50%; background: var(--text); color: var(--bg); font-size: 14px; }
+  #play:hover { background: #fff; }
+  .sp { flex: 1; min-width: 4px; }
+  /* 下の段：左＝時間、真ん中＝前・再生・次、右＝音量・⋯（再生ボタンがいつも真ん中に来るように 3 つに分ける） */
+  .row.ctl { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 4px; }
+  .ctl .mid { display: flex; align-items: center; gap: 2px; }
+  .ctl .end { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
+  .ctl .time { overflow: hidden; text-overflow: clip; }
+  /* 横が狭いときは、ジャケットを小さく・ボタンを詰めて、再生ボタンが真ん中に来る幅を作る */
+  @media (max-width: 380px) {
+    .art { max-width: 30%; }
+    .ctl button { padding: 3px 5px; }
+    .ctl .time { visibility: hidden; }   /* 消すと並びがずれるので、見えなくするだけ */
+  }
+  .small { font-size: 12px; color: var(--muted); padding: 3px 6px; }
+  .small.on { color: var(--accent); }
+  #more { font-size: 18px; padding: 2px 8px; }
+  .seek { height: 14px; display: flex; align-items: center; cursor: pointer; margin: 2px 0 4px; flex: none; }
+  .bar { position: relative; height: 3px; width: 100%; background: #ffffff22; border-radius: 2px; }
+  .fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 2px; }
+  .seek:hover .bar { height: 5px; }
+  .time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .off { opacity: .35; pointer-events: none; }
+  /* 「⋯」のパネル：右側（曲名などのところ）をおおう。小さいウィンドウでもスクロールなしで入るように、ボタンを並べる */
+  .main { position: relative; }
+  .menu { position: absolute; inset: 0; z-index: 10; background: var(--bg); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+  .menu[hidden] { display: none; }
+  .menu .chips { display: flex; flex-wrap: wrap; gap: 4px; align-content: flex-start; }
+  .menu .chip { font-size: 12px; padding: 5px 8px; border-radius: 6px; background: #ffffff0d; color: var(--text); }
+  .menu .chip:hover { background: #ffffff1f; }
+  .menu .chip.on { color: var(--accent); background: #7c9cff22; }
+  .menu .head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .menu .head span { flex: 1; }
+  .menu .x { font-size: 13px; padding: 2px 7px; color: var(--muted); }
+  /* 音量：ボタンで消音、乗せると上に縦のつまみ（本体の再生バーと同じ）。ウィンドウの高さに合わせて縮める */
+  .vol-wrap { position: relative; flex: none; }
+  #mute { display: flex; padding: 4px 6px; color: var(--muted); }
+  #mute:hover { color: var(--text); }
+  #mute.muted { color: #ff8a80; }
+  .vol-pop { position: absolute; bottom: calc(100% + 2px); left: 50%; transform: translateX(-50%); background: var(--bg2); border: 1px solid var(--line);
+    border-radius: 10px; padding: 6px 5px 8px; display: flex; flex-direction: column; align-items: center; gap: 4px; box-shadow: 0 6px 18px #000a;
+    opacity: 0; visibility: hidden; transition: opacity .12s, visibility .12s; z-index: 20; }
+  .vol-pop::after { content: ''; position: absolute; left: -6px; right: -6px; top: 100%; height: 8px; }
+  .vol-wrap:hover .vol-pop, .vol-wrap.open .vol-pop { opacity: 1; visibility: visible; }
+  #vol { writing-mode: vertical-lr; direction: rtl; width: 20px; height: min(100px, calc(100vh - 82px)); margin: 0; accent-color: var(--accent); cursor: pointer; }
+  #volPct { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  /* 横が狭いときは時間を隠す */
+  @media (max-width: 330px) { .time { visibility: hidden; } }
+  /* 高さがないときは、次の行を外して今の行を残す */
+  @media (min-height: 200px) { .lyr { justify-content: center; } }
+  @media (max-height: 125px) { .lyr .next { display: none; } .main { padding-top: 5px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="art" id="art">♪</div>
+  <div class="main">
+    <div class="t" id="title">　</div>
+    <div class="a" id="artist">本体の画面とつないでいます…</div>
+    <div class="lyr" id="lyrBox" hidden><div class="now" id="ly1"></div><div class="next" id="ly2"></div></div>
+    <div class="sp0" id="spacer"></div>
+    <div class="seek" id="seek" title="押した位置へ"><div class="bar"><div class="fill" id="fill" style="width:0"></div></div></div>
+    <div class="row ctl">
+      <span class="time" id="time"></span>
+      <div class="mid">
+        <button id="prev" title="前の曲">⏮</button>
+        <button id="play" title="再生／一時停止（Space）">▶</button>
+        <button id="next" title="次の曲">⏭</button>
+      </div>
+      <div class="end">
+      <div class="vol-wrap" id="volWrap">
+        <button id="mute" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="18" height="18" id="volIcon"></svg></button>
+        <div class="vol-pop"><span id="volPct"></span><input type="range" id="vol" min="0" max="100" title="音量"></div>
+      </div>
+      <button id="more" class="small" title="ほかの操作（歌詞・スリープタイマー・シャッフル・リピート・停止・大きい画面）">⋯</button>
+      </div>
+    </div>
+    <div class="menu" id="menu" hidden></div>
+  </div>
+</div>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+let st = {}, base = 0, volTouch = 0;
+const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const cmd = (c, arg) => fetch('/api/remote/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MP': '1' }, body: JSON.stringify({ cmd: c, arg }) })
+  .then(r => r.json()).then(r => { if (r.main === 0 && c !== 'open_main') $('#artist').textContent = '本体の画面が開いていません'; }).catch(() => {});
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// 入りきらないときだけ、ゆっくり横に流す（本体の再生バーと同じ）
+function setMarquee(el, text) {
+  if (el.dataset.mq === text && el.firstElementChild) return;
+  el.dataset.mq = text;
+  el.innerHTML = `<span class="mq">${esc(text)}</span>`;
+  fitMarquee(el);
+}
+function fitMarquee(el) {
+  const span = el.firstElementChild;
+  if (!span) return;
+  span.classList.remove('run');
+  requestAnimationFrame(() => {
+    const over = span.scrollWidth - el.clientWidth;
+    if (over <= 2) return;
+    span.style.setProperty('--mq-d', `-${over + 8}px`);
+    span.style.setProperty('--mq-t', `${Math.max(6, (over + 8) / 30 + 4)}s`);
+    span.classList.add('run');
+  });
+}
+let mqT = 0;
+addEventListener('resize', () => { clearTimeout(mqT); mqT = setTimeout(() => ['#title', '#artist'].forEach(q => fitMarquee($(q))), 200); });
+function pos() { return st.playing ? st.pos + (Date.now() - base) / 1000 : st.pos || 0; }
+function show() {
+  setMarquee($('#title'), st.title || (st.id ? '（曲名なし）' : '再生していません'));
+  setMarquee($('#artist'), st.id ? [st.artist, st.album].filter(Boolean).join(' — ') : '');
+  document.title = st.title ? `${st.title} - ミニプレイヤー` : 'ミニプレイヤー';
+  const art = $('#art');
+  art.style.backgroundImage = st.art ? `url("${st.art}")` : 'none';
+  art.textContent = st.art ? '' : '♪';
+  $('#play').textContent = st.playing ? '❚❚' : '▶';
+  $('#prev').classList.toggle('off', !st.has_prev);
+  $('#next').classList.toggle('off', !st.has_next);
+  if (Date.now() - volTouch > 1500 && st.volume != null) $('#vol').value = st.volume;
+  volIcon(st.volume ?? 80);
+  // 歌詞（時刻つきのとき）
+  const lyr = lyrOn && st.has_lyrics;
+  $('#lyrBox').hidden = !lyr;
+  $('#spacer').hidden = lyr;
+  $('#ly1').textContent = st.lyric || '…';
+  $('#ly2').textContent = st.lyric_next || '';
+  sleepShow();
+  tick();
+  if (!$('#menu').hidden) buildMenu();   // 開いているパネルも今の様子に
+}
+// 音量のアイコン（本体と同じ形：消音・小・中・大）
+const VOL_ICONS = {
+  mute: 'M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z',
+  low: 'M7 9v6h4l5 5V4l-5 5H7z',
+  mid: 'M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z',
+  high: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z',
+};
+function volIcon(v) {
+  v = +v;
+  const k = v === 0 ? 'mute' : v < 34 ? 'low' : v < 67 ? 'mid' : 'high';
+  $('#volIcon').innerHTML = `<path fill="currentColor" d="${VOL_ICONS[k]}"/>`;
+  $('#mute').classList.toggle('muted', v === 0);
+  $('#mute').title = v === 0 ? '消音中（押すと戻す）' : `音量 ${v}（押すと消音・ホイールで変える）`;
+  $('#volPct').textContent = v;
+}
+const sleepLeft = () => (st.sleep_at ? Math.max(1, Math.ceil((st.sleep_at * 1000 - Date.now()) / 60000)) : 0);
+// スリープ中は「⋯」に残りを出す（メニューの中に隠れていても分かるように）
+function sleepShow() {
+  const b = $('#more'), left = sleepLeft();
+  b.classList.toggle('on', !!(st.sleep_at || st.sleep_track));
+  b.textContent = left ? `⋯ ⏾${left}分` : st.sleep_track ? '⋯ ⏾' : '⋯';
+}
+function tick() {
+  const d = st.dur || 0, p = Math.min(pos(), d || Infinity);
+  $('#fill').style.width = d ? (p / d * 100) + '%' : '0';
+  $('#time').textContent = st.id ? `${fmt(p)} / ${fmt(d)}` : '';
+}
+setInterval(() => { tick(); sleepShow(); }, 500);
+
+let lyrOn = localStorage.getItem('mp.miniLyr') !== '0';
+const es = new EventSource('/api/events?who=mini');
+es.onopen = () => cmd('lyrics', lyrOn);   // 本体に「歌詞を読んでおいて」と頼む
+es.addEventListener('state', e => { st = JSON.parse(e.data); base = Math.min(Date.now(), (st.at || Date.now() / 1000) * 1000); show(); });
+
+// 「⋯」のメニュー：シークバーと 前・再生・次 以外の操作はここ
+let sleepOpen = false;
+function buildMenu() {
+  const m = $('#menu');
+  const left = sleepLeft(), sleepOn = st.sleep_at || st.sleep_track;
+  const rep = { off: 'なし', all: '全部', one: '1曲' }[st.repeat || 'off'];
+  const sleepLabel = left ? `⏾ あと ${left}分` : st.sleep_track ? '⏾ 今の曲まで' : '⏾ スリープ';
+  if (sleepOpen) {
+    // スリープタイマーの選び方
+    m.innerHTML = `<div class="head"><button class="x" data-a="back" title="戻る">←</button><span>スリープタイマー${left ? `（あと ${left}分）` : st.sleep_track ? '（今の曲まで）' : ''}</span><button class="x" data-a="close" title="閉じる">✕</button></div>
+      <div class="chips">${[15, 30, 45, 60, 90, 120].map(x => `<button class="chip" data-s="${x}">${x}分</button>`).join('')}
+        <button class="chip" data-s="track">今の曲が終わったら</button>${sleepOn ? '<button class="chip on" data-s="0">取り消す</button>' : ''}</div>`;
+    return;
+  }
+  m.innerHTML = `<div class="head"><span>ほかの操作</span><button class="x" data-a="close" title="閉じる（Esc）">✕</button></div>
+    <div class="chips">
+      <button class="chip${lyrOn ? ' on' : ''}" data-a="lyrics">歌詞</button>
+      <button class="chip${st.shuffle ? ' on' : ''}" data-a="shuffle">⤮ シャッフル</button>
+      <button class="chip${st.repeat && st.repeat !== 'off' ? ' on' : ''}" data-a="repeat">↻ リピート：${rep}</button>
+      <button class="chip" data-a="stop">■ 停止</button>
+      <button class="chip${sleepOn ? ' on' : ''}" data-a="sleep">${sleepLabel}</button>
+      <button class="chip" data-a="main">⤢ 大きい画面</button>
+    </div>`;
+}
+// 音量：消音ボタン・縦のつまみ・ホイール
+$('#mute').onclick = () => cmd('mute');
+$('#vol').oninput = e => { volTouch = Date.now(); volIcon(e.target.value); cmd('volume', +e.target.value); };
+$('#volWrap').addEventListener('wheel', e => {
+  e.preventDefault();
+  const v = Math.max(0, Math.min(100, +$('#vol').value + (e.deltaY < 0 ? 5 : -5)));
+  $('#vol').value = v; volTouch = Date.now(); volIcon(v); cmd('volume', v);
+  $('#volWrap').classList.add('open');
+  clearTimeout(window.volOpenT);
+  window.volOpenT = setTimeout(() => $('#volWrap').classList.remove('open'), 1200);
+}, { passive: false });
+$('#more').onclick = e => {
+  e.stopPropagation();
+  const m = $('#menu');
+  if (!m.hidden) { m.hidden = true; return; }
+  sleepOpen = false;
+  m.hidden = false;
+  buildMenu();
+};
+$('#menu').onclick = e => {
+  e.stopPropagation();
+  const s = e.target.closest('[data-s]');
+  if (s) { $('#menu').hidden = true; cmd('sleep', s.dataset.s === 'track' ? 'track' : +s.dataset.s); return; }
+  const a = e.target.closest('[data-a]')?.dataset.a;
+  if (!a) return;
+  if (a === 'sleep' || a === 'back') { sleepOpen = a === 'sleep'; buildMenu(); return; }
+  if (a === 'close') { $('#menu').hidden = true; return; }
+  if (a === 'main') { $('#menu').hidden = true; cmd('open_main'); return; }
+  // 切り替え（歌詞・シャッフル・リピート・停止）は、パネルを開いたまま様子を見せる
+  if (a === 'lyrics') {
+    lyrOn = !lyrOn;
+    localStorage.setItem('mp.miniLyr', lyrOn ? '1' : '0');
+    cmd('lyrics', lyrOn);
+    show();
+    buildMenu();
+  } else cmd(a);   // shuffle・repeat・stop（本体から様子が返ってきたら作り直す）
+};
+document.addEventListener('click', e => { if (!e.target.closest('#menu')) $('#menu').hidden = true; });
+
+$('#play').onclick = () => cmd('toggle');
+$('#prev').onclick = () => cmd('prev');
+$('#next').onclick = () => cmd('next');
+$('#art').ondblclick = () => cmd('open_main');
+$('#art').title = 'ダブルクリックで大きい画面に戻す';
+$('#seek').onclick = e => {
+  if (!st.dur) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  cmd('seek', Math.round((e.clientX - r.left) / r.width * st.dur * 10) / 10);
+};
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input')) return;
+  if (e.key === 'Escape') $('#menu').hidden = true;
+  else if (e.key === ' ') { e.preventDefault(); cmd('toggle'); }
+  else if (e.key === 'ArrowRight') cmd('next');
+  else if (e.key === 'ArrowLeft') cmd('prev');
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+</script>
+</body>
+</html>

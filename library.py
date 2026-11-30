@@ -1,0 +1,514 @@
+"""曲の一覧（SQLite）とフォルダの読み込み。"""
+import fnmatch
+import json
+import os
+import sqlite3
+import threading
+import time
+
+import tags
+import trash
+import videos
+
+COLS = ['title', 'artist', 'album', 'albumartist', 'track', 'tracktotal', 'disc',
+        'disctotal', 'year', 'genre', 'duration', 'has_cover', 'rg_track', 'rg_album',
+        'composer', 'titlesort', 'artistsort', 'albumsort', 'albumartistsort',
+        'sample_rate', 'bits', 'lossless']
+# あとから足した列（古いデータベースに足す）
+USER_COLS = {'rating': 'INTEGER', 'vol_adj': 'REAL', 'start_time': 'REAL', 'end_time': 'REAL',
+             'no_play': 'INTEGER', 'no_shuffle': 'INTEGER'}
+ADDED_COLS = {'rg_track': 'REAL', 'rg_album': 'REAL', 'composer': 'TEXT', 'titlesort': 'TEXT',
+              'artistsort': 'TEXT', 'albumsort': 'TEXT', 'albumartistsort': 'TEXT',
+              'sample_rate': 'INTEGER', 'bits': 'INTEGER', 'lossless': 'INTEGER'}
+INT_COLS = {'track', 'tracktotal', 'disc', 'disctotal'}
+
+
+def _to_int(v):
+    v = str(v or '').strip()
+    return int(v) if v.isdigit() else None
+
+
+class Library:
+    def __init__(self, db_path):
+        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        self.conn = sqlite3.connect(db_path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.lock = threading.RLock()
+        self.status = {'scanning': False, 'done': 0, 'total': 0, 'errors': 0, 'finished_at': None,
+                       'problems': 0, 'cleaned': 0}
+        self.problems = []  # 読み込みで見つけた片付けの候補
+        with self.lock:
+            self.conn.executescript('''
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS tracks (
+                    id INTEGER PRIMARY KEY,
+                    path TEXT UNIQUE NOT NULL,
+                    mtime REAL, size INTEGER,
+                    title TEXT, artist TEXT, album TEXT, albumartist TEXT,
+                    track INTEGER, tracktotal INTEGER, disc INTEGER, disctotal INTEGER,
+                    year TEXT, genre TEXT, duration REAL, has_cover INTEGER,
+                    added REAL, play_count INTEGER DEFAULT 0, last_played REAL
+                );
+                CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+                CREATE TABLE IF NOT EXISTS playlists (
+                    id INTEGER PRIMARY KEY, name TEXT NOT NULL, created REAL, updated REAL);
+                CREATE TABLE IF NOT EXISTS playlist_items (
+                    playlist_id INTEGER NOT NULL, pos INTEGER NOT NULL, track_id INTEGER NOT NULL,
+                    PRIMARY KEY (playlist_id, pos));
+                CREATE TABLE IF NOT EXISTS folder_covers (dir TEXT PRIMARY KEY, path TEXT NOT NULL, mtime REAL);
+            ''')
+            have = {r['name'] for r in self.conn.execute('PRAGMA table_info(tracks)')}
+            missing = [c for c in ADDED_COLS if c not in have]
+            for c in missing:
+                self.conn.execute(f'ALTER TABLE tracks ADD COLUMN {c} {ADDED_COLS[c]}')
+            if missing:
+                # 新しい列を埋めるため、次の読み込みで全部読み直させる（プレイリスト・再生回数はそのまま）
+                self.conn.execute('UPDATE tracks SET mtime=NULL')
+            # このアプリだけの情報（評価・曲ごとの再生設定）。ファイルのタグには書かない
+            for c, typ in USER_COLS.items():
+                if c not in have:
+                    self.conn.execute(f'ALTER TABLE tracks ADD COLUMN {c} {typ}')
+            # 自動のプレイリストの条件（JSON）
+            pl_cols = {r['name'] for r in self.conn.execute('PRAGMA table_info(playlists)')}
+            if 'rule' not in pl_cols:
+                self.conn.execute('ALTER TABLE playlists ADD COLUMN rule TEXT')
+            if 'note' not in pl_cols:   # プレイリストの説明
+                self.conn.execute('ALTER TABLE playlists ADD COLUMN note TEXT')
+            self.conn.commit()
+            # フォルダに置いたジャケット画像（cover.jpg など）。フォルダ → (画像の場所, 更新日時)
+            self.fcovers = {r['dir']: (r['path'], r['mtime'])
+                            for r in self.conn.execute('SELECT * FROM folder_covers')}
+
+    # ---------- フォルダのジャケット ----------
+
+    def folder_cover(self, d):
+        fc = self.fcovers.get(d)
+        return fc[0] if fc and os.path.isfile(fc[0]) else None
+
+    def refresh_folder_cover(self, d):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            names = []
+        self._store_folder_covers({d: find_folder_cover(d, names)}, partial=True)
+
+    def _store_folder_covers(self, found, partial=False):
+        """found: フォルダ → 画像の場所（None は「なし」）。partial でなければ全部入れ替える"""
+        with self.lock:
+            if not partial:
+                self.conn.execute('DELETE FROM folder_covers')
+                self.fcovers = {}
+            for d, p in found.items():
+                if p:
+                    mt = os.path.getmtime(p)
+                    self.conn.execute('INSERT OR REPLACE INTO folder_covers VALUES (?, ?, ?)', (d, p, mt))
+                    self.fcovers[d] = (p, mt)
+                else:
+                    self.conn.execute('DELETE FROM folder_covers WHERE dir=?', (d,))
+                    self.fcovers.pop(d, None)
+            self.conn.commit()
+
+    def set_folder_cover(self, d, img):
+        """img: (bytes, mime) で置く／None で外す（古い画像はごみ箱へ）"""
+        old = self.folder_cover(d)
+        if img is None:
+            if old:
+                trash.to_recycle_bin(old)
+        else:
+            data, mime = img
+            ext = '.png' if mime == 'image/png' else '.jpg'
+            target = old if old and os.path.splitext(old)[1].lower() in ((ext, '.jpeg') if ext == '.jpg' else (ext,)) \
+                else os.path.join(d, 'cover' + ext)
+            if old and os.path.normcase(old) != os.path.normcase(target):
+                trash.to_recycle_bin(old)
+            tmp = target + '.tmp'
+            with open(tmp, 'wb') as f:
+                f.write(data)
+            os.replace(tmp, target)
+        self.refresh_folder_cover(d)
+
+    # ---------- 設定 ----------
+
+    def get_setting(self, key, default=None):
+        with self.lock:
+            row = self.conn.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
+        return json.loads(row['value']) if row else default
+
+    def set_setting(self, key, value):
+        with self.lock:
+            self.conn.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)',
+                              (key, json.dumps(value, ensure_ascii=False)))
+            self.conn.commit()
+
+    def folders(self):
+        return self.get_setting('folders', [])
+
+    def excludes(self):
+        return {'exclude_dirs': self.get_setting('exclude_dirs', []),
+                'exclude_patterns': self.get_setting('exclude_patterns', [])}
+
+    # ---------- 取り出し ----------
+
+    # ---------- プレイリスト ----------
+
+    def playlists(self):
+        with self.lock:
+            pls = self.conn.execute('SELECT id, name, rule, note, created, updated FROM playlists ORDER BY name COLLATE NOCASE, id').fetchall()
+            items = self.conn.execute('SELECT playlist_id, track_id FROM playlist_items ORDER BY playlist_id, pos').fetchall()
+        ids = {}
+        for it in items:
+            ids.setdefault(it['playlist_id'], []).append(it['track_id'])
+        out = []
+        for p in pls:
+            rule = None
+            if p['rule']:
+                try:
+                    rule = json.loads(p['rule'])
+                except ValueError:
+                    rule = None
+            out.append({'id': p['id'], 'name': p['name'], 'ids': ids.get(p['id'], []), 'rule': rule,
+                        'note': p['note'] or '', 'created': p['created'], 'updated': p['updated']})
+        return out
+
+    def set_playlist_note(self, pid, note):
+        with self.lock:
+            self.conn.execute('UPDATE playlists SET note=?, updated=? WHERE id=?', (note, time.time(), pid))
+            self.conn.commit()
+
+    def create_playlist(self, name, ids=(), rule=None):
+        """rule があれば自動のプレイリスト（中身は画面が条件から作る）"""
+        with self.lock:
+            now = time.time()
+            cur = self.conn.execute('INSERT INTO playlists (name, created, updated, rule) VALUES (?, ?, ?, ?)',
+                                    (name, now, now, json.dumps(rule, ensure_ascii=False) if rule else None))
+            pid = cur.lastrowid
+            if not rule:
+                self._set_items(pid, ids)
+            self.conn.commit()
+        return pid
+
+    def set_playlist_rule(self, pid, rule):
+        with self.lock:
+            self.conn.execute('UPDATE playlists SET rule=?, updated=? WHERE id=?',
+                              (json.dumps(rule, ensure_ascii=False), time.time(), pid))
+            self.conn.commit()
+
+    def rename_playlist(self, pid, name):
+        with self.lock:
+            self.conn.execute('UPDATE playlists SET name=?, updated=? WHERE id=?', (name, time.time(), pid))
+            self.conn.commit()
+
+    def delete_playlist(self, pid):
+        with self.lock:
+            self.conn.execute('DELETE FROM playlist_items WHERE playlist_id=?', (pid,))
+            self.conn.execute('DELETE FROM playlists WHERE id=?', (pid,))
+            self.conn.commit()
+
+    def _set_items(self, pid, ids):
+        valid = {r['id'] for r in self.conn.execute('SELECT id FROM tracks')}
+        ids = [i for i in dict.fromkeys(int(i) for i in ids) if i in valid]  # 同じ曲は1回だけ
+        self.conn.execute('DELETE FROM playlist_items WHERE playlist_id=?', (pid,))
+        self.conn.executemany('INSERT INTO playlist_items VALUES (?, ?, ?)',
+                              [(pid, pos, tid) for pos, tid in enumerate(ids)])
+        self.conn.execute('UPDATE playlists SET updated=? WHERE id=?', (time.time(), pid))
+
+    def set_playlist_items(self, pid, ids):
+        with self.lock:
+            self._set_items(pid, ids)
+            self.conn.commit()
+
+    def add_playlist_items(self, pid, ids):
+        with self.lock:
+            cur = [r['track_id'] for r in self.conn.execute(
+                'SELECT track_id FROM playlist_items WHERE playlist_id=? ORDER BY pos', (pid,))]
+            self._set_items(pid, cur + list(ids))
+            self.conn.commit()
+            return len(set(int(i) for i in ids) - set(cur))
+
+    def _row(self, r):
+        d = dict(r)
+        fc = self.fcovers.get(os.path.dirname(d['path']))
+        d['folder_cover'] = 1 if fc else 0
+        d['fc_mtime'] = int(fc[1]) if fc else 0
+        d['format'] = os.path.splitext(d['path'])[1].lstrip('.').lower()
+        d['file'] = os.path.basename(d['path'])
+        return d
+
+    def all(self):
+        with self.lock:
+            rows = self.conn.execute('SELECT * FROM tracks').fetchall()
+        return [self._row(r) for r in rows]
+
+    def get(self, tid):
+        with self.lock:
+            r = self.conn.execute('SELECT * FROM tracks WHERE id=?', (tid,)).fetchone()
+        return self._row(r) if r else None
+
+    def by_dir(self, directory):
+        with self.lock:
+            rows = self.conn.execute('SELECT * FROM tracks WHERE path LIKE ?',
+                                     (directory.rstrip('\\/') + os.sep + '%',)).fetchall()
+        return [self._row(r) for r in rows if os.path.dirname(r['path']) == directory]
+
+    def played(self, tid):
+        with self.lock:
+            self.conn.execute('UPDATE tracks SET play_count=play_count+1, last_played=? WHERE id=?',
+                              (time.time(), tid))
+            self.conn.commit()
+
+    # ---------- 読み込み ----------
+
+    def _upsert(self, path, st):
+        info = tags.read(path)
+        vals = [(_to_int(info[c]) if c in INT_COLS else info[c]) for c in COLS]
+        self.conn.execute(
+            f'''INSERT INTO tracks (path, mtime, size, {", ".join(COLS)}, added)
+                VALUES (?, ?, ?, {", ".join("?" * len(COLS))}, ?)
+                ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, size=excluded.size,
+                {", ".join(f"{c}=excluded.{c}" for c in COLS)}''',
+            [path, st.st_mtime, st.st_size, *vals, time.time()])
+
+    def refresh(self, path):
+        with self.lock:
+            self._upsert(path, os.stat(path))
+            self.conn.commit()
+            r = self.conn.execute('SELECT * FROM tracks WHERE path=?', (path,)).fetchone()
+        return self._row(r)
+
+    def scan(self, auto=False, wait=False):
+        """auto：フォルダの見張りから（コピーの途中かもしれないので、自動の片付けはしない）"""
+        with self.lock:
+            if self.status['scanning']:
+                return False
+            self.status.update(scanning=True, done=0, total=0, errors=0, cleaned=0, changed=0, auto=auto)
+        th = threading.Thread(target=self._scan, args=(auto,), daemon=True)
+        th.start()
+        if wait:
+            th.join()
+        return True
+
+    def _scan(self, auto=False):
+        try:
+            ex = self.excludes()
+            ex_dirs = {os.path.normcase(os.path.abspath(p)) for p in ex['exclude_dirs']}
+            pats = [p.strip().lower() for p in ex['exclude_patterns'] if p.strip()]
+
+            def skip_name(name):
+                n = name.lower()
+                return any(fnmatch.fnmatchcase(n, p) for p in pats)
+
+            files, seen = [], set()
+            problems = []
+            covers = {}
+            roots = [os.path.abspath(r) for r in self.folders()]
+            root_keys = {os.path.normcase(r) for r in roots}
+            for root in roots:
+                if os.path.normcase(root) in ex_dirs:
+                    continue
+                walked = {}  # フォルダ → (ファイルがあるか, 中のフォルダ全部)
+                for d, dirs, names in os.walk(root):
+                    walked[d] = (bool(names), [os.path.join(d, x) for x in dirs])
+                    dirs[:] = [x for x in dirs if not x.startswith('.') and not skip_name(x)
+                               and os.path.normcase(os.path.join(d, x)) not in ex_dirs]
+                    has_audio = False
+                    for n in names:
+                        if os.path.splitext(n)[1].lower() in tags.EXTS and not skip_name(n):
+                            p = os.path.join(d, n)
+                            if os.path.splitext(n)[1].lower() == '.mp4' and videos.is_video_file(p):
+                                continue   # 映像のある MP4 はミュージックビデオのほう
+                            has_audio = True
+                            # フォルダを重ねて指定しても同じ曲は1回だけ
+                            if os.path.normcase(p) not in seen:
+                                seen.add(os.path.normcase(p))
+                                files.append(p)
+                    if has_audio:
+                        covers[d] = find_folder_cover(d, names)
+                problems += [{'kind': 'empty_dir', 'path': p} for p in _empty_dirs(walked, root_keys)]
+            self.status['total'] = len(files)
+            with self.lock:
+                known = {r['path']: (r['mtime'], r['size'])
+                         for r in self.conn.execute('SELECT path, mtime, size FROM tracks')}
+            ok = set()
+            for i, path in enumerate(files):
+                try:
+                    st = os.stat(path)
+                    if st.st_size == 0:
+                        problems.append({'kind': 'empty_file', 'path': path})
+                    else:
+                        if known.get(path) != (st.st_mtime, st.st_size):
+                            with self.lock:
+                                self._upsert(path, st)
+                            self.status['changed'] += 1
+                        ok.add(path)
+                except Exception as e:
+                    self.status['errors'] += 1
+                    problems.append({'kind': 'broken', 'path': path, 'error': str(e)[:200]})
+                    print(f'読めませんでした: {path} ({e})')
+                self.status['done'] = i + 1
+                if i % 200 == 199:
+                    with self.lock:
+                        self.conn.commit()
+            with self.lock:
+                gone = [p for p in known if p not in ok]
+                self.status['changed'] += len(gone)
+                self.conn.executemany('DELETE FROM tracks WHERE path=?', [(p,) for p in gone])
+                self.conn.execute('DELETE FROM playlist_items WHERE track_id NOT IN (SELECT id FROM tracks)')
+                self.conn.commit()
+            self._store_folder_covers(covers)
+            self.problems = problems
+            # 自動で片付ける設定なら、空のフォルダと 0 バイトのファイルをごみ箱へ
+            if self.get_setting('auto_clean', False) and not auto:
+                done = self.clean([p['path'] for p in problems if p['kind'] in ('empty_dir', 'empty_file')])
+                self.status['cleaned'] = len(done['moved'])
+        finally:
+            self.status['problems'] = len(self.problems)
+            self.status['scanning'] = False
+            self.status['finished_at'] = time.time()
+
+    # ---------- 片付け ----------
+
+    def clean(self, paths):
+        """見つけた問題のうち、指定されたものをごみ箱へ。見つけたあとで変わっていたら触らない"""
+        by_path = {p['path']: p for p in self.problems}
+        moved, skipped = [], []
+        for path in paths:
+            p = by_path.get(path)
+            reason = None
+            if not p:
+                reason = '片付けの候補ではありません'
+            elif p['kind'] == 'empty_dir' and not _is_empty_tree(path):
+                reason = '中にファイルが入りました'
+            elif p['kind'] == 'empty_file' and (not os.path.isfile(path) or os.path.getsize(path) != 0):
+                reason = '空ではなくなりました'
+            elif p['kind'] == 'broken' and not os.path.isfile(path):
+                reason = 'ファイルがありません'
+            if not reason:
+                try:
+                    trash.to_recycle_bin(path)
+                    moved.append(path)
+                    if p['kind'] != 'empty_dir':
+                        moved += self._trash_empty_parents(os.path.dirname(path))
+                    continue
+                except OSError as e:
+                    reason = str(e)
+            skipped.append({'path': path, 'reason': reason, 'stale': p is not None and not reason.startswith('ごみ箱')})
+        # 移したものと、もう対象ではなくなったものは候補から外す
+        drop = set(moved) | {s['path'] for s in skipped if s.pop('stale')}
+        self.problems = [p for p in self.problems if p['path'] not in drop]
+        self.status['problems'] = len(self.problems)
+        return {'moved': moved, 'skipped': skipped}
+
+    def set_user(self, ids, values):
+        """評価・曲ごとの再生設定を変える（values は USER_COLS のうち変えるものだけ）"""
+        vals = {k: v for k, v in values.items() if k in USER_COLS}
+        if not vals:
+            return
+        with self.lock:
+            self.conn.executemany(
+                f'UPDATE tracks SET {", ".join(f"{k}=?" for k in vals)} WHERE id=?',
+                [(*vals.values(), int(i)) for i in ids])
+            self.conn.commit()
+
+    def update_path(self, tid, new_path):
+        """ファイルを動かしたあと、id はそのまま場所だけ変える（プレイリスト・再生回数が残る）"""
+        st = os.stat(new_path)
+        with self.lock:
+            self.conn.execute('UPDATE tracks SET path=?, mtime=?, size=? WHERE id=?',
+                              (new_path, st.st_mtime, st.st_size, tid))
+            self.conn.commit()
+
+    def trash_tracks(self, ids):
+        """曲のファイルをごみ箱へ移して、一覧からも外す"""
+        removed, errors = [], []
+        for tid in ids:
+            t = self.get(int(tid))
+            if not t:
+                continue
+            try:
+                if os.path.exists(t['path']):
+                    trash.to_recycle_bin(t['path'])
+                with self.lock:
+                    self.conn.execute('DELETE FROM tracks WHERE id=?', (t['id'],))
+                    self.conn.execute('DELETE FROM playlist_items WHERE track_id=?', (t['id'],))
+                    self.conn.commit()
+                removed.append(t['id'])
+                self._trash_empty_parents(os.path.dirname(t['path']))
+            except OSError as e:
+                errors.append(f'{t["file"]}: {e}')
+        return removed, errors
+
+    def _trash_empty_parents(self, d):
+        """ファイルを移して空になったフォルダも移す（読み込むフォルダそのものは残す）"""
+        roots = {os.path.normcase(os.path.abspath(r)) for r in self.folders()}
+        moved = []
+        while d and os.path.normcase(os.path.abspath(d)) not in roots and _is_empty_tree(d):
+            if not any(os.path.normcase(os.path.abspath(d)).startswith(r + os.sep) for r in roots):
+                break
+            try:
+                trash.to_recycle_bin(d)
+            except OSError:
+                break
+            moved.append(d)
+            d = os.path.dirname(d)
+        return moved
+
+
+COVER_EXTS = {'.jpg', '.jpeg', '.png'}
+COVER_NAMES = ['cover', 'folder', 'front', 'album', 'albumart', 'jacket', 'ジャケット']
+
+
+def find_folder_cover(d, names):
+    """フォルダの中のジャケット画像を探す。cover.jpg・folder.jpg などを先に。
+    名前で分からなくても、画像が1枚だけならそれを使う"""
+    imgs = [n for n in names if os.path.splitext(n)[1].lower() in COVER_EXTS]
+    if not imgs:
+        return None
+    folder = os.path.basename(d).lower()
+
+    def rank(n):
+        stem = os.path.splitext(n)[0].lower().lstrip('.')
+        for i, k in enumerate(COVER_NAMES):
+            if stem == k:
+                return i
+        for i, k in enumerate(COVER_NAMES):
+            if stem.startswith(k):   # AlbumArt_{...}_Large など
+                return 10 + i
+        if stem == folder:
+            return 20
+        return None
+
+    ranked = sorted((r, n) for n in imgs if (r := rank(n)) is not None)
+    if ranked:
+        return os.path.join(d, ranked[0][1])
+    return os.path.join(d, imgs[0]) if len(imgs) == 1 else None
+
+
+def _is_empty_tree(path):
+    if not os.path.isdir(path):
+        return False
+    for _, _, names in os.walk(path):
+        if names:
+            return False
+    return True
+
+
+def _empty_dirs(walked, root_keys):
+    """中に何もない（空のフォルダしかない）フォルダ。親も空なら親だけを返す。
+    見ていないフォルダ（隠し・除外）が中にあれば空とはみなさない"""
+    memo = {}
+
+    def empty(d):
+        if d not in memo:
+            has_files, subs = walked[d]
+            memo[d] = not has_files and all(s in walked and empty(s) for s in subs)
+        return memo[d]
+
+    out = []
+    for d in walked:
+        if os.path.normcase(d) in root_keys or not empty(d):
+            continue
+        parent = os.path.dirname(d)
+        if parent in walked and os.path.normcase(parent) not in root_keys and empty(parent):
+            continue
+        out.append(d)
+    return out
