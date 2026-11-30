@@ -156,7 +156,8 @@ def cd_defaults():
             'verify': bool(lib.get_setting('cd_verify', False)),
             'on_insert': lib.get_setting('cd_on_insert', 'notify'),
             'eject_after': bool(lib.get_setting('cd_eject_after', False)),
-            'skip_owned': bool(lib.get_setting('cd_skip_owned', True))}
+            'skip_owned': bool(lib.get_setting('cd_skip_owned', True)),
+            'gnudb': bool(lib.get_setting('cd_gnudb', False)), 'gnudb_email': lib.get_setting('cd_gnudb_email', '')}
 
 
 def clean_cd_meta(m):
@@ -1170,10 +1171,29 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/cd/lookup':
             import ripper
             letter, toc = cd_toc(body.get('drive'))
+            r, errors = {'candidates': []}, []
             try:
-                return self._json(ripper.lookup(toc))
+                r = ripper.lookup(toc)
             except Exception as e:
-                raise ApiError(502, f'MusicBrainz で調べられませんでした: {e}')
+                errors.append(f'MusicBrainz：{e}')
+            # MusicBrainz に（ID で）なければ GnuDB も（設定でオンにして連絡先を入れたときだけ）
+            if lib.get_setting('cd_gnudb', False) and not any(c.get('by') == 'id' for c in r['candidates']):
+                import cdinfo
+                try:
+                    r['candidates'] = cdinfo.gnudb_lookup(toc, lib.get_setting('cd_gnudb_email', '')) + r['candidates']
+                except Exception as e:
+                    errors.append(f'GnuDB：{e}')
+            if errors and not r['candidates']:
+                raise ApiError(502, '調べられませんでした（' + '／'.join(errors) + '）')
+            return self._json({**r, 'errors': errors})
+        if path == '/api/cd/search':
+            # 名前で探す（iTunes・MusicBrainz）。曲数が CD と同じものだけ
+            import cdinfo
+            letter, toc = cd_toc(body.get('drive'))
+            try:
+                return self._json(cdinfo.search_by_name(str(body.get('q') or '')[:200], toc))
+            except ValueError as e:
+                raise ApiError(400, str(e))
         if path == '/api/cd/defaults':
             # 設定の「CD の取り込み」：既定の保存先・形式・2 回読む・入れたとき・終わったら取り出す・ある曲は外す
             import ripper
@@ -1189,6 +1209,18 @@ class Handler(BaseHTTPRequestHandler):
             for k in ('verify', 'eject_after', 'skip_owned'):
                 if k in body:
                     lib.set_setting('cd_' + k, bool(body[k]))
+            if 'gnudb_email' in body:
+                import cdinfo
+                em = str(body.get('gnudb_email') or '').strip()
+                if em and not cdinfo.EMAIL_RE.match(em):
+                    raise ApiError(400, 'メールアドレスの形が正しくありません')
+                lib.set_setting('cd_gnudb_email', em)
+                if not em:
+                    lib.set_setting('cd_gnudb', False)
+            if 'gnudb' in body:
+                if body['gnudb'] and not lib.get_setting('cd_gnudb_email', ''):
+                    raise ApiError(400, '先に連絡先のメールアドレスを入れてください')
+                lib.set_setting('cd_gnudb', bool(body['gnudb']))
             return self._json(cd_defaults())
         if path == '/api/cd/eject':
             import cdrom

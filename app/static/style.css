@@ -866,3 +866,7 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 [data-theme="light"] .cd-tag.own { background: #d9f5e5; color: #18663b; }
 [data-theme="light"] .cd-tag.ex { background: #fff1d6; color: #8a5a00; }
 .cd-defaults .check { display: flex; margin-top: 6px; }
+.cd-search { gap: 6px; }
+.cd-search input { flex: 1; }
+.gnudb-box { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.gnudb-box .field { margin-top: 6px; }

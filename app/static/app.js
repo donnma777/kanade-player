@@ -5351,7 +5351,7 @@ async function pollCd(force = false) {
   let r;
   try { r = await api('/api/cd'); } catch { cdTimer = setTimeout(pollCd, 15000); return; }
   CD.drives = r.drives;
-  CD.defaults = { dest: r.dest || '', format: r.format || 'flac', verify: !!r.verify, on_insert: r.on_insert || 'notify', eject_after: !!r.eject_after, skip_owned: r.skip_owned !== false };
+  CD.defaults = { dest: r.dest || '', format: r.format || 'flac', verify: !!r.verify, on_insert: r.on_insert || 'notify', eject_after: !!r.eject_after, skip_owned: r.skip_owned !== false, gnudb: !!r.gnudb };
   if (CD.dest === '' && !CD.touched) Object.assign(CD, { dest: CD.defaults.dest, format: CD.defaults.format, verify: CD.defaults.verify });
   CD.formats = r.formats || [['flac', 'FLAC']];
   $('#navCd').hidden = !r.drives.length;
@@ -5385,10 +5385,25 @@ function applyCandidate(i) {
   CD.pick = i;
   const audio = CD.cur.toc.tracks.filter(t => t.audio);
   const byNum = new Map(c.tracks.map(t => [t.num, t]));
-  CD.meta = { album: c.album, albumartist: c.albumartist, year: c.year, genre: CD.meta?.genre || '', disc: c.disc, disctotal: c.disctotal,
+  CD.meta = { album: c.album, albumartist: c.albumartist, year: c.year, genre: c.genre || CD.meta?.genre || '', disc: c.disc, disctotal: c.disctotal,
     release_id: c.release_id, label: c.label, catalog: c.catalog, barcode: c.barcode, cover_url: c.cover_front ? c.cover_url : '', thumb: c.cover_front ? c.thumb : '',
     tracks: audio.map(t => ({ num: t.num, title: byNum.get(t.num)?.title || '', artist: byNum.get(t.num)?.artist || c.albumartist,
       mb_track: byNum.get(t.num)?.mb_track || '', mb_recording: byNum.get(t.num)?.mb_recording || '' })) };
+}
+// 名前で探す：見つかったら候補を入れ替える（曲数が CD と同じもの、曲の長さが近い順）
+async function searchCd() {
+  const q = ($('#cdQ')?.value || '').trim();
+  if (!q) { toast('アルバム名やアーティストを入れてください', true); return; }
+  if (CD.busy) return;
+  CD.busy = true; CD.searching = true; CD.q = q; render();
+  try {
+    const r = await api('/api/cd/search', { drive: CD.drive, q });
+    if (r.candidates.length) { CD.candidates = r.candidates; applyCandidate(0); CD.looked = CD.disc_id; if (!CD.selTouched) CD.sel = defaultCdSel(); }
+    else toast(`「${q}」で、曲数が同じアルバムは見つかりませんでした`, true);
+    if (r.errors?.length) console.warn(r.errors);
+  } catch (e) { toast(e.message, true); }
+  CD.busy = false; CD.searching = false;
+  if (S.view === 'cd') render();
 }
 async function lookupCd() {
   if (!CD.cur?.disc || CD.busy) return;
@@ -5408,6 +5423,7 @@ async function lookupCd() {
   else if (CD.autoRip) { CD.autoRip = false; if (!CD.candidates.length) toast('曲名が見つからなかったので、自動では取り込みませんでした。曲名を入れて「取り込む」を押してください', true); }
 }
 
+const CD_SRC = { id: 'MusicBrainz', toc: 'MusicBrainz（目次が近いもの）', gnudb: 'GnuDB', itunes: 'iTunes', musicbrainz: 'MusicBrainz' };
 function showCd(c) {
   $('#viewTitle').textContent = 'CD の取り込み';
   clearTimeout(cdTimer); cdTimer = setTimeout(pollCd, 3000);   // 開いているあいだは、CD の出し入れをこまめに見る
@@ -5429,15 +5445,17 @@ function showCd(c) {
   const owned = cdOwned();
   const job = S.cdJob;
   const total = sum(audio, t => t.seconds);
-  const cand = CD.candidates.length > 1
-    ? `<select id="cdCand">${CD.candidates.map((x, i) => `<option value="${i}"${i === CD.pick ? ' selected' : ''}>${esc(x.album)} / ${esc(x.albumartist)}${x.year ? `（${x.year}${x.country ? '・' + x.country : ''}）` : ''}${x.catalog ? ' ' + esc(x.catalog) : ''}</option>`).join('')}</select>` : '';
-  const status = CD.busy ? '<span class="muted">MusicBrainz で調べています…</span>'
+  const cand = CD.candidates.length >= 1
+    ? `<select id="cdCand">${CD.candidates.map((x, i) => `<option value="${i}"${i === CD.pick ? ' selected' : ''}>[${CD_SRC[x.by] || x.by}] ${esc(x.album)} / ${esc(x.albumartist)}${x.year ? `（${x.year}${x.country ? '・' + x.country : ''}）` : ''}${x.catalog ? ' ' + esc(x.catalog) : ''}</option>`).join('')}</select>` : '';
+  const src = CD.candidates[CD.pick] ? (CD_SRC[CD.candidates[CD.pick].by] || '') : '';
+  const status = CD.busy ? `<span class="muted">${CD.searching ? '名前で探しています…' : 'CD の情報を調べています…'}</span>`
     : CD.lookErr ? `<span class="err-text">${esc(CD.lookErr)}</span>`
-    : CD.looked === CD.disc_id ? (CD.candidates.length ? `<span class="muted">MusicBrainz で ${CD.candidates.length}件 見つかりました${CD.candidates[CD.pick]?.by === 'toc' ? '（目次が近いもの。確かめてください）' : ''}</span>` : '<span class="muted">MusicBrainz に見つかりませんでした。曲名を入れてください。</span>') : '';
+    : CD.looked === CD.disc_id ? (CD.candidates.length ? `<span class="muted">${CD.candidates.length}件 見つかりました（今は ${src}${['toc', 'itunes', 'musicbrainz', 'gnudb'].includes(CD.candidates[CD.pick]?.by) ? '。確かめてください' : ''}）</span>` : `<span class="muted">見つかりませんでした。下の「名前で探す」か、曲名を入れてください。${CD.defaults?.gnudb ? '' : '（設定で GnuDB をオンにすると、見つかることがあります）'}</span>`) : '';
   c.innerHTML = `<div class="cd-view">
     <div class="row">ドライブ ${driveSel}<span class="muted">${audio.length}曲 · ${fmt(total)}${d.toc.tracks.length > audio.length ? ' · データトラックあり' : ''}</span>
       <span class="sp" style="flex:1"></span><button id="cdLookup" class="ghost"${CD.busy ? ' disabled' : ''}>MusicBrainz で調べ直す</button><button id="cdEject" class="ghost">取り出す</button></div>
     <div class="row">${status}${cand}</div>
+    <div class="row cd-search"><input id="cdQ" placeholder="名前で探す（アルバム名・アーティスト）" value="${esc(CD.q ?? [CD.meta?.album, CD.meta?.albumartist].filter(Boolean).join(' '))}"><button id="cdSearch" class="ghost"${CD.busy ? ' disabled' : ''}>iTunes・MusicBrainz で探す</button></div>
     ${owned.album ? `<div class="cd-owned">このアルバムは<b>もうライブラリにあります</b>（${owned.album.length}曲${owned.formats ? '・' + esc(owned.formats) : ''}）。ある曲には「ライブラリにあり」と出します。<button class="ghost small" id="cdOpenAlbum">アルバムを開く</button></div>` : ''}
     <div class="cd-head">
       <div class="cd-art">${m.thumb ? `<img src="${esc(m.thumb)}" alt="" referrerpolicy="no-referrer">` : '♪'}</div>
@@ -5492,6 +5510,9 @@ function bindCd(c) {
     try { await api('/api/cd/eject', { drive: CD.drive }); setTimeout(() => pollCd(true), 1500); } catch (e) { toast(e.message, true); }
   });
   $('#cdLookup', c)?.addEventListener('click', () => { CD.looked = null; lookupCd(); });
+  $('#cdQ', c)?.addEventListener('input', e => { CD.q = e.target.value; });
+  $('#cdQ', c)?.addEventListener('keydown', e => { if (e.key === 'Enter') searchCd(); });
+  $('#cdSearch', c)?.addEventListener('click', searchCd);
   $('#cdCand', c)?.addEventListener('change', e => { applyCandidate(+e.target.value); render(); });
   c.querySelectorAll('[data-m]').forEach(el => el.addEventListener('input', () => {
     const k = el.dataset.m;
@@ -5589,6 +5610,11 @@ async function renderCdDefaults() {
     <label class="check"><input type="checkbox" id="cdDefSkip"${r.skip_owned ? ' checked' : ''}> ライブラリにもうある曲は、はじめからチェックを外しておく</label>
     <label class="check"><input type="checkbox" id="cdDefVerify"${r.verify ? ' checked' : ''}> 2 回読んで確かめる（時間は倍。傷のある CD のときに）</label>
     <label class="check"><input type="checkbox" id="cdDefEject"${r.eject_after ? ' checked' : ''}> 取り込みが終わったら CD を取り出す</label>
+    <div class="gnudb-box">
+      <label class="check"><input type="checkbox" id="cdDefGnudb"${r.gnudb ? ' checked' : ''}${r.gnudb_email ? '' : ' disabled'}> MusicBrainz で見つからないとき、<b>GnuDB</b>（無料の CD データベース。日本の CD も多い）でも調べる</label>
+      <label class="field">連絡先のメールアドレス（GnuDB の決まりで、問い合わせのたびに GnuDB へ送られます）<input id="cdDefEmail" type="email" value="${esc(r.gnudb_email || '')}" placeholder="you@example.com"></label>
+      <p class="muted">GnuDB は、使うアプリに連絡がつくよう、問い合わせにメールアドレスを付けることを求めています。送るのは、この CD の目次とアドレスだけです。入れたくなければ、オフのままで「名前で探す」を使ってください。</p>
+    </div>
     <p class="muted">「自動で取り込む」は、MusicBrainz で曲名が見つかったときだけ始めます（見つからなければ画面で入れてもらいます）。FLAC はロスレスなので、CD とまったく同じ音です。</p>`;
   const send = async body => {
     try { const d = await api('/api/cd/defaults', body); CD.defaults = { ...CD.defaults, ...d }; toast('既定値を保存しました'); }
@@ -5601,6 +5627,8 @@ async function renderCdDefaults() {
   $('#cdDefSkip').onchange = e => send({ skip_owned: e.target.checked });
   $('#cdDefVerify').onchange = e => send({ verify: e.target.checked });
   $('#cdDefEject').onchange = e => send({ eject_after: e.target.checked });
+  $('#cdDefEmail').onchange = async e => { await send({ gnudb_email: e.target.value.trim() }); renderCdDefaults(); };
+  $('#cdDefGnudb').onchange = e => send({ gnudb: e.target.checked });
 }
 pollCd();
 
