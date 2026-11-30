@@ -288,7 +288,7 @@ def minimize(win):
 
 def portable_shortcut():
     """配る用の ZIP（Python ごと入り）で初めて開いたとき・フォルダを動かしたとき：ショートカットを作る（作り直す）"""
-    if not os.path.isfile(os.path.join(BASE, 'python', 'pythonw.exe')):
+    if not os.path.isfile(os.path.join(BASE, 'Kanade.exe')):
         return
     flag = os.path.join(DATA, 'shortcut.txt')
     try:

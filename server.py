@@ -27,7 +27,7 @@ import suggest
 import tags
 from library import Library
 
-HOST, PORT = '127.0.0.1', 8765
+HOST, PORT = '127.0.0.1', int(os.environ.get('KANADE_PORT') or 8765)   # KANADE_PORT は確かめ用
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, 'static')
 THUMBS = os.path.join(BASE, 'data', 'thumbs')

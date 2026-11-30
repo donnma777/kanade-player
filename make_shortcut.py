@@ -21,10 +21,11 @@ def q(s):
 
 
 def main():
-    target = os.path.join(BASE, 'python', 'pythonw.exe')   # 配る用の ZIP（Python ごと入り）
+    target = os.path.join(BASE, 'Kanade.exe')   # 配る用の ZIP（Python ごと入り）：引数なしで開く
+    args = ''
     if not os.path.isfile(target):
         target = os.path.join(BASE, '.venv', 'Scripts', 'pythonw.exe')   # setup.bat で入れたとき
-    app = os.path.join(BASE, 'app.py')
+        args = '"' + os.path.join(BASE, 'app.py') + '"'
     icon = os.path.join(BASE, 'static', 'icon.ico')
     remove = '--remove' in sys.argv
     olds = ', '.join(q(n) for n in OLD_NAMES) or "''"
@@ -44,7 +45,7 @@ foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetF
   if ({'$true' if remove else '$false'}) {{ if (Test-Path -LiteralPath $p) {{ Remove-Item -LiteralPath $p; "消しました: $p" }}; continue }}
   $s = $ws.CreateShortcut($p)
   $s.TargetPath = {q(target)}
-  $s.Arguments = '"' + {q(app)} + '"'
+  $s.Arguments = {q(args)}
   $s.WorkingDirectory = {q(BASE)}
   $s.IconLocation = {q(icon)} + ',0'
   $s.Description = 'Kanade — 音楽を聴く・タグを付ける'

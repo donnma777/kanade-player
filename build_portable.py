@@ -23,16 +23,58 @@ APP = os.path.join(OUT, 'Kanade')
 # 配らないもの（作業用・開発用）
 SKIP = {'setup.bat', 'build_portable.py', 'make_icon.py', '.gitignore', '.gitattributes'}
 
-# 起動用（コマンドプロンプトは日本語を読み違えることがあるので、英数字だけで書く）
-LAUNCHER = '''@echo off
-start "" "%~dp0python\\pythonw.exe" "%~dp0app.py"
-'''
+# 起動用：Kanade.exe は python.org の署名つき pythonw.exe を名前だけ変えたもの
+# （スマートアプリコントロールは、ネットから落とした .bat・.cmd を実行させないため。署名は名前を変えても有効）。
+# 引数なしで起動されたときだけ、site-packages の sitecustomize.py（Python が起動のたびに読む）が app.py を動かす。
+BOOT_PY = """\"\"\"Kanade.exe（名前を変えた pythonw.exe）を引数なしで開いたとき、app.py を動かす。
+ほかの起動（python.exe・引数つき）では何もしない。\"\"\"
+import os
+import sys
 
+
+def _unblock(base):
+    # 初めて開いたとき：このフォルダの中のファイルから「ネットから落とした」印（Zone.Identifier）を外す
+    # （エクスプローラーの「許可する」と同じ。付いたままだと .NET が部品の DLL を読み込まない）
+    flag = os.path.join(base, 'data', 'unblocked.txt')
+    if os.path.isfile(flag):
+        return
+    for root, _dirs, files in os.walk(base):
+        for fn in files:
+            try:
+                os.remove(os.path.join(root, fn) + ':Zone.Identifier')
+            except OSError:
+                pass
+    try:
+        os.makedirs(os.path.dirname(flag), exist_ok=True)
+        open(flag, 'w').close()
+    except OSError:
+        pass
+
+
+def _boot():
+    if os.path.basename(sys.executable).lower() != 'kanade.exe' or len(getattr(sys, 'orig_argv', [])) > 1:
+        return
+    base = os.path.dirname(os.path.abspath(sys.executable))
+    app = os.path.join(base, 'app.py')
+    sys.argv = [app]
+    os.chdir(base)
+    _unblock(base)
+    import runpy
+    try:
+        runpy.run_path(app, run_name='__main__')
+    finally:
+        os._exit(0)
+
+
+_boot()
+"""
+# 起動のときに Python 本体を探すのに要るもの（Kanade.exe と同じ場所に置く）
+ROOT_DLLS = ['python3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']
 FIRST = '''Kanade（奏）
 ==========
 
 ■ 開き方
-  「Kanade.cmd」をダブルクリックしてください。
+  「Kanade.exe」をダブルクリックしてください。
   初めて開くと、スタートメニューとデスクトップに「Kanade」のショートカットができます。
   次からはそこから開けます。
 
@@ -40,7 +82,7 @@ FIRST = '''Kanade（奏）
   開くと設定が出るので、曲の入っているフォルダを選んでください。
 
 ■ フォルダを動かしたとき
-  もう一度「Kanade.cmd」から開くと、ショートカットが新しい場所に直ります。
+  もう一度「Kanade.exe」から開くと、ショートカットが新しい場所に直ります。
 
 ■ やめるとき（アンインストール）
   1. 次のコマンドでショートカットを消す（または手で消す）
@@ -87,9 +129,15 @@ def main():
     env = {**os.environ, 'SKIP_CYTHON': '1'}
     subprocess.run(pip + ['--upgrade', '--force-reinstall', '--no-deps', '--no-binary', 'zeroconf', 'zeroconf'], check=True, env=env)
     shutil.rmtree(os.path.join(site, 'bin'), ignore_errors=True)   # 使わない実行ファイルの入口
-    # 4) 起動用・はじめに
-    with open(os.path.join(APP, 'Kanade.cmd'), 'w', encoding='utf-8', newline='\r\n') as f:
-        f.write(LAUNCHER)
+    # 4) 起動用（Kanade.exe ＋ Python 本体の DLL ＋ Kanade._pth）・はじめに
+    shutil.copy2(os.path.join(pydir, 'pythonw.exe'), os.path.join(APP, 'Kanade.exe'))
+    for dll in [f'python{PY_TAG}.dll', *ROOT_DLLS]:
+        if os.path.isfile(os.path.join(pydir, dll)):
+            shutil.copy2(os.path.join(pydir, dll), os.path.join(APP, dll))
+    with open(os.path.join(APP, 'Kanade._pth'), 'w', encoding='utf-8') as f:
+        f.write(f'python\\python{PY_TAG}.zip\npython\npython\\Lib\\site-packages\n.\nimport site\n')
+    with open(os.path.join(site, 'sitecustomize.py'), 'w', encoding='utf-8') as f:
+        f.write(BOOT_PY)
     with open(os.path.join(APP, 'はじめにお読みください.txt'), 'w', encoding='utf-8-sig', newline='\r\n') as f:
         f.write(FIRST)
     # 5) 先に .pyc にしておく（初めて開くのが速くなる）
