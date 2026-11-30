@@ -124,7 +124,8 @@ EVENTS = Events()
 REMOTE = {'state': {}}  # 本体の画面が知らせてくる再生の様子（曲名・再生中か・位置など）
 REMOTE_CMDS = {'play', 'pause', 'toggle', 'next', 'prev', 'stop', 'seek', 'volume', 'open_main', 'lyrics', 'sleep', 'shuffle', 'repeat', 'mute',
                'play_ids', 'queue_ids',   # play_ids・queue_ids：AI（MCP）・スマホから曲を再生・キューへ
-               'play_at'}                 # play_at：キューのその場所から再生（スマホから）
+               'play_at',                 # play_at：キューのその場所から再生（スマホから）
+               'rate'}                    # rate：再生の速さ（0.5〜2）
 
 
 # ---------- CD ----------
@@ -1283,7 +1284,7 @@ class Handler(BaseHTTPRequestHandler):
             if body.get('cid') and ctl and body['cid'] != ctl:
                 return self._json({'ok': True, 'ignored': True})
             st = {k: body.get(k) for k in ('id', 'title', 'artist', 'album', 'art', 'playing', 'pos', 'dur',
-                                            'volume', 'has_prev', 'has_next', 'casting', 'lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track', 'shuffle', 'repeat')}
+                                            'volume', 'has_prev', 'has_next', 'casting', 'lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track', 'shuffle', 'repeat', 'rate')}
             st['at'] = time.time()
             # キュー（スマホ・ほかの PC の画面で出す）。ミニプレイヤーには送らない
             q = body.get('queue')

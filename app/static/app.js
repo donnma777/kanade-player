@@ -2991,6 +2991,32 @@ function restoreState() {
   }
 }
 
+// ---------- 再生の速さ（0.5〜2 倍。音の高さはそのまま。曲を変えても同じ速さ） ----------
+const RATES = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+function applyRate() {
+  const r = +PB.rate || 1;
+  for (const el of [audio, $('#audioFade'), $('#videoEl')]) {
+    if (!el) continue;
+    el.preservesPitch = true;
+    el.defaultPlaybackRate = r;   // 曲を変えても（src を入れ直しても）この速さ
+    el.playbackRate = r;
+  }
+  const b = $('#btnRate');
+  if (b) { b.textContent = `${r.toFixed(r % 1 && r * 100 % 10 ? 2 : 1)}×`; b.classList.toggle('on', r !== 1); }
+}
+function setRate(r) {
+  PB.rate = Math.max(0.5, Math.min(2, Math.round((+r || 1) * 100) / 100));
+  savePB();
+  applyRate();
+  pushRemote(true);
+}
+function stepRate(dir) {
+  const r = +PB.rate || 1;
+  const i = RATES.findIndex(x => x >= r - 0.001);
+  setRate(RATES[Math.max(0, Math.min(RATES.length - 1, (i < 0 ? RATES.length - 1 : i) + dir))]);
+  toast(`再生の速さ ${(+PB.rate).toFixed(2).replace(/0$/, '')}×`);
+}
+
 // ---------- 曲のつなぎ（クロスフェード） ----------
 // 終わりかけの曲を audioFade に引き継いで鳴らし続け、audio では次の曲を始める。音量を交差させて入れ替える
 const XF = { active: false, handoff: false, timer: 0 };
@@ -2999,7 +3025,7 @@ function sameAlbumNext(a, b) {
 }
 function checkCrossfade(cur, d) {
   const sec = +PB.xfade || 0;
-  if (!sec || XF.active || seeking || !G || audio.paused || onVideo() || S.repeat === 'one' || SLEEP.afterTrack || SLEEP.fading) return;
+  if (!sec || XF.active || seeking || !G || audio.paused || onVideo() || S.repeat === 'one' || SLEEP.afterTrack || SLEEP.fading || (+PB.rate || 1) !== 1) return;
   const t = S.byId.get(S.queue[S.qi]);
   if (!t) return;
   const end = t.end_time && t.end_time < d ? t.end_time : d;
@@ -3217,7 +3243,7 @@ function pushRemote(force = false) {
       casting: !!casting(),
       lyric: S.miniLine?.[0] || '', lyric_next: S.miniLine?.[1] || '',
       has_lyrics: !!(S.lyr && S.lyr.tid === t?.id && S.lyr.lines),
-      shuffle: !!S.shuffle, repeat: S.repeat || 'off',
+      shuffle: !!S.shuffle, repeat: S.repeat || 'off', rate: +PB.rate || 1,
       queue: S.queue.slice(0, 2000), qi: S.qi,   // スマホの画面のキュー
       cid: CID,
       sleep_at: typeof SLEEP !== 'undefined' && SLEEP.at ? SLEEP.at / 1000 : 0, sleep_track: typeof SLEEP !== 'undefined' && SLEEP.afterTrack,
@@ -3250,6 +3276,7 @@ function remoteCmd(cmd, arg) {
     const who = arg.from === 'remote' ? 'スマホから' : 'AI が';
     toast(cmd === 'play_ids' ? `${who} ${ids.length}曲を再生しました` : `${who} ${ids.length}曲を${arg.next ? '次に再生' : 'キューに追加'}しました`);
   }
+  else if (cmd === 'rate' && Number.isFinite(+arg)) setRate(+arg);
   else if (cmd === 'play_at' && Number.isInteger(+arg) && +arg >= 0 && +arg < S.queue.length) { S.qi = +arg; playCurrent(true); }
   else if (cmd === 'repeat') $('#btnRepeat').click();
   else if (cmd === 'sleep') arg === 'track' ? setSleep(0, true) : setSleep(Math.max(0, Math.min(600, +arg || 0)));
@@ -3323,7 +3350,7 @@ const EQ_PRESETS = {
   classical: ['クラシック', [3, 2, 1, 0, 0, 0, -1, -1, 1, 2]],
   loudness: ['小さい音でも聴きやすく', [5, 4, 1, 0, -1, 0, -1, 0, 3, 5]],
 };
-const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), resume: false, xfade: 0, xfAlbum: true },
+const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), resume: false, xfade: 0, xfAlbum: true, rate: 1 },
   JSON.parse(localStorage.getItem('mp.playback') || '{}'));
 const savePB = () => localStorage.setItem('mp.playback', JSON.stringify(PB));
 let G = null; // { ctx, filters, gain }
@@ -3455,6 +3482,12 @@ function toggleEq(open = $('#eqPop').hidden) {
   if (open) renderEqPanel();
 }
 $('#btnEq').onclick = () => { $('#eqPop').classList.remove('in-big'); toggleEq(); };
+$('#btnRate').onclick = e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  showMenu(r.left, r.top - 8 - RATES.length * 30, RATES.map(x => ({ label: `${x === +PB.rate ? '✓ ' : '　'}${x.toFixed(2).replace(/0$/, '')}×${x === 1 ? '（ふつう）' : ''}`, fn: () => setRate(x) })));
+};
+['loadedmetadata', 'play'].forEach(ev => audio.addEventListener(ev, () => { if (audio.playbackRate !== (+PB.rate || 1)) applyRate(); }));
+applyRate();
 $('#eqClose').onclick = () => toggleEq(false);
 document.addEventListener('mousedown', e => {
   if (!$('#eqPop').hidden && !e.target.closest('#eqPop, #btnEq, #bigEq')) toggleEq(false);
@@ -6711,6 +6744,8 @@ document.addEventListener('keydown', e => {
   if (ctrl && !e.altKey) {
     if (c === 'KeyF' && e.shiftKey) return k(openAdvSearch);
     if (c === 'KeyF') return k(() => { const b = $('#search'); b.focus(); b.select(); });
+    if (e.shiftKey && c === 'Period') return k(() => stepRate(1));    // Ctrl+Shift+＞ 速く
+    if (e.shiftKey && c === 'Comma') return k(() => stepRate(-1));    // Ctrl+Shift+＜ 遅く
     if (c === 'Comma') return k(() => openSettings());
     if (c === 'KeyM' && e.shiftKey) return k(() => $('#btnMute').click());   // 消音・元に戻す（Ctrl+M はミニプレイヤー）
     if (typing || e.shiftKey) return;   // ここから下は、文字を打つ欄では効かせない（Ctrl+← などは欄の中の操作）

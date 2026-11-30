@@ -38,6 +38,9 @@
   .ctl .play { width: 70px; height: 70px; background: var(--text); color: var(--bg); font-size: 26px; }
   .ctl .mode { width: 42px; height: 42px; font-size: 16px; color: var(--muted); }
   .ctl .mode.on { color: var(--accent); background: transparent; }
+  .rates { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
+  .rates button { padding: 4px 9px; font-size: 12px; border-radius: 12px; }
+  body.lib .rates { display: none; }
   .vol { width: 100%; max-width: 420px; display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); }
   .tabs { display: flex; gap: 6px; padding: 8px 12px; position: sticky; top: 52px; background: var(--bg); z-index: 4; }
   .tabs button { flex: 1; font-size: 14px; }
@@ -95,6 +98,7 @@
     <button id="next" title="次の曲">⏭</button>
     <button class="mode" id="repeat" title="リピート">↻</button>
   </div>
+  <div class="rates" id="rates"></div>
   <div class="vol"><span>🔈</span><input type="range" id="vol" min="0" max="100" value="80"><span>🔊</span></div>
 </div>
 <div class="tabs"><button data-tab="queue" class="on">キュー</button><button data-tab="search">ライブラリ</button></div>
@@ -160,9 +164,19 @@ function render() {
   $('#shuffle').style.visibility = $('#repeat').style.visibility = mode === 'remote' ? '' : 'hidden';
   $('#vol').parentNode.style.visibility = mode === 'remote' ? '' : 'hidden';   // この機械で聴くときは、機械の音量ボタンで
   if (mode === 'remote' && !volTouch) $('#vol').value = ST.volume ?? 80;
+  const rate = mode === 'remote' ? (+ST.rate || 1) : (+localStorage.getItem('kanade.rate') || 1);
+  $('#rates').innerHTML = RATES.map(r => `<button data-rate="${r}" class="${Math.abs(r - rate) < 0.001 ? 'on' : ''}">${r}×</button>`).join('');
   progress();
   renderQueue();
 }
+const RATES = [0.75, 1, 1.25, 1.5, 2];
+$('#rates').onclick = e => {
+  const b = e.target.closest('[data-rate]'); if (!b) return;
+  const r = +b.dataset.rate;
+  if (mode === 'remote') { cmd('rate', r); ST.rate = r; }
+  else { localStorage.setItem('kanade.rate', r); audio.defaultPlaybackRate = audio.playbackRate = r; audio.preservesPitch = true; }
+  render();
+};
 function progress() {
   const pos = mode === 'remote' ? (ST.pos || 0) + (ST.playing ? (Date.now() - (ST._at || Date.now())) / 1000 : 0) : audio.currentTime;
   const dur = mode === 'remote' ? ST.dur || 0 : audio.duration || nowItem().duration || 0;
@@ -220,6 +234,8 @@ function playLocal(i) {
   L.qi = i;
   const t = L.queue[i];
   audio.src = withKey(`/audio/${t.id}`);
+  audio.preservesPitch = true;
+  audio.defaultPlaybackRate = audio.playbackRate = +localStorage.getItem('kanade.rate') || 1;   // この機械で聴くときの速さ（曲を変えてもそのまま）
   audio.play().catch(e => toast('再生できませんでした：' + e.message));
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album,

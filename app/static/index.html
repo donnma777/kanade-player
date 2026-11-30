@@ -124,6 +124,7 @@
         <svg viewBox="0 0 24 24" width="18" height="18" id="castIcon"><path fill="currentColor" d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg><span id="castName"></span></button>
       <button id="btnLyr" class="ghost eq-btn" title="歌詞をバーに出す（時刻つきの歌詞のとき）">歌詞</button>
       <button id="btnEq" class="ghost eq-btn" title="イコライザー">EQ</button>
+      <button id="btnRate" class="ghost eq-btn" title="再生の速さ（Ctrl+Shift+＞ ＜）。曲を変えても同じ速さのまま">1.0×</button>
       <div class="vol-wrap" id="volWrap">
         <button id="btnMute" class="ghost icon vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="19" height="19" id="volIcon"></svg><span class="vol-level"><i id="volLevel"></i></span></button>
         <div class="vol-pop"><span id="volPct">80</span><input id="volume" type="range" min="0" max="100" value="80" title="音量"></div>
@@ -383,6 +384,7 @@
       <tr><td><kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>前の曲・次の曲</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>音量を上げる・下げる</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td><td>消音・元の音量に戻す</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>&gt;</kbd> <kbd>&lt;</kbd></td><td>再生の速さを上げる・下げる（0.5×〜2.0×。再生バーの「1.0×」でも）</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd>・<kbd>R</kbd></td><td>シャッフル・リピート</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd>・<kbd>Q</kbd></td><td>歌詞・キュー</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>E</kbd></td><td>選んだ曲・アルバムのタグを編集</td></tr>
