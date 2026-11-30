@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121318">
+<title>Kanade リモコン</title>
+<link rel="icon" href="/static/icon.png">
+<link rel="apple-touch-icon" href="/static/icon.png">
+<style>
+  :root { --bg: #121318; --bg2: #1b1d24; --bg3: #262933; --text: #eceef4; --muted: #9aa0b0; --accent: #7c9cff; --line: #2e313c; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif; }
+  body { padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 8px); }
+  button { font: inherit; color: inherit; background: var(--bg3); border: 0; border-radius: 10px; padding: 10px 14px; cursor: pointer; }
+  button.on { background: var(--accent); color: #fff; }
+  .top { display: flex; gap: 6px; padding: 10px 12px; position: sticky; top: 0; background: var(--bg); z-index: 5; }
+  .seg { display: flex; flex: 1; background: var(--bg3); border-radius: 10px; padding: 3px; }
+  .seg button { flex: 1; background: transparent; padding: 8px 6px; font-size: 13px; }
+  .seg button.on { background: var(--accent); }
+  .now { display: flex; flex-direction: column; align-items: center; padding: 6px 16px 10px; }
+  .art { width: min(72vw, 320px); aspect-ratio: 1; border-radius: 12px; background: var(--bg3) center / cover no-repeat; box-shadow: 0 8px 30px #0008; display: grid; place-items: center; font-size: 60px; color: var(--muted); }
+  .t { font-size: 19px; font-weight: 700; margin-top: 14px; text-align: center; }
+  .a { color: var(--muted); font-size: 14px; margin-top: 4px; text-align: center; }
+  .seek { width: 100%; max-width: 420px; margin-top: 14px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  .ctl { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 10px; }
+  .ctl button { width: 54px; height: 54px; border-radius: 50%; padding: 0; font-size: 20px; background: transparent; }
+  .ctl .play { width: 70px; height: 70px; background: var(--text); color: var(--bg); font-size: 26px; }
+  .ctl .mode { width: 42px; height: 42px; font-size: 16px; color: var(--muted); }
+  .ctl .mode.on { color: var(--accent); background: transparent; }
+  .vol { width: 100%; max-width: 420px; display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); }
+  .tabs { display: flex; gap: 6px; padding: 8px 12px; position: sticky; top: 52px; background: var(--bg); z-index: 4; }
+  .tabs button { flex: 1; font-size: 14px; }
+  .list { padding: 0 8px 20px; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+  .row .n { width: 26px; text-align: right; color: var(--muted); font-size: 12px; }
+  .row .m { flex: 1; min-width: 0; }
+  .row .m b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .m small { display: block; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.cur b { color: var(--accent); }
+  .row button { padding: 6px 10px; font-size: 13px; }
+  .search { display: flex; gap: 6px; padding: 6px 8px 10px; }
+  .search input { flex: 1; font: inherit; color: var(--text); background: var(--bg3); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .msg { color: var(--muted); text-align: center; padding: 24px 12px; font-size: 14px; }
+  .err { color: #ff8a8a; }
+  .sheet { position: fixed; inset: auto 0 0 0; background: var(--bg2); border-radius: 16px 16px 0 0; padding: 14px 14px calc(env(safe-area-inset-bottom) + 14px); display: flex; flex-direction: column; gap: 8px; z-index: 10; box-shadow: 0 -8px 30px #000a; }
+  .sheet .ttl { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--bg3); padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 20; }
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="seg"><button data-mode="remote">PC で鳴らす</button><button data-mode="local">この機械で聴く</button></div>
+</div>
+<div class="now">
+  <div class="art" id="art">♪</div>
+  <div class="t" id="title">Kanade</div>
+  <div class="a" id="artist"></div>
+  <div class="seek"><span id="cur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0"><span id="dur">0:00</span></div>
+  <div class="ctl">
+    <button class="mode" id="shuffle" title="シャッフル">⤮</button>
+    <button id="prev" title="前の曲">⏮</button>
+    <button class="play" id="play" title="再生・一時停止">▶</button>
+    <button id="next" title="次の曲">⏭</button>
+    <button class="mode" id="repeat" title="リピート">↻</button>
+  </div>
+  <div class="vol"><span>🔈</span><input type="range" id="vol" min="0" max="100" value="80"><span>🔊</span></div>
+</div>
+<div class="tabs"><button data-tab="queue" class="on">キュー</button><button data-tab="search">曲を探す</button></div>
+<div id="queueView" class="list"></div>
+<div id="searchView" class="list" hidden>
+  <div class="search"><input id="q" type="search" placeholder="曲名・アーティスト・アルバム" enterkeyhint="search"><button id="go">探す</button></div>
+  <div id="results"></div>
+</div>
+<audio id="audio" preload="auto"></audio>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+// 合言葉：QR コードの URL（?k=）で来たら覚えて、アドレスからは消す
+const params = new URLSearchParams(location.search);
+if (params.get('k')) { localStorage.setItem('kanade.key', params.get('k')); history.replaceState(null, '', '/remote'); }
+const KEY = localStorage.getItem('kanade.key') || '';
+const withKey = u => u + (u.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(KEY);
+async function get(p) { const r = await fetch(p, { headers: { 'X-Kanade-Key': KEY } }); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; }
+async function cmd(c, arg) {
+  const r = await fetch('/r/cmd', { method: 'POST', headers: { 'X-Kanade-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: c, arg }) });
+  if (!r.ok) toast((await r.json()).error || '操作できませんでした');
+  setTimeout(poll, 250);
+}
+let toastT;
+function toast(t) { let el = $('.toast'); if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.append(el); } el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 2200); }
+
+let mode = localStorage.getItem('kanade.mode') || 'remote';
+let ST = {};                      // PC の再生の様子
+const L = { queue: [], qi: -1 };  // この機械で聴くときのキュー
+const audio = $('#audio');
+let seeking = false;
+
+function setMode(m) {
+  mode = m; localStorage.setItem('kanade.mode', m);
+  document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  if (m === 'remote') audio.pause();
+  render();
+}
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === b));
+  $('#queueView').hidden = b.dataset.tab !== 'queue'; $('#searchView').hidden = b.dataset.tab !== 'search';
+  if (b.dataset.tab === 'search') $('#q').focus();
+});
+
+// ---------- 表示 ----------
+function nowItem() { return mode === 'remote' ? ST : (L.queue[L.qi] || {}); }
+function render() {
+  const t = nowItem();
+  const art = mode === 'remote' ? (ST.art ? withKey(ST.art) : '') : (t.id ? withKey(`/thumb/${t.id}?src=auto`) : '');
+  $('#art').style.backgroundImage = art ? `url("${art}")` : ''; $('#art').textContent = art ? '' : '♪';
+  $('#title').textContent = t.title || (mode === 'remote' ? 'PC で何も再生していません' : '曲を選んでください');
+  $('#artist').textContent = [t.artist, t.album].filter(Boolean).join(' — ');
+  const playing = mode === 'remote' ? !!ST.playing : !audio.paused;
+  $('#play').textContent = playing ? '❚❚' : '▶';
+  $('#shuffle').classList.toggle('on', mode === 'remote' && !!ST.shuffle); $('#repeat').classList.toggle('on', mode === 'remote' && ST.repeat && ST.repeat !== 'off');
+  $('#repeat').textContent = mode === 'remote' && ST.repeat === 'one' ? '↻¹' : '↻';
+  $('#shuffle').style.visibility = $('#repeat').style.visibility = mode === 'remote' ? '' : 'hidden';
+  $('#vol').parentNode.style.visibility = mode === 'remote' ? '' : 'hidden';   // この機械で聴くときは、機械の音量ボタンで
+  if (mode === 'remote' && !volTouch) $('#vol').value = ST.volume ?? 80;
+  progress();
+  renderQueue();
+}
+function progress() {
+  const pos = mode === 'remote' ? (ST.pos || 0) + (ST.playing ? (Date.now() - (ST._at || Date.now())) / 1000 : 0) : audio.currentTime;
+  const dur = mode === 'remote' ? ST.dur || 0 : audio.duration || nowItem().duration || 0;
+  $('#cur').textContent = fmt(Math.min(pos, dur || pos)); $('#dur').textContent = fmt(dur);
+  if (!seeking) $('#seek').value = dur ? Math.round(Math.min(pos, dur) / dur * 1000) : 0;
+}
+setInterval(progress, 500);
+function renderQueue() {
+  const items = mode === 'remote' ? (ST.queue || []) : L.queue.map((t, i) => ({ ...t, i }));
+  const cur = mode === 'remote' ? ST.qi : L.qi;
+  $('#queueView').innerHTML = items.length
+    ? items.map(t => `<div class="row${t.i === cur ? ' cur' : ''}" data-i="${t.i}"><span class="n">${t.i + 1}</span><div class="m"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></div><span class="n">${t.duration ? fmt(t.duration) : ''}</span></div>`).join('')
+      + (mode === 'remote' && ST.queue_len > items.length ? `<div class="msg">ほか ${ST.queue_len - items.length}曲</div>` : '')
+    : `<div class="msg">${mode === 'remote' ? 'PC のキューは空です。「曲を探す」から足せます' : '「曲を探す」から曲を選ぶと、この機械で鳴らします'}</div>`;
+}
+$('#queueView').onclick = e => {
+  const r = e.target.closest('[data-i]'); if (!r) return;
+  const i = +r.dataset.i;
+  if (mode === 'remote') cmd('play_at', i); else playLocal(i);
+};
+
+// ---------- PC の様子（1 秒ごと） ----------
+let volTouch = 0;
+async function poll() {
+  if (!KEY) { $('#title').textContent = 'QR コードを読み直してください'; return; }
+  try {
+    const s = await get('/r/state');
+    s._at = Date.now(); ST = s;
+    if (Date.now() - volTouch > 1500) volTouch = 0;
+    if (mode === 'remote') render();
+  } catch (e) { if (mode === 'remote') { $('#title').innerHTML = `<span class="err">${esc(e.message)}</span>`; } }
+}
+setInterval(() => { if (mode === 'remote' && !document.hidden) poll(); }, 1000);
+poll();
+
+// ---------- 操作 ----------
+$('#play').onclick = () => { if (mode === 'remote') cmd('toggle'); else if (L.qi < 0) toast('「曲を探す」から曲を選んでください'); else audio.paused ? audio.play() : audio.pause(); };
+$('#next').onclick = () => mode === 'remote' ? cmd('next') : playLocal(L.qi + 1);
+$('#prev').onclick = () => mode === 'remote' ? cmd('prev') : (audio.currentTime > 3 ? (audio.currentTime = 0) : playLocal(L.qi - 1));
+$('#shuffle').onclick = () => cmd('shuffle');
+$('#repeat').onclick = () => cmd('repeat');
+$('#seek').oninput = () => { seeking = true; };
+$('#seek').onchange = e => {
+  seeking = false;
+  const k = +e.target.value / 1000;
+  if (mode === 'remote') { if (ST.dur) { cmd('seek', k * ST.dur); ST.pos = k * ST.dur; ST._at = Date.now(); } }
+  else if (audio.duration) audio.currentTime = k * audio.duration;
+};
+$('#vol').oninput = e => { volTouch = Date.now(); clearTimeout(volTouch.t); };
+$('#vol').onchange = e => { volTouch = Date.now(); cmd('volume', +e.target.value); };
+
+// ---------- この機械で聴く ----------
+function playLocal(i) {
+  if (i < 0 || i >= L.queue.length) { audio.pause(); render(); return; }
+  L.qi = i;
+  const t = L.queue[i];
+  audio.src = withKey(`/audio/${t.id}`);
+  audio.play().catch(e => toast('再生できませんでした：' + e.message));
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album,
+      artwork: [{ src: withKey(`/cover/${t.id}?src=auto`), sizes: '600x600', type: 'image/jpeg' }] });
+  }
+  render();
+}
+audio.onended = () => playLocal(L.qi + 1);
+audio.onplay = audio.onpause = () => { if (mode === 'local') render(); };
+if ('mediaSession' in navigator) {   // ロック画面・イヤホンのボタン
+  navigator.mediaSession.setActionHandler('play', () => audio.play());
+  navigator.mediaSession.setActionHandler('pause', () => audio.pause());
+  navigator.mediaSession.setActionHandler('nexttrack', () => playLocal(L.qi + 1));
+  navigator.mediaSession.setActionHandler('previoustrack', () => playLocal(L.qi - 1));
+}
+
+// ---------- 曲を探す ----------
+let found = [];
+async function search() {
+  const q = $('#q').value.trim();
+  if (!q) return;
+  $('#results').innerHTML = '<div class="msg">探しています…</div>';
+  try {
+    found = (await get('/r/search?q=' + encodeURIComponent(q))).tracks;
+    $('#results').innerHTML = found.length ? found.map((t, i) => `<div class="row" data-f="${i}"><div class="m"><b>${esc(t.title)}</b><small>${esc([t.artist, t.album].filter(Boolean).join(' — '))}</small></div><span class="n">${fmt(t.duration)}</span></div>`).join('')
+      + (found.length > 1 ? `<div class="row"><div class="m"><small>見つかった ${found.length}曲</small></div><button data-all="play">全部再生</button><button data-all="queue">全部キューに</button></div>` : '')
+      : '<div class="msg">見つかりませんでした</div>';
+  } catch (e) { $('#results').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+$('#go').onclick = search;
+$('#q').onkeydown = e => { if (e.key === 'Enter') search(); };
+function act(ts, how) {
+  const ids = ts.map(t => t.id);
+  if (mode === 'remote') {
+    if (how === 'play') cmd('play_ids', { ids }); else cmd('queue_ids', { ids, next: how === 'next' });
+    toast(how === 'play' ? 'PC で再生します' : how === 'next' ? '次に再生します' : 'キューに足しました');
+  } else {
+    if (how === 'play') { L.queue = ts.slice(); playLocal(0); }
+    else { const at = how === 'next' ? L.qi + 1 : L.queue.length; L.queue.splice(Math.max(0, at), 0, ...ts); if (L.qi < 0) playLocal(0); else render(); }
+    toast(how === 'play' ? 'この機械で再生します' : 'キューに足しました');
+  }
+}
+$('#results').onclick = e => {
+  const all = e.target.closest('[data-all]');
+  if (all) { act(found, all.dataset.all === 'play' ? 'play' : 'queue'); return; }
+  const r = e.target.closest('[data-f]'); if (!r) return;
+  const t = found[+r.dataset.f];
+  const sh = document.createElement('div'); sh.className = 'sheet';
+  sh.innerHTML = `<div class="ttl">${esc(t.title)}</div><button data-h="play">今すぐ再生</button><button data-h="next">次に再生</button><button data-h="queue">キューの最後に足す</button><button data-h="x" style="background:transparent">やめる</button>`;
+  sh.onclick = ev => { const h = ev.target.closest('[data-h]')?.dataset.h; if (!h) return; sh.remove(); if (h !== 'x') act([t], h); };
+  document.body.append(sh);
+};
+setMode(mode);
+</script>
+</body>
+</html>

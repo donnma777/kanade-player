@@ -1033,3 +1033,13 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .nav-opts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 #plNav .pl-hidden-note { font-size: 11px; color: var(--muted); background: transparent; border: 0; padding: 4px 12px; text-align: left; cursor: pointer; }
 #plNav .pl-hidden-note:hover { color: var(--accent); }
+
+/* 再生の記録 */
+.scrob-box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.scrob-box .row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.scrob-box input:not([type=checkbox]) { flex: 1; }
+
+/* スマホ・ほかの PC から使う */
+.lan-qr { display: flex; gap: 16px; align-items: flex-start; margin: 10px 0; }
+.lan-qr canvas { border-radius: 8px; flex: none; background: #fff; }
+.lan-qr p { margin: 0 0 6px; }

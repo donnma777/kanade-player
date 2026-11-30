@@ -2838,6 +2838,8 @@ function playCurrent(autoplay = true, startAt = 0) {
   if (!t) return;
   if (t.isVideo) { playVideoItem(t, autoplay, startAt); return; }
   hideVideo();   // 曲に移ったら、動画は閉じる
+  if (!XF.handoff) endCrossfade();   // 自分で曲を変えたら、重ねている前の曲は止める
+  if (autoplay) api(`/api/now-playing/${t.id}`, {}).catch(() => {});   // 再生の記録をオンにしていれば「今聴いている曲」を送る
   S.counted = false;
   S.playSeq = (S.playSeq || 0) + 1;
   if (!startAt && t.start_time) startAt = t.start_time;  // 曲ごとの開始時刻
@@ -2988,9 +2990,70 @@ function restoreState() {
   }
 }
 
+// ---------- 曲のつなぎ（クロスフェード） ----------
+// 終わりかけの曲を audioFade に引き継いで鳴らし続け、audio では次の曲を始める。音量を交差させて入れ替える
+const XF = { active: false, handoff: false, timer: 0 };
+function sameAlbumNext(a, b) {
+  return !!a.album && albumKey(a) === albumKey(b) && (b.disc || 1) * 1000 + (b.track || 0) === (a.disc || 1) * 1000 + (a.track || 0) + 1;
+}
+function checkCrossfade(cur, d) {
+  const sec = +PB.xfade || 0;
+  if (!sec || XF.active || seeking || !G || audio.paused || onVideo() || S.repeat === 'one' || SLEEP.afterTrack || SLEEP.fading) return;
+  const t = S.byId.get(S.queue[S.qi]);
+  if (!t) return;
+  const end = t.end_time && t.end_time < d ? t.end_time : d;
+  const rem = end - cur;
+  if (!end || rem > sec || rem < 0.4 || end < sec * 3) return;   // 短すぎる曲は重ねない
+  const i = stepIndex(S.qi);
+  const nt = i >= 0 && S.byId.get(S.queue[i]);
+  if (!nt || nt.isVideo || (PB.xfAlbum && sameAlbumNext(t, nt))) return;
+  startCrossfade(i, rem);
+}
+function startCrossfade(i, rem) {
+  const fe = $('#audioFade');
+  XF.active = true;
+  const at = audio.currentTime;
+  fe.src = audio.currentSrc || audio.src;
+  fe.volume = audio.volume;
+  const ready = () => {
+    if (!XF.active) return;
+    fe.currentTime = audio.currentTime || at;   // 引き継ぐ瞬間に位置を合わせる
+    fe.play().then(() => {
+      if (!XF.active) { fe.pause(); return; }
+      const now = G.ctx.currentTime, left = Math.max(0.4, Math.min(rem, +PB.xfade));
+      // 前の曲：今の大きさ → 0、次の曲：0 → 1
+      G.outG.gain.cancelScheduledValues(now); G.outG.gain.setValueAtTime(1, now); G.outG.gain.linearRampToValueAtTime(0, now + left);
+      G.inG.gain.cancelScheduledValues(now); G.inG.gain.setValueAtTime(0, now); G.inG.gain.linearRampToValueAtTime(1, now + left);
+      XF.handoff = true;
+      XF.at = Date.now();
+      S.qi = i;
+      try { playCurrent(true); } finally { XF.handoff = false; }
+      clearTimeout(XF.timer);
+      XF.timer = setTimeout(() => endCrossfade(), (left + 0.3) * 1000);
+    }).catch(() => endCrossfade());
+  };
+  fe.addEventListener('canplay', ready, { once: true });
+  fe.addEventListener('error', () => endCrossfade(), { once: true });
+}
+function endCrossfade() {
+  clearTimeout(XF.timer);
+  const fe = $('#audioFade');
+  if (fe.src) { fe.pause(); fe.removeAttribute('src'); fe.load(); }
+  if (G && XF.active) {
+    const now = G.ctx.currentTime;
+    G.inG.gain.cancelScheduledValues(now); G.inG.gain.setValueAtTime(1, now);
+    G.outG.gain.cancelScheduledValues(now); G.outG.gain.setValueAtTime(1, now);
+  }
+  XF.active = false;
+}
+// 重ねているあいだに一時停止したら、前の曲も止めて入れ替えを終える
+// （入れ替えた直後は、曲を変えたことによる合図が遅れて来ることがあるので見ない）
+audio.addEventListener('pause', () => { if (XF.active && !XF.handoff && Date.now() - (XF.at || 0) > 1000 && audio.paused) endCrossfade(); });
+
 function setVolume() {
   const v = +$('#volume').value / 100;
   audio.volume = v * v;
+  $('#audioFade').volume = v * v;
   $('#videoEl').volume = v * v;
 }
 
@@ -2998,6 +3061,7 @@ let seeking = false;
 let lastSaved = 0;
 // 再生位置が進んだとき（このパソコンでもキャストでも）
 function onProgress(cur, d) {
+  if (!casting()) checkCrossfade(cur, d);
   if (!seeking) {
     $('#seek').value = d ? Math.round(cur / d * 1000) : 0;
     $('#tCur').textContent = fmt(cur);
@@ -3008,7 +3072,7 @@ function onProgress(cur, d) {
     S.counted = true;
     t.play_count = (t.play_count || 0) + 1;
     t.last_played = Date.now() / 1000;
-    api(`/api/play/${t.id}`, {}).catch(() => {});
+    api(`/api/play/${t.id}`, { started: Math.round(Date.now() / 1000 - cur) }).catch(() => {});   // started：聴き始めた時刻（再生の記録に使う）
   }
   if (Date.now() - lastSaved > 5000) { lastSaved = Date.now(); saveState(); }
   // 曲ごとの終了時刻で次の曲へ（AirPlay は送る側で止めるので、ここでは見ない）
@@ -3152,6 +3216,7 @@ function pushRemote(force = false) {
       lyric: S.miniLine?.[0] || '', lyric_next: S.miniLine?.[1] || '',
       has_lyrics: !!(S.lyr && S.lyr.tid === t?.id && S.lyr.lines),
       shuffle: !!S.shuffle, repeat: S.repeat || 'off',
+      queue: S.queue.slice(0, 2000), qi: S.qi,   // スマホの画面のキュー
       sleep_at: typeof SLEEP !== 'undefined' && SLEEP.at ? SLEEP.at / 1000 : 0, sleep_track: typeof SLEEP !== 'undefined' && SLEEP.afterTrack,
     };
     const key = JSON.stringify({ ...st, pos: 0 });
@@ -3174,12 +3239,14 @@ function remoteCmd(cmd, arg) {
   else if (cmd === 'lyrics') { S.miniLyrics = !!arg; ensureLyrics(); }
   else if (cmd === 'shuffle') $('#btnShuffle').click();
   else if (cmd === 'mute') $('#btnMute').click();
-  else if (cmd === 'play_ids' || cmd === 'queue_ids') {   // AI（MCP）から
+  else if (cmd === 'play_ids' || cmd === 'queue_ids') {   // AI（MCP）・スマホから
     const ids = (arg?.ids || []).map(Number).filter(id => S.byId.has(id));
     if (!ids.length) return;
     if (cmd === 'play_ids') playQueue(ids, 0); else addToQueue(ids, !!arg.next);
-    toast(cmd === 'play_ids' ? `AI が ${ids.length}曲を再生しました` : `AI が ${ids.length}曲を${arg.next ? '次に再生' : 'キューに追加'}しました`);
+    const who = arg.from === 'remote' ? 'スマホから' : 'AI が';
+    toast(cmd === 'play_ids' ? `${who} ${ids.length}曲を再生しました` : `${who} ${ids.length}曲を${arg.next ? '次に再生' : 'キューに追加'}しました`);
   }
+  else if (cmd === 'play_at' && Number.isInteger(+arg) && +arg >= 0 && +arg < S.queue.length) { S.qi = +arg; playCurrent(true); }
   else if (cmd === 'repeat') $('#btnRepeat').click();
   else if (cmd === 'sleep') arg === 'track' ? setSleep(0, true) : setSleep(Math.max(0, Math.min(600, +arg || 0)));
   else if (cmd === 'volume' && Number.isFinite(+arg)) {
@@ -3238,7 +3305,7 @@ const EQ_PRESETS = {
   classical: ['クラシック', [3, 2, 1, 0, 0, 0, -1, -1, 1, 2]],
   loudness: ['小さい音でも聴きやすく', [5, 4, 1, 0, -1, 0, -1, 0, 3, 5]],
 };
-const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), resume: false },
+const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), resume: false, xfade: 0, xfAlbum: true },
   JSON.parse(localStorage.getItem('mp.playback') || '{}'));
 const savePB = () => localStorage.setItem('mp.playback', JSON.stringify(PB));
 let G = null; // { ctx, filters, gain }
@@ -3257,8 +3324,12 @@ function ensureGraph() {
       return b;
     });
     const gain = ctx.createGain();
-    [src, ...filters, gain, ctx.destination].reduce((a, b) => (a.connect(b), b));
-    G = { ctx, filters, gain };
+    const inG = ctx.createGain(), outG = ctx.createGain();
+    [src, inG, ...filters, gain, ctx.destination].reduce((a, b) => (a.connect(b), b));
+    // クロスフェードで終わりかけの曲を鳴らす（同じ EQ・音量・再生機器を通る）
+    ctx.createMediaElementSource($('#audioFade')).connect(outG);
+    outG.connect(filters[0]);
+    G = { ctx, filters, gain, inG, outG };
     applyEq();
     applyGain();
     applySink(true);
@@ -3294,7 +3365,7 @@ async function applySink(quiet = false) {
   const id = PB.sinkId || '';
   try {
     if (G && G.ctx.setSinkId) await G.ctx.setSinkId(id);
-    else if (audio.setSinkId) await audio.setSinkId(id);
+    else if (audio.setSinkId) { await audio.setSinkId(id); await $('#audioFade').setSinkId?.(id); }
     return true;
   } catch (e) {
     if (!quiet || id) toast(`再生機器「${PB.sinkLabel || id}」が見つからないので、Windows の既定の機器で鳴らします`, true);
@@ -3341,6 +3412,10 @@ async function renderPlaybackSettings() {
   $('#rgNote').textContent = `ReplayGain の情報がある曲：${withRg} / ${S.tracks.length}曲` +
     (withRg ? '' : '（情報がない曲が多いときは、foobar2000 などで ReplayGain を書き込むと使えます）');
   $('#resumePlay').checked = PB.resume;
+  renderScrobble();
+  $('#xfSel').value = String(PB.xfade || 0);
+  $('#xfAlbum').checked = PB.xfAlbum !== false;
+  $('#xfAlbum').disabled = !+PB.xfade;
   $('#lyricsOnline').checked = PB.lyricsOnline !== false;
 }
 $('#mouseSide').onchange = e => { PB.mouseSide = e.target.value; savePB(); };
@@ -3420,6 +3495,34 @@ $('#eqBands').oninput = e => {
   savePB(); applyEq();
 };
 $('#resumePlay').onchange = e => { PB.resume = e.target.checked; savePB(); };
+// 再生の記録（Last.fm・ListenBrainz）
+async function renderScrobble(r = null) {
+  try { r = r || await api('/api/scrobble'); } catch { return; }
+  const lf = r.lastfm, lb = r.listenbrainz;
+  $('#lfState').textContent = lf.linked ? `${lf.user} としてつないでいます` : lf.waiting ? 'ブラウザで許可してから「許可したら押す」' : 'つないでいません';
+  $('#lfLink').hidden = lf.linked; $('#lfOn').hidden = !lf.linked;
+  $('#lfFinish').hidden = !lf.waiting;
+  $('#lfKey').value = lf.key || ''; $('#lfSecret').placeholder = lf.has_secret ? '共有シークレット（入れてあります）' : '共有シークレット';
+  $('#lfToggle').checked = lf.on;
+  $('#lbState').textContent = lb.has_token ? `${lb.user} としてつないでいます` : 'つないでいません';
+  $('#lbLink').hidden = lb.has_token; $('#lbOn').hidden = !lb.has_token;
+  $('#lbToggle').checked = lb.on;
+  $('#scrobPending').innerHTML = (r.pending ? `まだ送れていない記録：${r.pending}件 <button class="ghost small" id="scrobFlush">今送る</button>` : '')
+    + (r.error ? `<br><span class="err-text">${esc(r.error)}</span>` : '');
+  $('#scrobFlush')?.addEventListener('click', async () => { try { const x = await api('/api/scrobble/flush', {}); renderScrobble(x); toast(`${x.sent}件送りました`); } catch (e) { toast(e.message, true); } });
+}
+const scrobOp = async (op, body = {}, msg = '') => {
+  try { const r = await api(`/api/scrobble/${op}`, body); renderScrobble(r); if (msg) toast(msg); return r; } catch (e) { toast(e.message, true); }
+};
+$('#lfBegin').onclick = () => scrobOp('lastfm/begin', { key: $('#lfKey').value, secret: $('#lfSecret').value }, 'ブラウザで Last.fm を開きました。「許可」を押してから、ここの「許可したら押す」を押してください');
+$('#lfFinish').onclick = () => scrobOp('lastfm/finish', {}, 'Last.fm とつなぎました');
+$('#lfUnlink').onclick = () => scrobOp('lastfm/unlink', {}, 'Last.fm とつなぐのをやめました');
+$('#lfToggle').onchange = e => scrobOp('toggle', { service: 'lastfm', on: e.target.checked });
+$('#lbLinkBtn').onclick = () => scrobOp('listenbrainz/link', { token: $('#lbToken').value }, 'ListenBrainz とつなぎました');
+$('#lbUnlink').onclick = () => scrobOp('listenbrainz/unlink', {}, 'ListenBrainz とつなぐのをやめました');
+$('#lbToggle').onchange = e => scrobOp('toggle', { service: 'listenbrainz', on: e.target.checked });
+$('#xfSel').onchange = e => { PB.xfade = +e.target.value; savePB(); $('#xfAlbum').disabled = !PB.xfade; };
+$('#xfAlbum').onchange = e => { PB.xfAlbum = e.target.checked; savePB(); };
 audio.addEventListener('play', () => { const g = ensureGraph(); g?.ctx.resume(); });
 navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
   // 選んでいた機器が抜かれたら既定に戻す
@@ -4783,7 +4886,7 @@ function showSettingsTab(tab) {
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
-  if (tab === 'ops') { renderAutoStart(); renderNavOpts(); renderPort(); }
+  if (tab === 'ops') { renderAutoStart(); renderNavOpts(); renderPort(); renderLan(); }
   if (tab === 'ops') { $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
@@ -6845,6 +6948,29 @@ $('#btnUninstall').onclick = async () => {
     } catch (e) { toast(e.message, true); }
   };
 };
+// スマホ・ほかの PC から使う（家のネットの窓口・QR コード）
+async function renderLan(r = null) {
+  try { r = r || await api('/api/lan-remote'); } catch (e) { $('#lanErr').textContent = e.message; return; }
+  $('#lanOn').checked = r.on;
+  $('#lanBox').hidden = !r.on;
+  $('#lanHost').innerHTML = r.addresses.length ? r.addresses.map(a => `<option value="${esc(a.host)}">${esc(a.label)}</option>`).join('')
+    : '<option value="">家のネットが見つかりません（Wi-Fi・有線につないでください）</option>';
+  $('#lanHost').value = r.host || r.addresses[0]?.host || '';
+  $('#lanPort').value = r.port;
+  $('#lanUrl').textContent = r.running ? r.url : '';
+  $('#lanErr').textContent = r.error || (r.on && !r.running ? '窓口を開けていません' : '');
+  const cv = $('#lanQr'), g = cv.getContext('2d');
+  g.clearRect(0, 0, cv.width, cv.height);
+  if (r.running && r.url && window.QrCore) {
+    try { QrCore.draw(g, QrCore.encode(r.url, 'M'), { margin: 2, fg: '#000000', bg: '#ffffff' }, cv.width); } catch (e) { console.error(e); }
+  }
+  cv.style.visibility = r.running ? '' : 'hidden';
+}
+const lanSet = async body => { try { renderLan(await api('/api/lan-remote', body)); } catch (e) { toast(e.message, true); renderLan(); } };
+$('#lanOn').onchange = e => lanSet({ on: e.target.checked });
+$('#lanApply').onclick = () => lanSet({ host: $('#lanHost').value, port: +$('#lanPort').value });
+$('#lanNewKey').onclick = async () => { if (await ask('合言葉を作り直しますか？ 今までの QR コード・URL は使えなくなります。', '作り直す')) lanSet({ new_token: true }); };
+$('#lanCopy').onclick = () => navigator.clipboard.writeText($('#lanUrl').textContent).then(() => toast('URL をコピーしました'));
 // 起動するポート
 async function renderPort() {
   try {

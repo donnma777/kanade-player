@@ -238,6 +238,34 @@
     <label class="check"><input type="checkbox" id="lyricsOnline"> 歌詞がない曲は、ネットの LRCLIB（lrclib.net）で探す</label>
     <p class="muted">探すときに、曲名・アーティスト名・アルバム名・長さを LRCLIB へ送ります。見つけた歌詞はこのアプリのデータに取っておき、曲のファイルは書き換えません（再生中の画面の「曲に保存」で書き込めます）。</p>
 
+    <h3>曲のつなぎ</h3>
+    <div class="row" style="margin-top:0"><select id="xfSel"><option value="0">そのまま（重ねない）</option>
+      <option value="2">2 秒重ねる</option><option value="4">4 秒重ねる</option><option value="6">6 秒重ねる</option><option value="8">8 秒重ねる</option>
+      <option value="10">10 秒重ねる</option><option value="12">12 秒重ねる</option></select></div>
+    <label class="check"><input type="checkbox" id="xfAlbum"> 同じアルバムの続きの曲は重ねない（ライブ盤・続き物のアルバム）</label>
+    <p class="muted">曲の終わりと次の曲の始めを重ねて、だんだん入れ替えます（クロスフェード）。曲が最後まで流れて次へ移るときだけで、自分で次へ飛ばしたとき・1 曲リピート・キャスト・ミュージックビデオでは重ねません。</p>
+
+    <h3>再生の記録（Last.fm・ListenBrainz）</h3>
+    <p class="muted">聴いた曲を、外のサービスに記録します（オンにしたときだけ）。再生回数と同じで、曲の半分か 4 分を聴いたら送ります（30 秒より短い曲は送りません）。送るのは曲名・アーティスト・アルバム・長さ・聴いた時刻です。</p>
+    <div class="scrob-box">
+      <b>Last.fm</b> <span id="lfState" class="muted"></span>
+      <div id="lfLink">
+        <p class="muted" style="font-size:12px">はじめに <a href="https://www.last.fm/api/account/create" target="_blank" rel="noopener">Last.fm の API アカウント</a>を作って（アプリ名は「Kanade」など。コールバックの URL は空でかまいません）、出てきた API キーと共有シークレットを入れてください。</p>
+        <div class="row"><input id="lfKey" placeholder="API キー" spellcheck="false"><input id="lfSecret" placeholder="共有シークレット" spellcheck="false" type="password"></div>
+        <div class="row"><button id="lfBegin">Last.fm で許可する ↗</button><button id="lfFinish" class="primary" hidden>許可したら押す</button></div>
+      </div>
+      <div class="row" id="lfOn" hidden><label class="check"><input type="checkbox" id="lfToggle"> 記録する</label><button id="lfUnlink" class="ghost">つなぐのをやめる</button></div>
+    </div>
+    <div class="scrob-box">
+      <b>ListenBrainz</b> <span id="lbState" class="muted"></span>
+      <div id="lbLink">
+        <p class="muted" style="font-size:12px"><a href="https://listenbrainz.org/settings/" target="_blank" rel="noopener">ListenBrainz の設定</a>にある「User token」を貼ってください。</p>
+        <div class="row"><input id="lbToken" placeholder="User token" spellcheck="false" type="password"><button id="lbLinkBtn">つなぐ</button></div>
+      </div>
+      <div class="row" id="lbOn" hidden><label class="check"><input type="checkbox" id="lbToggle"> 記録する</label><button id="lbUnlink" class="ghost">つなぐのをやめる</button></div>
+    </div>
+    <p class="muted" id="scrobPending"></p>
+
     <h3>起動したとき</h3>
     <label class="check"><input type="checkbox" id="resumePlay"> 前回の続きから自動で再生する</label>
     <div class="row end"><button class="ghost" data-close>閉じる</button></div>
@@ -300,6 +328,20 @@
     <h3>画面の色</h3>
     <div class="row" style="margin-top:0"><select id="themeSel"><option value="dark">ダーク</option><option value="light">ライト</option><option value="system">Windows の設定に合わせる</option></select></div>
     <p class="muted">大きいジャケットの画面・動画・ミニプレイヤーは、見やすさのためいつも暗い色です。</p>
+
+    <h3>スマホ・ほかの PC から使う</h3>
+    <p class="muted">同じ家のネット（Wi-Fi）につないだスマホやほかの PC のブラウザから、Kanade を操作したり（PC で鳴らす）、曲をその機械で聴いたりできます。オンにしたときだけ、家のネットに窓口を開きます。</p>
+    <label class="check"><input type="checkbox" id="lanOn"> スマホ・ほかの PC から使えるようにする</label>
+    <div id="lanBox" hidden>
+      <div class="row"><label>場所 <select id="lanHost"></select></label><label>ポート <input id="lanPort" type="number" min="1024" max="65535" style="width:90px"></label><button id="lanApply">変える</button></div>
+      <div class="lan-qr"><canvas id="lanQr" width="180" height="180"></canvas>
+        <div><p>スマホのカメラでこの QR コードを読むと、操作の画面が開きます。</p>
+          <p class="muted" style="word-break:break-all;font-size:12px"><span id="lanUrl"></span> <button class="ghost small" id="lanCopy">コピー</button></p>
+          <p class="muted" style="font-size:12px">URL に合言葉が入っています。家の人以外には見せないでください。漏れたら「合言葉を作り直す」で古い QR コードは使えなくなります。</p>
+          <button id="lanNewKey" class="ghost">合言葉を作り直す</button></div></div>
+      <p class="muted" style="font-size:12px">はじめてオンにすると、Windows のファイアウォールの確認が出ることがあります。「プライベート ネットワーク」だけ許可してください。開けるのは操作と再生の画面だけで、タグの書き換えや設定はできません。</p>
+      <p class="err-text" id="lanErr"></p>
+    </div>
 
     <h3>左のメニュー</h3>
     <p class="muted">出す項目を選びます。</p>
@@ -548,6 +590,8 @@
 <div id="toast" class="toast" hidden></div>
 <div id="dragGhost" class="drag-ghost"></div>
 <audio id="audio" preload="auto"></audio>
+<audio id="audioFade" preload="auto"></audio>
+<script src="/static/qr-core.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

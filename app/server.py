@@ -52,6 +52,8 @@ AUDIO_TYPES = {'mp3': 'audio/mpeg', 'flac': 'audio/flac', 'm4a': 'audio/mp4', 'm
 ALLOWED_HOSTS = {f'{HOST}:{PORT}', f'localhost:{PORT}'}
 
 lib = Library(os.path.join(DATA, 'library.db'))
+import scrobble  # noqa: E402
+SCROBBLER = scrobble.Scrobbler(lib)   # 再生の記録（Last.fm・ListenBrainz。設定でオンにしたときだけ）
 # アプリ（app.py）から差し替える：フォルダ選択、ウィンドウを前に出す、全画面
 hooks = {'pick_folder': None, 'focus': None, 'fullscreen': None,
          'mini': None,        # ミニプレイヤーを開く・閉じる
@@ -96,7 +98,8 @@ class Events:
 EVENTS = Events()
 REMOTE = {'state': {}}  # 本体の画面が知らせてくる再生の様子（曲名・再生中か・位置など）
 REMOTE_CMDS = {'play', 'pause', 'toggle', 'next', 'prev', 'stop', 'seek', 'volume', 'open_main', 'lyrics', 'sleep', 'shuffle', 'repeat', 'mute',
-               'play_ids', 'queue_ids'}   # play_ids・queue_ids：AI（MCP）から曲を再生・キューへ
+               'play_ids', 'queue_ids',   # play_ids・queue_ids：AI（MCP）・スマホから曲を再生・キューへ
+               'play_at'}                 # play_at：キューのその場所から再生（スマホから）
 
 
 # ---------- CD ----------
@@ -880,7 +883,7 @@ class Handler(BaseHTTPRequestHandler):
             EVENTS.publish('mini', {'count': EVENTS.count('mini')}, to='main')
         try:
             if who == 'mini' and REMOTE['state']:
-                q.put_nowait(('state', REMOTE['state']))
+                q.put_nowait(('state', remote_state_lean()))
             self.wfile.write(b': hello\n\n')
             self.wfile.flush()
             while True:
@@ -897,6 +900,38 @@ class Handler(BaseHTTPRequestHandler):
             EVENTS.unsubscribe(q)
             if who == 'mini':
                 EVENTS.publish('mini', {'count': EVENTS.count('mini')}, to='main')
+
+    def scrobble_api(self, op, body):
+        """設定の「再生の記録」：Last.fm・ListenBrainz とつなぐ・外す・オンオフ・ためた分を送る"""
+        try:
+            if op == 'lastfm/begin':
+                if not body.get('key') or not body.get('secret'):
+                    raise ApiError(400, 'API キーと共有シークレットを入れてください')
+                url = SCROBBLER.lastfm_begin(body['key'], body['secret'])
+                if not os.environ.get('KANADE_NO_BROWSER'):   # 確かめのときは開かない
+                    webbrowser.open(url)
+                return self._json({**SCROBBLER.public(), 'url': url})
+            if op == 'lastfm/finish':
+                SCROBBLER.lastfm_finish()
+            elif op == 'lastfm/unlink':
+                SCROBBLER.lastfm_unlink()
+            elif op == 'listenbrainz/link':
+                SCROBBLER.listenbrainz_link(str(body.get('token') or ''))
+            elif op == 'listenbrainz/unlink':
+                SCROBBLER.listenbrainz_unlink()
+            elif op == 'toggle':
+                c = SCROBBLER.conf()
+                if body.get('service') in ('lastfm', 'listenbrainz'):
+                    c[body['service']]['on'] = bool(body.get('on'))
+                    SCROBBLER.save(c)
+            elif op == 'flush':
+                sent = SCROBBLER.flush() or 0   # 送ってから、残りの数を返す
+                return self._json({**SCROBBLER.public(), 'sent': sent})
+            else:
+                raise ApiError(404, 'ありません')
+        except RuntimeError as e:
+            raise ApiError(400, str(e))
+        return self._json(SCROBBLER.public())
 
     def _track(self, tid):
         t = lib.get(int(tid))
@@ -916,7 +951,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/events':
             return self.event_stream((q.get('who') or ['main'])[0])
         if path == '/api/remote/state':
-            return self._json(REMOTE['state'])
+            return self._json(remote_state_lean())
         if path == '/api/settings':
             return self._json({'folders': lib.folders(), **lib.excludes(),
                                'hidden_files': lib.get_setting('hidden_files', []),
@@ -953,6 +988,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/uninstall':
             import uninstall
             return self._json({**uninstall.plan(library_dirs()), 'app': bool(hooks['quit'])})
+        if path == '/api/scrobble':
+            return self._json(SCROBBLER.public())
+        if path == '/api/lan-remote':
+            return self._json(LAN_REMOTE.status())
         if path == '/api/port':
             return self._json({'port': PORT, 'next': portconf.read(), 'default': portconf.DEFAULT})
         if path == '/api/ui-state':
@@ -1216,7 +1255,9 @@ class Handler(BaseHTTPRequestHandler):
             st = {k: body.get(k) for k in ('id', 'title', 'artist', 'album', 'art', 'playing', 'pos', 'dur',
                                             'volume', 'has_prev', 'has_next', 'casting', 'lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track', 'shuffle', 'repeat')}
             st['at'] = time.time()
-            REMOTE['state'] = st
+            # キュー（スマホ・ほかの PC の画面で出す）。ミニプレイヤーには送らない
+            q = body.get('queue')
+            REMOTE['state'] = {**st, 'queue': q[:2000] if isinstance(q, list) else [], 'qi': body.get('qi', -1)}
             EVENTS.publish('state', st, to='mini')
             if hooks['remote_state']:
                 try:
@@ -1529,7 +1570,20 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/api/play/(\d+)', path)
         if m:
             lib.played(int(m.group(1)))
+            t = lib.get(int(m.group(1)))
+            if t:
+                SCROBBLER.played(t, body.get('started'))   # 記録をオンにしていれば送る
             return self._json({'ok': True})
+        m = re.fullmatch(r'/api/now-playing/(\d+)', path)
+        if m:
+            t = lib.get(int(m.group(1)))
+            if t:
+                SCROBBLER.now_playing(t)
+            return self._json({'ok': True})
+        if path == '/api/lan-remote':
+            return self._json(LAN_REMOTE.set(body))
+        if path.startswith('/api/scrobble/'):
+            return self.scrobble_api(path[len('/api/scrobble/'):], body)
         m = re.fullmatch(r'/api/videos/([0-9a-f]{16})/tags', path)
         if m:
             # ミュージックビデオのタグを書く（MP4・M4V・MOV だけ）。cover は曲と同じ書き方
@@ -2246,6 +2300,187 @@ class McpHttp:
 MCP_HTTP = McpHttp()
 
 
+# ---------- スマホ・ほかの PC から使う（家のネットの窓口） ----------
+
+class RemoteHandler(Handler):
+    """家のネット（とTailscale）から使う窓口。出すのは操作の画面・再生の様子・操作・検索・曲の音・ジャケットだけ。
+    操作の画面のほかは、合言葉（k）がないと何も返さない。Kanade のふつうの画面・API は出さない"""
+    def _check(self, write):
+        url = urlparse(self.path)
+        if not write and url.path in ('/', '/remote', '/remote.webmanifest', '/static/icon.png'):
+            return
+        key = self.headers.get('X-Kanade-Key') or (parse_qs(url.query).get('k') or [''])[0]
+        tok = LAN_REMOTE.conf()['token']
+        if not tok or not secrets.compare_digest(str(key), tok):
+            raise ApiError(403, '合言葉が違います（QR コードを読み直してください）')
+
+    def route_get(self, path, q):
+        if path == '/':
+            self.send_response(302)
+            self.send_header('Location', '/remote')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        if path in ('/remote', '/static/icon.png'):
+            fn = 'remote.html' if path == '/remote' else 'icon.png'
+            with open(os.path.join(STATIC, fn), 'rb') as f:
+                return self._send(200, f.read(), 'text/html; charset=utf-8' if fn.endswith('html') else 'image/png',
+                                  {'Cache-Control': 'no-cache'})
+        if path == '/r/state':
+            return self._json(remote_view_state())
+        if path == '/r/search':
+            return self._json({'tracks': remote_search((q.get('q') or [''])[0])})
+        if re.fullmatch(r'/audio/\d+', path) or re.fullmatch(r'/(cover|thumb)/\d+', path):
+            return Handler.route_get(self, path, q)
+        raise ApiError(404, 'not found')
+
+    def route_post(self, path, q):
+        if path == '/r/cmd':
+            b = self._body()
+            cmd = b.get('cmd')
+            if cmd not in REMOTE_CMDS - {'open_main', 'lyrics', 'sleep'}:
+                raise ApiError(400, '知らない操作です')
+            arg = b.get('arg')
+            if cmd in ('play_ids', 'queue_ids'):
+                arg = {**(arg if isinstance(arg, dict) else {}), 'from': 'remote'}
+            remote_command(cmd, arg)
+            return self._json({'ok': True})
+        raise ApiError(404, 'not found')
+
+
+def remote_state_lean():
+    """再生の様子（キューを除く。ミニプレイヤー・AI 向け）"""
+    return {k: v for k, v in (REMOTE['state'] or {}).items() if k not in ('queue', 'qi')} if REMOTE['state'] else REMOTE['state']
+
+
+def _remote_track(t):
+    return {'id': t['id'], 'title': t.get('title') or os.path.splitext(t.get('file') or '')[0], 'artist': t.get('artist') or t.get('albumartist') or '',
+            'album': t.get('album') or '', 'duration': t.get('duration') or 0}
+
+
+def remote_view_state():
+    """スマホの画面に出す：再生の様子と、キュー（今の曲のまわり）"""
+    st = dict(REMOTE['state'] or {})
+    ids = st.pop('queue', None) or []
+    qi = st.get('qi', -1)
+    lo = max(0, qi - 30) if isinstance(qi, int) else 0
+    items = []
+    for n, tid in enumerate(ids[lo:lo + 200], start=lo):
+        t = lib.get(int(tid)) if str(tid).isdigit() else None
+        items.append({'i': n, **(_remote_track(t) if t else {'id': None, 'title': 'ミュージックビデオ', 'artist': '', 'album': '', 'duration': 0})})
+    for k in ('lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track'):
+        st.pop(k, None)
+    return {**st, 'queue': items, 'queue_len': len(ids)}
+
+
+def remote_search(q):
+    """曲名・アーティスト・アルバムで探す（空白で区切ると全部含む）。80 曲まで"""
+    import unicodedata
+    norm = lambda s: unicodedata.normalize('NFKC', str(s or '')).lower()
+    words = [w for w in norm(q).split() if w]
+    if not words:
+        return []
+    out = []
+    for t in lib.all():
+        hay = norm(' '.join(str(t.get(k) or '') for k in ('title', 'artist', 'albumartist', 'album', 'composer', 'file')))
+        if all(w in hay for w in words):
+            out.append(t)
+    out.sort(key=lambda t: (norm(t.get('albumartist') or t.get('artist')), norm(t.get('album')), t.get('disc') or 1, t.get('track') or 0))
+    return [_remote_track(t) for t in out[:80]]
+
+
+class LanRemote:
+    """設定でオンにしたときだけ、家のネットの住所で RemoteHandler を待つ。設定は lib の lan_remote：{on, host, port, token}"""
+    def __init__(self):
+        self.server = None
+        self.error = ''
+        self.lock = threading.Lock()
+
+    def conf(self):
+        return {'on': False, 'host': '', 'port': 8767, 'token': '', **(lib.get_setting('lan_remote') or {})}
+
+    @staticmethod
+    def addresses():
+        """待てる場所：家のネット（192.168.・10.・172.16〜31.）と Tailscale（100.64〜127.）。外のネットの住所は出さない"""
+        ips = set()
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ips.add(info[4][0])
+        except OSError:
+            pass
+        out = []
+        for ip in sorted(ips):
+            a, b = (int(x) for x in ip.split('.')[:2])
+            if a == 192 and b == 168 or a == 10 or a == 172 and 16 <= b <= 31:
+                out.append({'host': ip, 'label': f'家のネット（{ip}）'})
+            elif a == 100 and 64 <= b <= 127:
+                out.append({'host': ip, 'label': f'Tailscale（{ip}）'})
+        if os.environ.get('KANADE_LAN_LOOPBACK'):   # 確かめ用（ファイアウォールの確認を出さない）
+            out.insert(0, {'host': '127.0.0.1', 'label': '確かめ用（127.0.0.1）'})
+        return out
+
+    def status(self):
+        c = self.conf()
+        url = f"http://{c['host']}:{c['port']}/remote?k={c['token']}" if c['host'] and c['token'] else ''
+        return {'on': c['on'], 'host': c['host'], 'port': c['port'], 'running': self.server is not None, 'error': self.error,
+                'addresses': self.addresses(), 'url': url}
+
+    def start(self):
+        with self.lock:
+            self.stop_locked()
+            c = self.conf()
+            if not c['on']:
+                return
+            hosts = [a['host'] for a in self.addresses()]
+            if c['host'] not in hosts:
+                self.error = 'この PC の家のネットの住所が見つかりません（Wi-Fi・有線につないでから、住所を選び直してください）'
+                return
+            if not c['token']:
+                c['token'] = secrets.token_urlsafe(18)
+                lib.set_setting('lan_remote', c)
+            try:
+                self.server = Server((c['host'], int(c['port'])), RemoteHandler)
+            except OSError as e:
+                self.error = f"ポート {c['port']} で待てません（{e.strerror or e}）"
+                return
+            self.error = ''
+            threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop_locked(self):
+        if self.server:
+            s, self.server = self.server, None
+            threading.Thread(target=lambda: (s.shutdown(), s.server_close()), daemon=True).start()
+
+    def stop(self):
+        with self.lock:
+            self.stop_locked()
+
+    def set(self, body):
+        c = self.conf()
+        if 'host' in body:
+            if body['host'] and body['host'] not in [a['host'] for a in self.addresses()]:
+                raise ApiError(400, 'その場所では待てません')
+            c['host'] = body['host']
+        if 'port' in body:
+            p = int(body['port'])
+            if not 1024 <= p <= 65535 or p in (PORT, MCP_HTTP.conf().get('port')):
+                raise ApiError(400, f'ポートは 1024〜65535（Kanade の {PORT}・AI 連携のポート以外）')
+            c['port'] = p
+        if body.get('new_token') or not c['token']:
+            c['token'] = secrets.token_urlsafe(18)
+        if 'on' in body:
+            c['on'] = bool(body['on'])
+        if c['on'] and not c['host']:
+            addrs = self.addresses()
+            c['host'] = addrs[0]['host'] if addrs else ''
+        lib.set_setting('lan_remote', c)
+        self.start() if c['on'] else self.stop()
+        return self.status()
+
+
+LAN_REMOTE = LanRemote()
+
+
 def create_server():
     """サーバーを作る。もう動いていれば None"""
     try:
@@ -2255,6 +2490,8 @@ def create_server():
     if lib.folders():
         lib.scan()
     start_watch()
+    threading.Timer(30, SCROBBLER.flush).start()   # 前に送れなかった再生の記録を送る
+    LAN_REMOTE.start()   # 設定で「スマホ・ほかの PC から使う」をオンにしていれば
     return server
 
 
