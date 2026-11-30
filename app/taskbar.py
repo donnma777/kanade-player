@@ -6,7 +6,7 @@ import os
 from ctypes import wintypes
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-ICON_DIR = os.path.join(BASE, 'data', 'taskbar')
+ICON_DIR = os.path.join(os.path.dirname(BASE), 'data', 'taskbar')   # 一番上のフォルダの data
 
 user32 = ctypes.windll.user32
 ole32 = ctypes.windll.ole32

@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(BASE)   # 一番上のフォルダ
 NAME = 'Kanade'
 OLD_NAMES = ['ミュージックプレイヤー']   # 前の名前のショートカットは消す
 
@@ -21,10 +22,10 @@ def q(s):
 
 
 def main():
-    target = os.path.join(BASE, 'Kanade.exe')   # 配る用の ZIP（Python ごと入り）：引数なしで開く
+    target = os.path.join(ROOT, 'Kanade.exe')   # 配る用の ZIP（Python ごと入り）：引数なしで開く
     args = ''
     if not os.path.isfile(target):
-        target = os.path.join(BASE, '.venv', 'Scripts', 'pythonw.exe')   # setup.bat で入れたとき
+        target = os.path.join(ROOT, '.venv', 'Scripts', 'pythonw.exe')   # setup.bat で入れたとき
         args = '"' + os.path.join(BASE, 'app.py') + '"'
     icon = os.path.join(BASE, 'static', 'icon.ico')
     remove = '--remove' in sys.argv
@@ -38,7 +39,7 @@ foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetF
     if ($old -and (Test-Path -LiteralPath $o)) {{
       $l = $ws.CreateShortcut($o)
       # このフォルダを指している前の名前のショートカットだけ消す
-      if ($l.WorkingDirectory -eq {q(BASE)}) {{ Remove-Item -LiteralPath $o; "前の名前のショートカットを消しました: $o" }}
+      if ($l.WorkingDirectory -eq {q(ROOT)} -or $l.WorkingDirectory -eq {q(BASE)}) {{ Remove-Item -LiteralPath $o; "前の名前のショートカットを消しました: $o" }}
     }}
   }}
   $p = Join-Path $dir ({q(NAME)} + '.lnk')
@@ -46,7 +47,7 @@ foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetF
   $s = $ws.CreateShortcut($p)
   $s.TargetPath = {q(target)}
   $s.Arguments = {q(args)}
-  $s.WorkingDirectory = {q(BASE)}
+  $s.WorkingDirectory = {q(ROOT)}
   $s.IconLocation = {q(icon)} + ',0'
   $s.Description = 'Kanade — 音楽を聴く・タグを付ける'
   $s.Save()

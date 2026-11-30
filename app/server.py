@@ -29,17 +29,19 @@ from library import Library
 
 HOST, PORT = '127.0.0.1', int(os.environ.get('KANADE_PORT') or 8765)   # KANADE_PORT は確かめ用
 BASE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(BASE)   # 一番上のフォルダ（data はここ）
+DATA = os.path.join(ROOT, 'data')
 STATIC = os.path.join(BASE, 'static')
-THUMBS = os.path.join(BASE, 'data', 'thumbs')
-PCM_DIR = os.path.join(BASE, 'data', 'pcm')  # AirPlay 用に画面で読み解いた M4A（WAV）
-LYRICS = lyrics_mod.Cache(os.path.join(BASE, 'data', 'lyrics'))  # ネットで見つけた歌詞
+THUMBS = os.path.join(DATA, 'thumbs')
+PCM_DIR = os.path.join(DATA, 'pcm')  # AirPlay 用に画面で読み解いた M4A（WAV）
+LYRICS = lyrics_mod.Cache(os.path.join(DATA, 'lyrics'))  # ネットで見つけた歌詞
 
 
 def pcm_path(t):
     return os.path.join(PCM_DIR, f'{t["id"]}_{int(t["mtime"] or 0)}.wav')
 
 
-CONV_DIR = os.path.join(BASE, 'data', 'convtmp')   # 変換のために画面で読み解いた M4A
+CONV_DIR = os.path.join(DATA, 'convtmp')   # 変換のために画面で読み解いた M4A
 
 
 def conv_pcm_path(t):
@@ -48,7 +50,7 @@ AUDIO_TYPES = {'mp3': 'audio/mpeg', 'flac': 'audio/flac', 'm4a': 'audio/mp4', 'm
                'ogg': 'audio/ogg', 'oga': 'audio/ogg', 'opus': 'audio/ogg', 'wav': 'audio/wav'}
 ALLOWED_HOSTS = {f'{HOST}:{PORT}', f'localhost:{PORT}'}
 
-lib = Library(os.path.join(BASE, 'data', 'library.db'))
+lib = Library(os.path.join(DATA, 'library.db'))
 # アプリ（app.py）から差し替える：フォルダ選択、ウィンドウを前に出す、全画面
 hooks = {'pick_folder': None, 'focus': None, 'fullscreen': None,
          'mini': None,        # ミニプレイヤーを開く・閉じる
@@ -174,7 +176,7 @@ def cd_dest(body):
 
 # ---------- AI からの変更案（MCP サーバー mcp_server.py から） ----------
 # AI はタグを直接書き換えない。変更案として預かり、画面でユーザーが承認したものだけ保存する
-AI_FILE = os.path.join(BASE, 'data', 'ai_proposals.json')
+AI_FILE = os.path.join(DATA, 'ai_proposals.json')
 AI_LOCK = threading.Lock()
 
 
@@ -518,7 +520,7 @@ def import_start(paths):
     return jobs.public()
 
 
-DRAG_DIR = os.path.join(BASE, 'data', 'dragout')
+DRAG_DIR = os.path.join(DATA, 'dragout')
 
 
 def _safe_name(s):
@@ -1945,7 +1947,7 @@ class McpHttp:
     """別の PC の AI（Tailscale など）から使う MCP の HTTP サーバー（mcp_server.py --http）を、アプリから動かす。
     設定は lib の mcp_http：{on, host, port, token}。127.0.0.1 以外ではトークンを必ず付ける。
     アプリが終われば一緒に終わる（MP_PARENT_PID で親を見張る）"""
-    LOG = os.path.join(BASE, 'data', 'mcp_http.log')
+    LOG = os.path.join(DATA, 'mcp_http.log')
 
     def __init__(self):
         self.proc = None

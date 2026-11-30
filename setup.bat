@@ -24,12 +24,12 @@ echo Python: %PY%
 :venv_ok
 echo 必要な部品を入れています（数分かかることがあります）...
 ".venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check --upgrade pip >nul 2>nul
-".venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -r requirements.txt || goto :err
+".venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -r app\requirements.txt || goto :err
 rem zeroconf の DLL はスマートアプリコントロールで止められることがあるので、Python だけの版に入れ替える
 set SKIP_CYTHON=1
 ".venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check --force-reinstall --no-deps --no-binary zeroconf zeroconf || goto :err
 set SKIP_CYTHON=
-".venv\Scripts\python.exe" make_shortcut.py || goto :err
+".venv\Scripts\python.exe" app\make_shortcut.py || goto :err
 echo.
 echo できました。スタートメニューかデスクトップの「Kanade」から開けます。
 pause

@@ -14,14 +14,14 @@ Windows の PC の中だけで動く音楽プレイヤー。タグ編集・タ�
 - 必要なもの：Windows 10 / 11（64 ビット）。Edge WebView2 は Windows に入っている
 - 曲や設定は、この PC の中（`data` フォルダ）だけに置く。ネットを使うのは、歌詞を探す（LRCLIB、設定で切れる）・タグとジャケットの候補を調べる・CD の曲名を調べる（MusicBrainz）ときだけ
 - 新しい版にするとき：新しい ZIP を同じ場所に上書きで展開する（`data` フォルダはそのまま残る）
-- やめるとき：`python\python.exe make_shortcut.py --remove` でショートカットを消して、フォルダごと消す
+- やめるとき：`python\python.exe app\make_shortcut.py --remove` でショートカットを消して、フォルダごと消す
 - 解説ページ：https://donnma.com/tool/kanade/
 
 ### ソースから動かすとき
 
 - 「Code」→「Download ZIP」で落として展開し、`setup.bat` をダブルクリック（Python 3.11 以上。なければ winget で入れるか聞かれる）。スマートアプリコントロールがオンだと、ネットから落とした `.bat` は実行できないので、ZIP を展開する前に ZIP の「プロパティ」→「許可する」にチェックする
-- 開発用にブラウザで開く：`.venv\Scripts\python.exe server.py`
-- 配る用の ZIP を作る：`.venv\Scripts\python.exe build_portable.py` → `dist\`
+- 開発用にブラウザで開く：`.venv\Scripts\python.exe app\server.py`
+- 配る用の ZIP を作る：`.venv\Scripts\python.exe app\build_portable.py` → `dist\`
 ## できること
 
 | 機能 | 内容 |
@@ -87,13 +87,13 @@ Windows の PC の中だけで動く音楽プレイヤー。タグ編集・タ�
 
 いちばん簡単なのは、設定（右上の ⚙）の「AI 連携」タブで「登録する」を押すこと（Claude Desktop・Claude Code）。登録したらその AI を開き直す。手で登録するときは次のとおり。
 
-- Claude Code：`claude mcp add kanade -- "<このフォルダ>\.venv\Scripts\python.exe" "<このフォルダ>\mcp_server.py"`
+- Claude Code：`claude mcp add kanade -- "<このフォルダ>\.venv\Scripts\python.exe" "<このフォルダ>\app\mcp_server.py"`
 - Claude Desktop：`%APPDATA%\Claude\claude_desktop_config.json` の `mcpServers` に足す
 
 ```json
 "kanade": {
   "command": "<このフォルダ>\\.venv\\Scripts\\python.exe",
-  "args": ["<このフォルダ>\\mcp_server.py"]
+  "args": ["<このフォルダ>\\app\\mcp_server.py"]
 }
 ```
 
@@ -113,7 +113,7 @@ Windows の PC の中だけで動く音楽プレイヤー。タグ編集・タ�
 
 設定の「AI 連携」タブの「別の PC の AI から使う」で「始める」を押すのがいちばん簡単。待つ場所（この PC だけ／Tailscale の IP）・ポート・相手の AI に入れる URL・トークン（自動で作る。コピー・作り直し）がそこに出る。オンにしておけばアプリを開いたとき自動で始まり、アプリを閉じれば止まる。「プロンプトをコピー」で、相手の AI に貼るだけで設定してもらえる文章（URL・トークン・確かめ方・使うときの決まり入り）をコピーできる。
 
-手で動かすときは `python mcp_server.py --http 8766` で Streamable HTTP の MCP サーバーになる（エンドポイントは `/mcp` だけ）。引数がなければいつもの stdio。
+手で動かすときは `python app\mcp_server.py --http 8766` で Streamable HTTP の MCP サーバーになる（エンドポイントは `/mcp` だけ）。引数がなければいつもの stdio。
 
 | 環境変数 | 内容 |
 |---|---|
@@ -122,7 +122,7 @@ Windows の PC の中だけで動く音楽プレイヤー。タグ編集・タ�
 
 ```powershell
 $env:MP_HTTP_HOST = '100.x.x.x'; $env:MP_HTTP_TOKEN = '<長いランダムな文字列>'
-.venv\Scripts\python.exe mcp_server.py --http 8766
+.venv\Scripts\python.exe app\mcp_server.py --http 8766
 ```
 
 - 127.0.0.1 以外で待つときはトークンを必ず決める（ないと起動時に注意が出る）

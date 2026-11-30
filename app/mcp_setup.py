@@ -22,8 +22,9 @@ ENV = {'LOCALAPPDATA': os.environ.get('LOCALAPPDATA', ''), 'APPDATA': os.environ
 
 
 def python_exe():
-    for p in (os.path.join(BASE, 'python', 'python.exe'),            # 配る用の ZIP（Python ごと入り）
-              os.path.join(BASE, '.venv', 'Scripts', 'python.exe')):   # setup.bat で入れたとき
+    root = os.path.dirname(BASE)   # 一番上のフォルダ
+    for p in (os.path.join(root, 'python', 'python.exe'),            # 配る用の ZIP（Python ごと入り）
+              os.path.join(root, '.venv', 'Scripts', 'python.exe')):   # setup.bat で入れたとき
         if os.path.isfile(p):
             return p
     exe = sys.executable

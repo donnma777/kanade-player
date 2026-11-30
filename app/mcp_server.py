@@ -6,9 +6,9 @@ AI はタグを直接書き換えない：propose_tag_changes は「変更案」
 
 つなぎ方（Claude Desktop の claude_desktop_config.json）：
   "mcpServers": { "kanade": { "command": "<このフォルダ>\\.venv\\Scripts\\python.exe",
-                                     "args": ["<このフォルダ>\\mcp_server.py"] } }
+                                     "args": ["<このフォルダ>\\app\\mcp_server.py"] } }
 
-HTTP（Streamable HTTP）で待つ：python mcp_server.py --http 8766   → http://127.0.0.1:8766/mcp
+HTTP（Streamable HTTP）で待つ：python app\\mcp_server.py --http 8766   → http://127.0.0.1:8766/mcp
   MP_HTTP_HOST  待つ IP（既定 127.0.0.1。Tailscale で使うときはその PC の Tailscale の IP。0.0.0.0 は勧めない）
   MP_HTTP_TOKEN 決めると「Authorization: Bearer <トークン>」が合うときだけ受け付ける（未設定なら認証なし）
 """

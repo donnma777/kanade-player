@@ -8,7 +8,8 @@ import threading
 import urllib.request
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(BASE, 'data')
+ROOT = os.path.dirname(BASE)   # 一番上のフォルダ（data・.venv・配る用の Kanade.exe・python はここ）
+DATA = os.path.join(ROOT, 'data')
 ICON = os.path.join(BASE, 'static', 'icon.ico')
 WIN_STATE = os.path.join(DATA, 'window.json')
 APP_ID = 'local.musicplayer'
@@ -288,12 +289,12 @@ def minimize(win):
 
 def portable_shortcut():
     """配る用の ZIP（Python ごと入り）で初めて開いたとき・フォルダを動かしたとき：ショートカットを作る（作り直す）"""
-    if not os.path.isfile(os.path.join(BASE, 'Kanade.exe')):
+    if not os.path.isfile(os.path.join(ROOT, 'Kanade.exe')):
         return
     flag = os.path.join(DATA, 'shortcut.txt')
     try:
         with open(flag, encoding='utf-8') as f:
-            if f.read().strip() == BASE:
+            if f.read().strip() == ROOT:
                 return
     except OSError:
         pass
@@ -303,7 +304,7 @@ def portable_shortcut():
             import make_shortcut
             make_shortcut.main()
             with open(flag, 'w', encoding='utf-8') as f:
-                f.write(BASE)
+                f.write(ROOT)
         except Exception as e:
             print('ショートカットを作れませんでした:', e)
     threading.Thread(target=run, daemon=True).start()
