@@ -870,3 +870,17 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .cd-search input { flex: 1; }
 .gnudb-box { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .gnudb-box .field { margin-top: 6px; }
+
+/* CD：曲名を調べる（2 つの調べ方を並べる） */
+.cd-lookup { margin: 10px 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); }
+.cd-lk-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.cd-lk-head b { font-size: 14px; }
+.cd-lk-cand { margin: 0 0 10px; gap: 8px; }
+.cd-lk-cand select { flex: 1; min-width: 0; }
+.cd-lk-ways { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+.cd-lk-way { display: flex; flex-direction: column; gap: 4px; }
+.cd-lk-way.grow { flex: 1; min-width: 280px; }
+.cd-lk-way small { font-size: 11px; }
+.cd-lk-q { display: flex; gap: 6px; }
+.cd-lk-q input { flex: 1; min-width: 0; }
+.cd-lk-or { align-self: center; font-size: 12px; padding-bottom: 14px; }

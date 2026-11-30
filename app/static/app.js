@@ -5453,9 +5453,22 @@ function showCd(c) {
     : CD.looked === CD.disc_id ? (CD.candidates.length ? `<span class="muted">${CD.candidates.length}件 見つかりました（今は ${src}${['toc', 'itunes', 'musicbrainz', 'gnudb'].includes(CD.candidates[CD.pick]?.by) ? '。確かめてください' : ''}）</span>` : `<span class="muted">見つかりませんでした。下の「名前で探す」か、曲名を入れてください。${CD.defaults?.gnudb ? '' : '（設定で GnuDB をオンにすると、見つかることがあります）'}</span>`) : '';
   c.innerHTML = `<div class="cd-view">
     <div class="row">ドライブ ${driveSel}<span class="muted">${audio.length}曲 · ${fmt(total)}${d.toc.tracks.length > audio.length ? ' · データトラックあり' : ''}</span>
-      <span class="sp" style="flex:1"></span><button id="cdLookup" class="ghost"${CD.busy ? ' disabled' : ''}>MusicBrainz で調べ直す</button><button id="cdEject" class="ghost">取り出す</button></div>
-    <div class="row">${status}${cand}</div>
-    <div class="row cd-search"><input id="cdQ" placeholder="名前で探す（アルバム名・アーティスト）" value="${esc(CD.q ?? [CD.meta?.album, CD.meta?.albumartist].filter(Boolean).join(' '))}"><button id="cdSearch" class="ghost"${CD.busy ? ' disabled' : ''}>iTunes・MusicBrainz で探す</button></div>
+      <span class="sp" style="flex:1"></span><button id="cdEject" class="ghost" title="CD を取り出す">⏏ 取り出す</button></div>
+    <div class="cd-lookup">
+      <div class="cd-lk-head"><b>曲名を調べる</b>${status}</div>
+      ${cand ? `<div class="row cd-lk-cand"><span class="muted">候補</span>${cand}</div>` : ''}
+      <div class="cd-lk-ways">
+        <div class="cd-lk-way">
+          <button id="cdLookup"${CD.busy ? ' disabled' : ''}>CD の目次で調べ直す</button>
+          <small class="muted">MusicBrainz${CD.defaults?.gnudb ? '・GnuDB' : ''}（入れた CD そのものを探す）</small>
+        </div>
+        <div class="cd-lk-or muted">または</div>
+        <div class="cd-lk-way grow">
+          <div class="cd-lk-q"><input id="cdQ" placeholder="アルバム名・アーティスト" value="${esc(CD.q ?? [CD.meta?.album, CD.meta?.albumartist].filter(Boolean).join(' '))}"><button id="cdSearch"${CD.busy ? ' disabled' : ''}>名前で探す</button></div>
+          <small class="muted">iTunes・MusicBrainz から、曲数が同じアルバムを探す</small>
+        </div>
+      </div>
+    </div>
     ${owned.album.length ? `<div class="cd-owned">このアルバムは<b>もうライブラリにあります</b>（${owned.album.length}曲${owned.formats ? '・' + esc(owned.formats) : ''}）。ある曲には「ライブラリにあり」と出します。<button class="ghost small" id="cdOpenAlbum">アルバムを開く</button></div>` : ''}
     <div class="cd-head">
       <div class="cd-art">${m.thumb ? `<img src="${esc(m.thumb)}" alt="" referrerpolicy="no-referrer">` : '♪'}</div>
