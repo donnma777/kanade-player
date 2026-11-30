@@ -194,7 +194,7 @@
 <dialog id="settings">
   <div class="set-head">
     <h2>設定</h2>
-    <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="ops">操作</button><button data-st="ai">AI 連携</button></div>
+    <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="ops">操作</button><button data-st="ai">AI 連携<span class="cnt" id="aiTabCnt"></span></button></div>
     <button class="ghost set-close" data-close title="閉じる（Esc）">✕ 閉じる</button>
   </div>
 
@@ -231,7 +231,7 @@
   <section data-sec="ai" hidden>
     <h3>AI から操作する（MCP）</h3>
     <p class="muted">Claude などの AI から、曲を探す・タグを読む・タグの変更案を出す・再生・プレイリストを作る、ができるようになります。
-      タグは AI が直接書き換えません。AI が出した<b>変更案</b>を、下のボタン（または右上の「AI」）で差分を見て、承認したものだけ保存します。ファイルの削除・移動・整理は AI にはさせません。</p>
+      タグは AI が直接書き換えません。AI が出した<b>変更案</b>を、下のボタンで差分を見て、承認したものだけ保存します。ファイルの削除・移動・整理は AI にはさせません。</p>
     <div class="row" style="margin:6px 0 0"><button id="btnAiOpen">AI からの変更案を見る<span class="badge" id="aiCount2"></span></button></div>
     <div id="mcpRows" class="mcp-rows"></div>
     <p class="muted" style="font-size:12px">登録したら、その AI を一度終了して開き直してください（Claude Desktop はタスクトレイのアイコンを右クリック →「終了」）。

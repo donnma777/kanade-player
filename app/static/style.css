@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   --bg: #121318;
   --bg2: #191b22;
   --bg3: #22252e;
@@ -805,8 +805,8 @@ dialog code { background: var(--bg); border: 1px solid var(--line); border-radiu
 /* 右端のレール：区切り（A・B・C…）へ飛ぶ。出ているあいだはスクロールバーを隠す */
 .content-wrap { flex: 1; min-height: 0; display: flex; position: relative; }
 .content-wrap > .content { flex: 1; }
-.content.has-rail { scrollbar-width: none; }
-.content.has-rail::-webkit-scrollbar { display: none; }
+/* スクロールバーはどの画面でも細く出す（ユーザーと決めた） */
+* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .rail { flex: none; width: 34px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1px; padding: 6px 0; overflow: hidden; user-select: none; }
 .rail button { all: unset; cursor: pointer; font-size: 11px; line-height: 1.25; padding: 1px 4px; border-radius: 6px; color: var(--muted); max-width: 30px; overflow: hidden; text-overflow: clip; white-space: nowrap; text-align: center; }
 .rail button:hover { color: var(--text); background: var(--bg3); }

@@ -2352,9 +2352,10 @@ async function loadAiProposals() {
   try { S.aiProps = (await api('/api/ai/proposals')).proposals; } catch { return; }
   const pending = S.aiProps.filter(p => p.status === 'pending');
   // 右上の「AI」：変更案が1つでもあるか、AI につないでいるときは出す（つないだのに入口が見つからない、とならないように）
-  $('#btnAi').hidden = !pending.length && !S.aiProps.length && !S.aiLinked && !$('#aiDlg').open;
+  $('#btnAi').hidden = true;   // 入口は設定の「AI 連携」（ユーザーと決めた）。届いたときはお知らせ
   $('#aiCount').textContent = pending.length ? sum(pending, p => p.changes.length) : '';
   $('#aiCount2').textContent = $('#aiCount').textContent;
+  $('#aiTabCnt').textContent = $('#aiCount').textContent;
   if ($('#aiDlg').open) renderAiList();
 }
 function renderAiList() {
@@ -2376,12 +2377,6 @@ function renderAiList() {
 }
 $('#btnAi').onclick = async () => { $('#aiDlg').showModal(); await loadAiProposals(); renderAiList(); };
 $('#btnAiOpen').onclick = () => { $('#settings').close(); $('#btnAi').onclick(); };
-// AI につないでいるか（Claude Desktop・Claude Code の登録、HTTP の入口）。つないでいれば右上の「AI」をいつも出す
-S.aiLinked = false;
-Promise.all([api('/api/mcp/status').catch(() => null), api('/api/mcp/http').catch(() => null)]).then(([m, h]) => {
-  S.aiLinked = !!(m?.desktop?.registered || m?.code?.registered || h?.on);
-  if (S.aiLinked) $('#btnAi').hidden = false;
-});
 $('#aiClose').onclick = () => { $('#aiDlg').close(); loadAiProposals(); };
 $('#aiShowDone').onchange = renderAiList;
 $('#aiList').onchange = e => {
@@ -2980,7 +2975,7 @@ function remoteCmd(cmd, arg) {
   es.addEventListener('proposal', e => {
     let d = {};
     try { d = JSON.parse(e.data); } catch { /* なし */ }
-    toast(`AI からタグの変更案が届きました（${d.count}曲）。右上の「AI」から確かめてください`);
+    toast(`AI からタグの変更案が届きました（${d.count}曲）。右上の ⚙（設定）→「AI 連携」の「AI からの変更案を見る」で確かめてください`);
     loadAiProposals();
   });
   es.addEventListener('dragend', () => endDrag());   // Windows のドラッグが終わった
