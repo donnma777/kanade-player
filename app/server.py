@@ -1424,11 +1424,14 @@ class Handler(BaseHTTPRequestHandler):
                 r = ripper.lookup(toc)
             except Exception as e:
                 errors.append(f'MusicBrainz：{e}')
-            # MusicBrainz に（ID で）なければ GnuDB も（設定でオンにして連絡先を入れたときだけ）
-            if lib.get_setting('cd_gnudb', False) and not any(c.get('by') == 'id' for c in r['candidates']):
+            # GnuDB も（設定でオンにして連絡先を入れたときだけ）。MusicBrainz で目次がぴったり合ったもの（by='id'）を先頭のまま、その次に並べる
+            # （CD を入れたら自動で取り込むときは先頭を使うので、MusicBrainz で当たればそちら）
+            if lib.get_setting('cd_gnudb', False):
                 import cdinfo
                 try:
-                    r['candidates'] = cdinfo.gnudb_lookup(toc, lib.get_setting('cd_gnudb_email', '')) + r['candidates']
+                    g = cdinfo.gnudb_lookup(toc, lib.get_setting('cd_gnudb_email', ''))
+                    ids = [c for c in r['candidates'] if c.get('by') == 'id']
+                    r['candidates'] = ids + g + [c for c in r['candidates'] if c.get('by') != 'id']
                 except Exception as e:
                     errors.append(f'GnuDB：{e}')
             if errors and not r['candidates']:

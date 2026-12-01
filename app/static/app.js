@@ -7252,7 +7252,7 @@ async function renderCdDefaults() {
     <label class="check"><input type="checkbox" id="cdDefVerify"${r.verify ? ' checked' : ''}> 2 回読んで確かめる（時間は倍。傷のある CD のときに）</label>
     <label class="check"><input type="checkbox" id="cdDefEject"${r.eject_after ? ' checked' : ''}> 取り込みが終わったら CD を取り出す</label>
     <div class="gnudb-box">
-      <label class="check"><input type="checkbox" id="cdDefGnudb"${r.gnudb ? ' checked' : ''}${r.gnudb_email ? '' : ' disabled'}> MusicBrainz で見つからないとき、<b>GnuDB</b>（無料の CD データベース。日本の CD も多い）でも調べる</label>
+      <label class="check"><input type="checkbox" id="cdDefGnudb"${r.gnudb ? ' checked' : ''}${r.gnudb_email ? '' : ' disabled'}> <b>GnuDB</b>（無料の CD データベース。日本の CD も多い）でも調べて、MusicBrainz の結果と並べる</label>
       <label class="field">連絡先のメールアドレス（GnuDB の決まりで、問い合わせのたびに GnuDB へ送られます）<input id="cdDefEmail" type="email" value="${esc(r.gnudb_email || '')}" placeholder="you@example.com"></label>
       <p class="muted">GnuDB は、使うアプリに連絡がつくよう、問い合わせにメールアドレスを付けることを求めています。送るのは、この CD の目次とアドレスだけです。入れたくなければ、オフのままで「名前で探す」を使ってください。</p>
     </div>
