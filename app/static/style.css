@@ -1098,3 +1098,6 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 #devNav .dev-busy { color: var(--accent, #3b82f6); font-weight: 600; }
 .job-q { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; font-size: 12px; }
 .job-q .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* MV のカードの、機械に入っている印 */
+.vthumb .vdev { position: absolute; right: 6px; top: 6px; z-index: 2; }

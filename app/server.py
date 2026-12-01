@@ -954,14 +954,14 @@ class Handler(BaseHTTPRequestHandler):
         if op == 'remove':
             if busy_here or any(q['dev'] == dev_id for q in jobs.queue):
                 raise ApiError(409, 'この機械への転送が終わってからにしてください')
-            return self._json(devices.remove(c, dev, body.get('ids') or [], body.get('rels') or []))
+            return self._json(devices.remove(c, dev, body.get('ids') or [], body.get('rels') or [], body.get('vids') or []))
         if lib.status['scanning']:
             raise ApiError(409, '読み込みが終わってからにしてください')
-        body = {k: body.get(k) for k in ('ids', 'playlists', 'only_add')}
+        body = {k: body.get(k) for k in ('ids', 'playlists', 'only_add', 'vids')}
         if op == 'plan':
             p = self._device_plan(dev, c, body)
             return self._json({**{k: v for k, v in p.items() if k not in ('copy', 'planned') and not k.startswith('_')},
-                               'copy_count': len(p['copy']), 'convert_count': sum(1 for i in p['copy'] if i['conv']),
+                               'copy_count': len(p['copy']) - p['video_count'], 'convert_count': sum(1 for i in p['copy'] if i['conv']),
                                'copy_sample': [i['rel'] for i in p['copy'][:30]], 'm3u': [m['name'] for m in p['m3u']],
                                'busy': jobs.state['running'], 'queue_len': len(jobs.queue)})
         label = f"{dev['label'] or dev['letter'] + ':'} へ転送"
@@ -982,7 +982,8 @@ class Handler(BaseHTTPRequestHandler):
         import devices
         ids = [int(i) for i in body.get('ids') or []]
         try:
-            return devices.plan(lib, dev, c, ids, body.get('playlists') or [], allow_delete=not body.get('only_add'))
+            return devices.plan(lib, dev, c, ids, body.get('playlists') or [], allow_delete=not body.get('only_add'),
+                                vids=[str(v) for v in body.get('vids') or []])
         except ValueError as e:
             raise ApiError(400, str(e))
 

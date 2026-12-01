@@ -21,8 +21,9 @@ import organize
 import tags
 
 MANIFEST = '.kanade-sync.json'
+MV_DIR = 'MV'   # ミュージックビデオは入れ先の中の MV\アーティスト\名前.mp4 に（形式はそのまま）
 DEFAULT = {'name': '', 'dest': 'Music', 'fmt': 'keep', 'kbps': 320, 'preset': 'artist_album', 'sync_delete': True,
-           'playlists_m3u': True, 'select': {'all': False, 'playlists': [], 'artists': [], 'albums': []}}
+           'playlists_m3u': True, 'mv': 'none', 'select': {'all': False, 'playlists': [], 'artists': [], 'albums': []}}
 FORMATS = {'keep': None, 'mp3_320': ('mp3', 320), 'mp3_256': ('mp3', 256), 'mp3_192': ('mp3', 192), 'opus_160': ('opus', 160)}
 NO_DECODE = {'.m4a', '.mp4', '.aac', '.alac'}   # Kanade だけでは読み解けないので、変換せずにそのまま送る
 
@@ -134,11 +135,13 @@ def conf(lib, dev_id):
 def save_conf(lib, dev_id, body):
     allc = lib.get_setting('devices') or {}
     c = conf(lib, dev_id)
-    for k in ('name', 'dest', 'fmt', 'preset', 'sync_delete', 'playlists_m3u', 'select'):
+    for k in ('name', 'dest', 'fmt', 'preset', 'sync_delete', 'playlists_m3u', 'select', 'mv'):
         if k in body:
             c[k] = body[k]
     if c['fmt'] not in FORMATS:
         c['fmt'] = 'keep'
+    if c.get('mv') not in ('none', 'linked', 'all'):
+        c['mv'] = 'none'
     if c['preset'] not in organize.PRESETS:
         c['preset'] = 'artist_album'
     d = str(c['dest'] or '').strip().strip('\\/')
@@ -251,16 +254,19 @@ def _read_manifest(store):
         m = json.loads(store.read_text(MANIFEST) or '{}')
     except ValueError:
         m = {}
-    return {'files': list(m.get('files') or []), 'ids': dict(m.get('ids') or {}), 'covers': list(m.get('covers') or [])}
+    return {'files': list(m.get('files') or []), 'ids': dict(m.get('ids') or {}), 'covers': list(m.get('covers') or []),
+            'vids': dict(m.get('vids') or {})}
 
 
 def _manifest(store, key='files'):
     return set(_read_manifest(store)[key])
 
 
-def _write_manifest(store, files, ids, covers):
+def _write_manifest(store, files, ids, covers, vids=None):
     files = sorted({r for r in files if store.stat(r) is not None})
+    vids = vids or {}
     store.write_text(MANIFEST, json.dumps({'by': 'Kanade', 'files': files, 'ids': {r: ids[r] for r in files if r in ids},
+                                           'vids': {r: vids[r] for r in files if r in vids},
                                            'covers': sorted(c for c in covers if store.stat(c) is not None)}, ensure_ascii=False))
 
 
@@ -289,7 +295,17 @@ def _delete(dest_root, rels, covers, errors):
     return removed
 
 
-def plan(lib, dev, c, ids, playlists=(), allow_delete=True):
+def _video_rel(v, lib):
+    """MV の入れ先：MV\\アーティスト\\曲名.拡張子（タグ → 結び付いた曲 → ファイル名の順で）"""
+    tg = v.get('tags') or {}
+    t = lib.get(int(v['track_id'])) if v.get('track_id') else None
+    artist = tg.get('artist') or (t or {}).get('album_artist') or (t or {}).get('artist') or '不明なアーティスト'
+    title = tg.get('title') or (t or {}).get('title') or v['name']
+    ext = os.path.splitext(v['path'])[1].lower()
+    return os.path.join(MV_DIR, organize.clean_part(artist, 80), organize.clean_part(title, 120)), ext
+
+
+def plan(lib, dev, c, ids, playlists=(), allow_delete=True, vids=()):
     """dev：list_drives の 1 つ。ids：送る曲。playlists：[{name, ids}]（M3U に書く）。
     返す：{'copy': [...], 'same': n, 'delete': [相対パス], 'bytes': 足す大きさ（変換は見積もり）, 'free', 'dest_root', 'm3u': [...], 'errors'}"""
     store = store_for(dev, c)
@@ -334,6 +350,38 @@ def plan(lib, dev, c, ids, playlists=(), allow_delete=True):
             errors.append(f"{t.get('file')}：ファイルが見つかりません")
         except Exception as e:
             errors.append(f"{t.get('file')}：{e}")
+    # ミュージックビデオ（変換しない。そのまま）
+    planned_vids = {}
+    if vids:
+        import videos as vmod
+        vmap = {v['id']: v for v in vmod.apply_links(vmod.find(lib), lib.get_setting('video_links') or {})}
+        for vid in dict.fromkeys(vids):
+            v = vmap.get(str(vid))
+            if not v:
+                continue
+            try:
+                base, ext = _video_rel(v, lib)
+                rel, n = base, 2
+                while os.path.normcase(rel + ext) in taken:
+                    rel = f'{base} ({n})'
+                    n += 1
+                rel += ext
+                taken.add(os.path.normcase(rel))
+                if store.local and len(store.path(rel)) > organize.MAX_PATH:
+                    raise ValueError('場所の文字数が長すぎます')
+                size = os.path.getsize(v['path'])
+                planned[os.path.normcase(rel)] = rel
+                planned_vids[rel] = v['id']
+                if store.stat(rel) == size:
+                    same += 1
+                    continue
+                items.append({'id': None, 'vid': v['id'], 'from': v['path'], 'rel': rel, 'size': size, 'conv': False, 'fmt': None,
+                              'seconds': 0, 'folder_cover': None})
+                need += size
+            except FileNotFoundError:
+                errors.append(f"{v['name']}：ファイルが見つかりません")
+            except Exception as e:
+                errors.append(f"{v['name']}：{e}")
     # 同期：前に Kanade が入れて、今回は入れないもの
     delete = []
     if allow_delete and c['sync_delete']:
@@ -362,7 +410,8 @@ def plan(lib, dev, c, ids, playlists=(), allow_delete=True):
                 name = organize.clean_part(p.get('name') or 'プレイリスト', 80) + '.m3u8'
                 m3u.append({'name': name, 'lines': [(int(t.get('duration') or 0), f"{t.get('artist') or ''} - {t.get('title') or ''}", r) for t, r in lines]})
     return {'copy': items, 'same': same, 'delete': delete, 'bytes': need, 'free': store.free(), 'dest_root': store.label,
-            'm3u': m3u, 'errors': errors, 'planned': sorted(planned.values()), 'planned_ids': planned_ids, '_store': store}
+            'm3u': m3u, 'errors': errors, 'planned': sorted(planned.values()), 'planned_ids': planned_ids,
+            'planned_vids': planned_vids, 'video_count': sum(1 for i in items if i.get('vid')), '_store': store}
 
 
 def run(job, p):
@@ -433,8 +482,9 @@ def run(job, p):
     gone = {os.path.normcase(r) for r in removed}
     files = [r for r in old['files'] if os.path.normcase(r) not in gone] + list(p['planned'])
     ids = {**old['ids'], **p['planned_ids']}
+    vids = {**old['vids'], **p.get('planned_vids', {})}
     try:
-        _write_manifest(store, files, ids, covers)
+        _write_manifest(store, files, ids, covers, vids)
     except Exception as e:
         job['errors'].append(f'{MANIFEST}：{e}')
     return {'copied': len(p['copy']), 'removed': len(removed), 'dest': store.label}
@@ -447,23 +497,26 @@ def contents(c, dev):
     """機械の中身：Kanade が入れた曲（ライブラリの曲の番号つき）と、ほかの音楽ファイル（入れ先の中）"""
     store = store_for(dev, c)
     m = _read_manifest(store)
-    tracks = [{'rel': r, 'id': m['ids'].get(r)} for r in m['files'] if store.stat(r) is not None]
+    here = [r for r in m['files'] if store.stat(r) is not None]
+    tracks = [{'rel': r, 'id': m['ids'].get(r)} for r in here if r not in m['vids']]
+    vids = [{'rel': r, 'vid': m['vids'][r]} for r in here if r in m['vids']]
     mine = {os.path.normcase(r) for r in m['files']}
     others = [r for r in store.list_files() if os.path.splitext(r)[1].lower() in AUDIO_EXTS and os.path.normcase(r) not in mine][:5000]
-    return {'dest_root': store.label, 'tracks': tracks, 'others': sorted(others)}
+    return {'dest_root': store.label, 'tracks': tracks, 'videos': vids, 'others': sorted(others)}
 
 
-def remove(c, dev, ids=(), rels=()):
+def remove(c, dev, ids=(), rels=(), vids=()):
     """機械から消す（Kanade が入れた曲だけ）。ids：ライブラリの曲の番号、rels：相対パス"""
     store = store_for(dev, c)
     m = _read_manifest(store)
     want = {int(i) for i in ids}
+    wantv = {str(v) for v in vids}
     rk = {os.path.normcase(r) for r in rels}
-    targets = [r for r in m['files'] if m['ids'].get(r) in want or os.path.normcase(r) in rk]
+    targets = [r for r in m['files'] if m['ids'].get(r) in want or m['vids'].get(r) in wantv or os.path.normcase(r) in rk]
     errors = []
     covers = set(m['covers'])
     removed = store.delete(targets, covers, errors)
     gone = {os.path.normcase(r) for r in removed}
-    _write_manifest(store, [r for r in m['files'] if os.path.normcase(r) not in gone], m['ids'], covers)
+    _write_manifest(store, [r for r in m['files'] if os.path.normcase(r) not in gone], m['ids'], covers, m['vids'])
     return {'removed': len(removed), 'errors': errors}
 

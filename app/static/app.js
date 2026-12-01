@@ -6181,6 +6181,7 @@ async function refreshOnDev() {
   for (const d of DEV.list) {
     const ct = await loadDevContents(d, true);
     for (const x of ct.tracks) if (x.id != null) { if (!m.has(x.id)) m.set(x.id, []); m.get(x.id).push(d.id); }
+    for (const x of ct.videos || []) { const k = 'v:' + x.vid; if (!m.has(k)) m.set(k, []); m.get(k).push(d.id); }
   }
   DEV.onDev = m;
   // 曲の一覧の「💾」列：機械をつないでいるあいだだけ出す（自分で出し入れしたら、そのまま）
@@ -6189,18 +6190,18 @@ async function refreshOnDev() {
     if (DEV.list.length && !shownCols.includes('dev')) { localStorage.setItem('mp.cols.devAuto', '1'); saveCols([...shownCols.slice(0, (shownCols.indexOf('title') + 1) || 1), 'dev', ...shownCols.slice((shownCols.indexOf('title') + 1) || 1)]); return; }
     if (!DEV.list.length && shownCols.includes('dev') && auto === '1') { saveCols(shownCols.filter(k => k !== 'dev')); return; }
   }
-  if (['songs', 'albums', 'album', 'group', 'folder', 'playlist', 'recent', 'top'].includes(S.view)) render();
+  if (['songs', 'albums', 'album', 'group', 'folder', 'playlist', 'recent', 'top', 'videos'].includes(S.view)) render();
 }
 
 // ---------- 機械の画面：曲・アルバム・アーティスト（機械の中身）と転送設定 ----------
-const DEV_TABS = [['songs', '曲'], ['albums', 'アルバム'], ['artists', 'アーティスト'], ['settings', '転送設定']];
+const DEV_TABS = [['songs', '曲'], ['albums', 'アルバム'], ['artists', 'アーティスト'], ['mv', 'MV'], ['settings', '転送設定']];
 DEV.tab = localStorage.getItem('mp.devTab') || 'albums';
 DEV.contents = {};   // 機械の番号 → { tracks, others, at }
 function devHeadHtml(d) {
   const used = d.total - d.free;
   const ct = DEV.contents[d.id];
   return `<div class="dev-head"><span class="dev-ic">${devIcon(d)}</span><div><b>${devChip(d)} ${esc(devName(d))}</b>
-      <div class="muted">${esc(d.fs)} · ${fmtSize(d.total)} 中 ${fmtSize(used)} 使用 · 空き ${fmtSize(d.free)}${ct ? ` · Kanade が入れた曲 ${ct.tracks.length}曲` : ''}</div>
+      <div class="muted">${esc(d.fs)} · ${fmtSize(d.total)} 中 ${fmtSize(used)} 使用 · 空き ${fmtSize(d.free)}${ct ? ` · Kanade が入れた曲 ${ct.tracks.length}曲${ct.videos?.length ? `・MV ${ct.videos.length}本` : ''}` : ''}</div>
       <div class="dev-bar"><i style="width:${Math.round(used / d.total * 100)}%"></i></div></div><span class="sp"></span>
       <button id="devSync" class="primary" title="「転送設定」で選んだものに、機械の中身をそろえる">⟳ 同期</button>
       ${d.letter ? '<button id="devEject" class="ghost">⏏ 取り出す</button>' : ''}</div>
@@ -6251,6 +6252,8 @@ function showDevice(c) {
   const box = c.firstElementChild;
   bindDevHead(box, d);
   box.querySelector('[data-devf]')?.addEventListener('click', () => { DEV.filter = null; render(); });
+  const dvids = (ct.videos || []).map(x => S.videos.find(v => v.id === x.vid)).filter(Boolean);
+  if (DEV.tab === 'mv') { showDevVideos(box, d, dvids, (ct.videos || []).length - dvids.length); $('#viewTitle').textContent = 'デバイス'; return; }
   if (!ct.tracks.length) {
     box.insertAdjacentHTML('beforeend', `<div class="empty-msg">Kanade が入れた曲はまだありません。<br>ミュージックから曲やアルバムを、左の「${esc(devName(d))}」へドラッグするか、右クリックの「デバイスへ送る」で送れます。<br>「転送設定」で入れるものを選んで「⟳ 同期」でも入れられます。</div>`);
     return;
@@ -6263,36 +6266,57 @@ function showDevice(c) {
   }
   $('#viewTitle').textContent = 'デバイス';   // 一覧の部品が見出しを変えるので戻す
 }
+// 機械に入っている MV（押すと再生、右クリックで「この機械から消す」）
+function showDevVideos(box, d, list, lost) {
+  if (!list.length) {
+    box.insertAdjacentHTML('beforeend', `<div class="empty-msg">Kanade が入れた MV はまだありません。<br>MV の画面で右クリックの「デバイスへ送る」か、「転送設定」の「ミュージックビデオ」で入れられます。${lost ? `<br><span class="muted">ライブラリにない MV ${lost}本</span>` : ''}</div>`);
+    return;
+  }
+  box.insertAdjacentHTML('beforeend', `${lost ? `<p class="muted org-pad">ライブラリにない MV ${lost}本</p>` : ''}<div class="vgrid">${list.map((v, i) => `<div class="vcard" data-v="${v.id}" data-i="${i}" title="${esc(v.path)}">
+    <div class="vthumb">${v.tags?.has_cover ? `<img src="/video-cover/${v.id}?m=${v.mtime}" alt="">` : `<video muted preload="metadata" src="/video/${v.id}#t=20"></video>`}<span class="vplay">▶</span></div>
+    <div class="vmeta"><div class="name">${esc(vLabel(v))}</div><div class="sub">${esc(vArtist(v) || '')}<span class="vsize">${fmtSize(v.size)}</span></div></div></div>`).join('')}</div>`);
+  const g = box.querySelector('.vgrid');
+  g.onclick = e => { const c = e.target.closest('.vcard'); if (c) playQueue(list.map(v => 'v:' + v.id), +c.dataset.i); };
+  g.oncontextmenu = e => {
+    const c = e.target.closest('.vcard'); if (!c) return;
+    e.preventDefault();
+    showMenu(e.clientX, e.clientY, [{ label: '再生', fn: () => openVideo(c.dataset.v) }, { label: 'この機械から消す', fn: () => devRemove(['v:' + c.dataset.v]) }]);
+  };
+}
 // 「⟳ 同期」：転送設定で選んだものに、機械をそろえる（確かめてから）
 async function devSync(d) {
   const cf = d.conf;
   const ids = devIds(cf);
   if (!ids.length && !(cf.select?.all)) { toast('「転送設定」で、入れるものを選んでください'); DEV.tab = 'settings'; render(); return; }
-  const body = { conf: cf, ids, playlists: cf.playlists_m3u ? devPlaylists(cf) : [] };
+  const body = { conf: cf, ids, vids: devVids(cf, ids), playlists: cf.playlists_m3u ? devPlaylists(cf) : [] };
   try {
     const p = await api(`/api/devices/${d.id}/plan`, body);
-    if (!(p.copy_count || p.delete.length || p.m3u.length)) { toast('もうそろっています（足すものも消すものもありません）'); return; }
+    if (!(p.copy_count || p.video_count || p.delete.length || p.m3u.length)) { toast('もうそろっています（足すものも消すものもありません）'); return; }
     if (p.bytes > p.free) { toast(`空きが足りません（要る ${fmtSize(p.bytes)}・空き ${fmtSize(p.free)}）`, true); return; }
-    if (!(await ask(`${devName(d)}を同期します。\n足す ${p.copy_count}曲（約 ${fmtSize(p.bytes)}）・もう入っている ${p.same}曲・消す ${p.delete.length}曲（Kanade が入れた曲だけ）${p.busy ? '\n（いまほかのコピーが動いているので、順番待ちに入れて、終わったら続けて送ります）' : ''}`, '同期する'))) return;
+    if (!(await ask(`${devName(d)}を同期します。\n足す ${p.copy_count}曲${p.video_count ? `・MV ${p.video_count}本` : ''}（約 ${fmtSize(p.bytes)}）・もう入っている ${p.same}曲・消す ${p.delete.length}曲（Kanade が入れた曲だけ）${p.busy ? '\n（いまほかのコピーが動いているので、順番待ちに入れて、終わったら続けて送ります）' : ''}`, '同期する'))) return;
     devStarted(d, await api(`/api/devices/${d.id}/run`, body));
   } catch (e) { toast(e.message, true); }
 }
 // 曲を機械へ送る（足すだけ。ドラッグ・右クリックから）
-async function devSend(d, ids) {
-  ids = ids.filter(id => S.byId.has(id) && !S.byId.get(id).isVideo);
-  if (!d || !ids.length) return;
-  if (!(await ask(`${ids.length}曲を「${devName(d)}」へ送りますか？（形式・名前の付け方は、この機械の転送設定のとおり。もう入っている曲は飛ばします）`, '送る'))) return;
-  try { devStarted(d, await api(`/api/devices/${d.id}/run`, { ids, only_add: true })); }
+const splitVids = ids => ({ ids: ids.filter(id => S.byId.has(id) && !S.byId.get(id).isVideo),
+  vids: ids.filter(id => typeof id === 'string' && id.startsWith('v:')).map(id => id.slice(2)) });
+const countText = (n, v) => [n ? `${n}曲` : '', v ? `MV ${v}本` : ''].filter(Boolean).join('と');
+async function devSend(d, all) {
+  const { ids, vids } = splitVids(all);
+  if (!d || !(ids.length || vids.length)) return;
+  if (!(await ask(`${countText(ids.length, vids.length)}を「${devName(d)}」へ送りますか？（形式・名前の付け方は、この機械の転送設定のとおり。MV はそのまま。もう入っているものは飛ばします）`, '送る'))) return;
+  try { devStarted(d, await api(`/api/devices/${d.id}/run`, { ids, vids, only_add: true })); }
   catch (er) { toast(er.message, true); }
 }
 // この機械から消す（Kanade が入れた曲だけ。機械の画面の右クリック）
-async function devRemove(ids) {
+async function devRemove(all) {
   const d = DEV.list.find(x => x.id === S.arg);
-  if (!d || !ids.length) return;
-  if (!(await ask(`${ids.length}曲を「${devName(d)}」から消しますか？（ライブラリの曲はそのまま）`, '消す'))) return;
+  const { ids, vids } = splitVids(all);
+  if (!d || !(ids.length || vids.length)) return;
+  if (!(await ask(`${countText(ids.length, vids.length)}を「${devName(d)}」から消しますか？（ライブラリのファイルはそのまま）`, '消す'))) return;
   try {
-    const r = await api(`/api/devices/${d.id}/remove`, { ids });
-    toast(`${r.removed}曲を消しました` + (r.errors.length ? '\n' + r.errors.slice(0, 3).join('\n') : ''), !!r.errors.length);
+    const r = await api(`/api/devices/${d.id}/remove`, { ids, vids });
+    toast(`${r.removed}件を消しました` + (r.errors.length ? '\n' + r.errors.slice(0, 3).join('\n') : ''), !!r.errors.length);
     await loadDevContents(d, true); await pollDevices(); await refreshOnDev(); render();
   } catch (e) { toast(e.message, true); }
 }
@@ -6307,6 +6331,12 @@ function devIds(c) {
   if (ar.size || al.size) for (const t of songs) if (ar.has(aArtist(t)) || al.has(albumKey(t))) out.add(t.id);
   return [...out].filter(id => S.byId.has(id));
 }
+// 入れる MV：none（入れない）／linked（入れる曲の MV）／all（全部）
+function devVids(c, ids) {
+  if (c.mv === 'all') return S.videos.map(v => v.id);
+  if (c.mv === 'linked') { const on = new Set(ids); return S.videos.filter(v => v.track_id && on.has(v.track_id)).map(v => v.id); }
+  return [];
+}
 const devPlaylists = c => (c.select?.all ? S.pls : S.pls.filter(p => (c.select?.playlists || []).includes(p.id))).map(p => ({ name: p.name, ids: plIds(p) }));
 let devSaveT;
 function devSave(d) {
@@ -6316,7 +6346,9 @@ function devSave(d) {
 function showDeviceSettings(c, d) {
   const cf = d.conf, sel = cf.select;
   const ids = devIds(cf);
+  const vids = devVids(cf, ids);
   const bytes = ids.reduce((n, id) => n + (S.byId.get(id)?.size || 0), 0);
+  const vbytes = vids.reduce((n, id) => n + (S.videos.find(v => v.id === id)?.size || 0), 0);
   const songs = S.tracks.filter(t => !t.isVideo);
   // チェックの一覧（多いときは絞り込みと、はじめの 300 件）
   const pick = (kind, label, items) => {
@@ -6342,7 +6374,8 @@ function showDeviceSettings(c, d) {
       ${pick('playlists', 'プレイリスト', S.pls.map(p => ({ key: p.id, label: p.name, sub: `${plIds(p).length}曲${p.rule ? '・自動' : ''}` })))}
       ${pick('artists', 'アーティスト', [...arts].map(([n, k]) => ({ key: n, label: n, sub: `${k}曲` })))}
       ${pick('albums', 'アルバム', [...albs.values()].map(e => ({ key: e.key, label: e.label, sub: `${e.n}曲` })))}`}
-    <p class="dev-sum">入れる曲：<b>${ids.length}曲</b>（元の大きさで ${fmtSize(bytes)}）</p>
+    <div class="dev-form"><label>ミュージックビデオ<select id="devMv">${[['none', '入れない'], ['linked', '入れる曲の MV だけ'], ['all', '全部の MV']].map(([k, l]) => `<option value="${k}" ${k === (cf.mv || 'none') ? 'selected' : ''}>${l}</option>`).join('')}</select><small class="muted">形式は変えずにそのまま。入れ先の中の「MV」フォルダに入れます</small></label></div>
+    <p class="dev-sum">入れる曲：<b>${ids.length}曲</b>（元の大きさで ${fmtSize(bytes)}）${vids.length ? `・MV：<b>${vids.length}本</b>（${fmtSize(vbytes)}）` : ''}</p>
     <h3>送り方</h3>
     <div class="dev-form">
       <label>入れ先のフォルダ<input id="devDest" value="${esc(cf.dest)}" placeholder="Music"><small class="muted">${esc(d.root)}${esc(cf.dest)}</small></label>
@@ -6374,6 +6407,7 @@ function showDeviceSettings(c, d) {
     if (e.target.id === 'devPreset') set('preset', e.target.value);
     if (e.target.id === 'devSync') set('sync_delete', e.target.checked);
     if (e.target.id === 'devM3u') set('playlists_m3u', e.target.checked);
+    if (e.target.id === 'devMv') { set('mv', e.target.value); render(); }
   };
   $('#devDest').oninput = e => set('dest', e.target.value.trim());
   bindDevHead(c, d);
@@ -6381,18 +6415,19 @@ function showDeviceSettings(c, d) {
     const box = $('#devPlan');
     box.innerHTML = '<p class="muted">調べています…</p>';
     try {
-      const body = { conf: cf, ids: devIds(cf), playlists: cf.playlists_m3u ? devPlaylists(cf) : [] };
+      const sids = devIds(cf);
+      const body = { conf: cf, ids: sids, vids: devVids(cf, sids), playlists: cf.playlists_m3u ? devPlaylists(cf) : [] };
       const p = await api(`/api/devices/${d.id}/plan`, body);
       const short = p.bytes > p.free;
       box.innerHTML = `<div class="dev-plan">
-        <div class="dev-plan-n"><div><b>${p.copy_count}</b><span>曲を足す</span></div><div><b>${p.same}</b><span>曲はもう入っている</span></div><div><b>${p.delete.length}</b><span>曲を消す</span></div></div>
+        <div class="dev-plan-n"><div><b>${p.copy_count}</b><span>曲を足す</span></div>${p.video_count ? `<div><b>${p.video_count}</b><span>本の MV を足す</span></div>` : ''}<div><b>${p.same}</b><span>曲はもう入っている</span></div><div><b>${p.delete.length}</b><span>曲を消す</span></div></div>
         <p>${p.convert_count ? `そのうち ${p.convert_count}曲は形式を変えて送ります。` : ''}足す大きさ 約 ${fmtSize(p.bytes)}（空き ${fmtSize(p.free)}）${short ? ' <b class="err-text">空きが足りません</b>' : ''}</p>
         ${p.m3u.length ? `<p class="muted">プレイリスト：${p.m3u.map(esc).join('・')}</p>` : ''}
         ${p.delete.length ? `<details><summary>消すもの（${p.delete.length}曲）</summary><ul class="dev-del">${p.delete.slice(0, 100).map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
         ${p.copy_sample.length ? `<details><summary>足すもの（はじめの ${p.copy_sample.length}曲）</summary><ul class="dev-del">${p.copy_sample.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
         ${p.errors.length ? `<p class="err-text">${p.errors.slice(0, 5).map(esc).join('<br>')}</p>` : ''}
-        <div class="row"><button id="devRun" class="primary" ${short || !(p.copy_count || p.delete.length || p.m3u.length) ? 'disabled' : ''}>転送する</button>
-          ${!(p.copy_count || p.delete.length) ? '<span class="muted">足すものも消すものもありません</span>' : ''}</div></div>`;
+        <div class="row"><button id="devRun" class="primary" ${short || !(p.copy_count || p.video_count || p.delete.length || p.m3u.length) ? 'disabled' : ''}>転送する</button>
+          ${!(p.copy_count || p.video_count || p.delete.length) ? '<span class="muted">足すものも消すものもありません</span>' : ''}</div></div>`;
       $('#devRun').onclick = async () => {
         if (p.delete.length && !(await ask(`${devName(d)}から ${p.delete.length}曲を消します（Kanade が前に入れた曲だけ）。よろしいですか？`, '転送する'))) return;
         try { const r = await api(`/api/devices/${d.id}/run`, body); box.innerHTML = `<p class="muted">${r.queued ? `順番待ちに入れました（${r.queued}番目）。ほかのコピーが終わったら続けて送ります。` : '転送しています。'}進み具合は左下に出ます。</p>`; devStarted(d, r); }
@@ -6568,7 +6603,7 @@ function showVideos(c) {
     const thumb = v.tags?.has_cover ? `<img src="/video-cover/${v.id}?m=${v.mtime}" alt="">` : `<video muted preload="none" data-src="/video/${v.id}#t=20"></video>`;
     const isNow = t && t.id === playing;
     return `${head}<div class="vcard${isNow ? ' vplaying' : ''}" data-v="${v.id}" data-i="${i}" title="${esc(v.path)}">
-      <div class="vthumb">${thumb}<span class="vplay">▶</span>
+      <div class="vthumb">${thumb}<span class="vplay">▶</span>${devTrackMarks({ id: 'v:' + v.id }) ? `<span class="vdev">${devTrackMarks({ id: 'v:' + v.id })}</span>` : ''}
         ${isNow ? '<span class="vbadge">再生中の曲</span>' : ''}
         ${t ? `<button class="vsong" data-song="${t.id}" title="この曲を曲の一覧で表示"><img src="/thumb/${t.id}" alt="" loading="lazy"><span>${esc(tTitle(t))}</span></button>` : ''}
       </div>
@@ -6611,6 +6646,7 @@ function showVideos(c) {
       ...(v.track_id ? [{ label: '曲との結び付けを外す', fn: () => setLink(v, 0, '結び付けを外しました') }] : []),
       ...(v.manual ? [{ label: '結び付けを自動に戻す', fn: () => setLink(v, null, '自動に戻しました') }] : []),
       { sep: true },
+      ...(DEV.list.length ? [{ label: 'デバイスへ送る', sub: DEV.list.map(d => ({ label: devName(d), fn: () => devSend(d, ['v:' + v.id]) })) }, { sep: true }] : []),
       { label: v.taggable ? 'タグを編集…' : 'タグを編集（この形式は書けません）', fn: () => editVideoTags(v), disabled: !v.taggable },
       { label: 'エクスプローラーで表示', fn: () => api(`/api/reveal-video/${v.id}`, {}).catch(er => toast(er.message, true)) },
     ]);
