@@ -182,7 +182,7 @@ const GROUPERS = {
 const groupLabel = (type, v) => v || { artist: '不明なアーティスト', tartist: '不明なアーティスト', alias: '不明なアーティスト', composer: '作曲者なし', lyricist: '作詞者なし', genre: 'ジャンルなし', year: '年なし', folder: '' }[type];
 
 function hay(t) {
-  if (t._hay === undefined) t._hay = normStr([t.title, t.artist, t.albumartist, t.album, t.genre, t.year, t.file, ...withAliases(t.artist, t.albumartist, t.composer, t.lyricist).slice(4)].join(' '));
+  if (t._hay === undefined) t._hay = normStr([t.title, t.artist, t.albumartist, t.album, t.genre, t.year, t.file, ...(t.labels || []), ...withAliases(t.artist, t.albumartist, t.composer, t.lyricist).slice(4)].join(' '));
   return t._hay;
 }
 // ---------- 検索 ----------
@@ -201,6 +201,8 @@ const SEARCH_FIELDS = {
   lyricist: { names: ['lyricist', '作詞', '作詞者'], get: t => withAliases(t.lyricist) },
   // その人の曲（登録した全部の名義と、参加しているユニット・合作。アーティスト・作曲者・作詞者のどれか）
   person: { names: ['person', '名義', '人'], person: true },
+  // 自分で付けたラベル（label:作業用・label:=作業用）
+  label: { names: ['label', 'ラベル', 'tag'], get: t => t.labels || [] },
   file: { names: ['file', 'ファイル'], get: t => [t.file] },
   folder: { names: ['folder', 'フォルダ'], get: t => [dirname(t.path)] },
   format: { names: ['format', '形式'], exact: true, get: t => [t.format] },
@@ -353,6 +355,7 @@ const COLUMNS = [
   { k: 'disc', label: 'ディスク', w: '60px', num: true, val: t => numPair(t.disc, t.disctotal), sort: byNum(t => t.disc) },
   { k: 'duration', label: '時間', w: '56px', num: true, val: t => fmt(t.duration), sort: byNum(t => t.duration) },
   { k: 'rating', label: '評価', w: '86px', val: t => t.rating || 0, sort: byNum(t => t.rating) },
+  { k: 'labels', label: 'ラベル', w: 'minmax(90px, 1.5fr)', val: t => (t.labels || []).join('、'), sort: byStr(t => (t.labels || []).join(' ')) },
   { k: 'plays', label: '回数', w: '54px', num: true, val: t => t.play_count || '', sort: byNum(t => t.play_count) },
   { k: 'last_played', label: '最後に再生', w: '128px', num: true, val: t => fmtDate(t.last_played, true), sort: byNum(t => t.last_played) },
   { k: 'added', label: '追加日', w: '92px', num: true, val: t => fmtDate(t.added), sort: byNum(t => t.added) },
@@ -808,6 +811,96 @@ function renderList(container, ids, opts = {}) {
 const starsHtml = r => [1, 2, 3, 4, 5].map(i => `<i data-r="${i}" class="${i <= (r || 0) ? 'on' : ''}">★</i>`).join('');
 
 // 評価・曲ごとの再生設定（このアプリのデータベースだけに入れる）
+// ---------- ラベル（自分で自由に付ける。Kanade の中に保存。設定でファイルにも書ける） ----------
+S.labels = {};   // ラベル → 曲の数
+const labelNames = () => Object.keys(S.labels).sort((a, b) => S.labels[b] - S.labels[a] || collator.compare(a, b));
+async function editLabels(ids, { add = [], remove = [], rename = null, del = null } = {}) {
+  try {
+    const r = await api('/api/labels', rename ? { rename } : del ? { delete: del } : { ids, add, remove });
+    replaceTracks(r.tracks);
+    for (const t of r.tracks) delete t._hay;
+    S.labels = r.labels;
+    searchCache = { q: null, tests: [] };
+    drawRows();
+    if (r.errors?.length) toast(`ファイルに書けなかった曲 ${r.errors.length}曲:\n${r.errors.slice(0, 4).join('\n')}`, true);
+    return r;
+  } catch (e) { toast(e.message, true); }
+}
+async function loadLabels() {
+  try { const r = await api('/api/labels', {}); S.labels = r.labels; S.labelsToFile = r.to_file; } catch { /* 古いサーバー */ }
+}
+// 右クリックの「ラベル ▸」：全部に付いていれば ✓（押すと外す）、新しいラベル
+function labelMenu(ids) {
+  const ts = ids.map(id => S.byId.get(id)).filter(t => t && !t.isVideo);
+  if (!ts.length) return [];
+  const names = labelNames().slice(0, 25);
+  return [{ label: 'ラベル', sub: [
+    ...names.map(n => {
+      const k = ts.filter(t => (t.labels || []).includes(n)).length;
+      return { label: `${k === ts.length ? '✓ ' : k ? '－ ' : '　'}${n}`, fn: () => editLabels(ts.map(t => t.id), k === ts.length ? { remove: [n] } : { add: [n] }) };
+    }),
+    ...(names.length ? [{ sep: true }] : []),
+    { label: '新しいラベル…', fn: async () => {
+      const v = await askText(`${ts.length > 1 ? `${ts.length}曲に` : ''}付けるラベル（「;」で区切るといくつも）`, '', '付ける');
+      if (v) editLabels(ts.map(t => t.id), { add: v.split(/[;；]/).map(x => x.trim()).filter(Boolean) });
+    } },
+    ...(names.length ? [{ label: 'このラベルの曲を見る', sub: names.map(n => ({ label: n, fn: () => { S.search = `label:=${qq(n)}`; $('#search').value = S.search; navigate('songs'); } })) }] : []),
+  ] }];
+}
+// タグの編集の★の下：ラベルの札（✕で外す・一部の曲だけのものは押すと全部に）と、足す欄
+function renderTagLabels(box, ids) {
+  const ts = ids.map(id => S.byId.get(id)).filter(t => t && !t.isVideo);
+  if (!ts.length) { box.innerHTML = ''; return; }
+  const cnt = new Map();
+  for (const t of ts) for (const x of t.labels || []) cnt.set(x, (cnt.get(x) || 0) + 1);
+  const on = S.tagEdit;
+  box.innerHTML = `<span class="muted">ラベル</span>${[...cnt].map(([x, n]) => `<span class="lbl${n < ts.length ? ' part' : ''}" ${n < ts.length ? `title="${n} / ${ts.length}曲に付いています。押すと全部に付けます" data-lall="${esc(x)}"` : ''}>${esc(x)}${on ? `<button data-ldel="${esc(x)}" title="外す">✕</button>` : ''}</span>`).join('')}
+    ${on ? `<input class="lbl-in" list="lblList" placeholder="＋ ラベルを足す"><datalist id="lblList">${labelNames().map(x => `<option value="${esc(x)}">`).join('')}</datalist>`
+      : (cnt.size ? '' : '<span class="muted">なし（「✎ 編集する」で付けられます）</span>')}`;
+  box.onclick = async e => {
+    if (!S.tagEdit) return;
+    const d = e.target.closest('[data-ldel]');
+    if (d) { await editLabels(ts.map(t => t.id), { remove: [d.dataset.ldel] }); renderTagLabels(box, ids); return; }
+    const a = e.target.closest('[data-lall]');
+    if (a) { await editLabels(ts.map(t => t.id), { add: [a.dataset.lall] }); renderTagLabels(box, ids); }
+  };
+  const inp = box.querySelector('.lbl-in');
+  if (inp) inp.onkeydown = async e => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    const v = inp.value.split(/[;；]/).map(x => x.trim()).filter(Boolean);
+    if (!v.length) return;
+    await editLabels(ts.map(t => t.id), { add: v });
+    renderTagLabels(box, ids);
+    box.querySelector('.lbl-in')?.focus();
+  };
+}
+// 設定の「ライブラリ」：ラベルの一覧（名前を変える・消す）とファイルへの書き出し
+async function renderLabelSettings() {
+  await loadLabels();
+  const box = $('#labelSettings');
+  const names = labelNames();
+  box.innerHTML = `<label class="check"><input type="checkbox" id="lblToFile" ${S.labelsToFile ? 'checked' : ''}> ラベルを曲のファイルにも書く（MP3・FLAC・Ogg・M4A のタグの KANADE_LABELS。ほかの PC や、ファイルを動かしたときも残ります）</label>
+    <div class="row"><button class="ghost" id="lblExport" ${names.length ? '' : 'disabled'}>今あるラベルを全部ファイルに書き出す</button></div>
+    ${names.length ? `<div class="lbl-list">${names.map(n => `<div class="lbl-row"><i class="lbl">${esc(n)}</i><span class="muted">${S.labels[n]}曲</span>
+      <button class="ghost" data-lsee="${esc(n)}">曲を見る</button><button class="ghost" data-lren="${esc(n)}">名前を変える…</button><button class="ghost" data-ldelall="${esc(n)}">消す</button></div>`).join('')}</div>`
+      : '<p class="muted">まだラベルはありません。曲の右クリックの「ラベル」か、タグの編集の★の下で付けられます。</p>'}`;
+  $('#lblToFile').onchange = async e => {
+    try { await api('/api/labels', { to_file: e.target.checked }); S.labelsToFile = e.target.checked; toast(e.target.checked ? 'これからはラベルを曲のファイルにも書きます（今あるものは「書き出す」で）' : 'ラベルは Kanade の中だけに保存します'); }
+    catch (er) { toast(er.message, true); }
+  };
+  $('#lblExport').onclick = async () => {
+    if (!(await ask(`ラベルの付いた曲のファイルに、ラベルを書きます（ほかのタグはそのまま）。よろしいですか？`, '書き出す'))) return;
+    try { await api('/api/labels', { export: true }); S.jobWatching = true; pollJob(); } catch (er) { toast(er.message, true); }
+  };
+  box.querySelector('.lbl-list')?.addEventListener('click', async e => {
+    const see = e.target.closest('[data-lsee]'), ren = e.target.closest('[data-lren]'), del = e.target.closest('[data-ldelall]');
+    if (see) { $('#settings').close(); S.search = `label:=${qq(see.dataset.lsee)}`; $('#search').value = S.search; navigate('songs'); return; }
+    if (ren) { const v = await askText('新しい名前', ren.dataset.lren, '変える'); if (v && v !== ren.dataset.lren) { await editLabels([], { rename: [ren.dataset.lren, v] }); renderLabelSettings(); } return; }
+    if (del && await ask(`ラベル「${del.dataset.ldelall}」を ${S.labels[del.dataset.ldelall]}曲から外しますか？（曲はそのまま）`, '外す')) { await editLabels([], { del: del.dataset.ldelall }); renderLabelSettings(); }
+  });
+}
+
 async function setTrackSettings(ids, values) {
   try {
     const r = await api('/api/tracks/settings', { ids, values });
@@ -845,6 +938,7 @@ function drawRows() {
       const c = COL[k];
       if (k === 'no') return `<span class="c-no">${t.id === playing ? '♪' : no}</span>`;
       if (k === 'rating') return `<span class="c-rating stars">${starsHtml(t.rating)}</span>`;
+      if (k === 'labels') return `<span class="c-labels">${(t.labels || []).map(x => `<i class="lbl">${esc(x)}</i>`).join('')}</span>`;
       if (k === 'jacket') return '<span class="c-jacket"></span>';
       if (k === 'thumb') { const a = trackArt(t) || albumArt([t]); return `<span class="c-thumb">${a ? `<img loading="lazy" src="${a}" alt="" draggable="false">` : ''}</span>`; }
       if (k === 'dev') return `<span class="c-dev">${devTrackMarks(t)}</span>`;
@@ -1573,6 +1667,7 @@ const COND_FIELDS = {
   genre: { label: 'ジャンル', kind: 'text', list: () => [...new Set(S.tracks.map(t => t.genre).filter(Boolean))] },
   composer: { label: '作曲者', kind: 'text', list: () => [...new Set(S.tracks.map(t => t.composer).filter(Boolean))] },
   person: { label: 'アーティスト名義（全部の名義・合作）', kind: 'text', list: () => [...new Set((S.aliasGroups || []).flatMap(g => [...g.display, g.name].filter(Boolean)))] },
+  label: { label: 'ラベル（自分で付けたもの）', kind: 'text', list: () => labelNames() },
   word: { label: 'どこかに含む（曲名・アーティストなど）', kind: 'text' },
   year: { label: '年', kind: 'years' },
   rating: { label: '評価', kind: 'stars' },
@@ -1615,7 +1710,7 @@ function queryToConds(q) {
       if (!f) return null;
       out.push({ f, op: neg ? 'no' : 'yes' });
     } else if (!key) out.push({ f: 'word', op: neg ? 'not' : 'has', v });
-    else if (['artist', 'album', 'title', 'genre', 'composer', 'person'].includes(k)) {
+    else if (['artist', 'album', 'title', 'genre', 'composer', 'person', 'label'].includes(k)) {
       const op = neg ? 'not' : v.startsWith('^') ? 'start' : v.startsWith('=') ? 'eq' : 'has';
       out.push({ f: k, op, v: op === 'start' || op === 'eq' ? v.slice(1) : v });
     }
@@ -2189,6 +2284,7 @@ function trackMenu(ids, { inPlaylist = false, noTags = false, top = null, editTa
     ...goToMenu(ids),
     { label: 'プレイリストに追加', sub: playlistSubmenu(ids) },
     ...(inPlaylist ? [{ label: 'プレイリストから外す', fn: removeFromPlaylist }] : []),
+    ...labelMenu(ids),
     ...filterMenu(ids),
     { sep: true },
     { label: 'ファイルの操作', sub: [
@@ -4512,6 +4608,7 @@ function renderTagPanelWith(tsBase, info, extra) {
   body.innerHTML = `
     <div class="tag-file">${multi ? `${ts.length}曲をまとめて編集（空欄にした欄は消えます。触っていない欄はそのまま）` : esc(ts[0].title || ts[0].file)}</div>
     <div class="tag-stars stars" title="評価（このアプリだけに保存。同じ★をもう一度押すと消える）">${starsHtml(same('rating'))}</div>
+    <div class="tag-labels" title="ラベル（自分で自由に付ける。検索の label:〇〇・条件のプレイリストで使えます）"></div>
     <div class="tag-tabs">${TAG_TABS.map(([k, l]) => `<button data-tt="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${S.tagEdit ? '' : '<div class="view-note">見るだけの状態です。書き換えるときは下の「✎ 編集する」を押してください。</div>'}
     <fieldset class="tag-fs" ${S.tagEdit ? '' : 'disabled'}>
@@ -4615,6 +4712,7 @@ ${S.tagEdit ? '' : '<p class="muted tt-note">書き出しとコピーは今の�
   jsonTabSave();
   if (!multi) bindPictures(body, tsBase[0]);
   // 評価
+  renderTagLabels($('.tag-labels', body), T.ids);
   $('.tag-stars', body).onclick = e => {
     const s = e.target.closest('[data-r]');
     if (!s || !S.tagEdit) return;
@@ -5052,6 +5150,7 @@ function showSettingsTab(tab) {
   if (tab === 'org') renderOrgCards();
   if (tab === 'lib') renderManaged();
   if (tab === 'lib') renderCdDefaults();
+  if (tab === 'lib') renderLabelSettings();
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
@@ -7334,6 +7433,7 @@ window.addEventListener('beforeunload', saveState);
     updateCleanup(st.problems);
     if (st.scanning) { S.wasScanning = true; pollStatus(); }
     pollJob();  // 画面を開き直したときに、裏のコピーが動いていれば進み具合を出す
+    loadLabels();
     const set = await api('/api/settings');
     if (!set.folders.length) openSettings();
   } catch (e) {

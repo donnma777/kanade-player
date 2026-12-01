@@ -16,7 +16,7 @@ COLS = ['title', 'artist', 'album', 'albumartist', 'track', 'tracktotal', 'disc'
         'sample_rate', 'bits', 'lossless']
 # あとから足した列（古いデータベースに足す）
 USER_COLS = {'rating': 'INTEGER', 'vol_adj': 'REAL', 'start_time': 'REAL', 'end_time': 'REAL',
-             'no_play': 'INTEGER', 'no_shuffle': 'INTEGER'}
+             'no_play': 'INTEGER', 'no_shuffle': 'INTEGER', 'labels': 'TEXT'}   # labels：JSON の並び
 ADDED_COLS = {'rg_track': 'REAL', 'rg_album': 'REAL', 'composer': 'TEXT', 'titlesort': 'TEXT',
               'artistsort': 'TEXT', 'albumsort': 'TEXT', 'albumartistsort': 'TEXT',
               'sample_rate': 'INTEGER', 'bits': 'INTEGER', 'lossless': 'INTEGER', 'lyricist': 'TEXT'}
@@ -232,6 +232,10 @@ class Library:
         d['fc_mtime'] = int(fc[1]) if fc else 0
         d['format'] = os.path.splitext(d['path'])[1].lstrip('.').lower()
         d['file'] = os.path.basename(d['path'])
+        try:
+            d['labels'] = json.loads(d.get('labels') or '[]')
+        except ValueError:
+            d['labels'] = []
         return d
 
     def all(self):
@@ -267,6 +271,9 @@ class Library:
                 ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, size=excluded.size,
                 {", ".join(f"{c}=excluded.{c}" for c in COLS)}''',
             [path, st.st_mtime, st.st_size, *vals, time.time()])
+        if info.get('file_labels'):   # ファイルに書いたラベル：Kanade 側が空なら取り込む（ほかの PC・動かしたファイル）
+            self.conn.execute("UPDATE tracks SET labels=? WHERE path=? AND (labels IS NULL OR labels='' OR labels='[]')",
+                              (json.dumps(info['file_labels'], ensure_ascii=False), path))
 
     def refresh(self, path):
         with self.lock:
@@ -411,6 +418,53 @@ class Library:
                 f'UPDATE tracks SET {", ".join(f"{k}=?" for k in vals)} WHERE id=?',
                 [(*vals.values(), int(i)) for i in ids])
             self.conn.commit()
+
+    def labels_all(self):
+        """使っているラベル → 曲の数"""
+        out = {}
+        with self.lock:
+            for (v,) in self.conn.execute("SELECT labels FROM tracks WHERE labels IS NOT NULL AND labels NOT IN ('', '[]')"):
+                try:
+                    for x in json.loads(v):
+                        out[x] = out.get(x, 0) + 1
+                except ValueError:
+                    pass
+        return out
+
+    def edit_labels(self, ids, add=(), remove=(), rename=None):
+        """ids の曲のラベルを変える（add を足す・remove を外す・rename={旧: 新}）。変わった曲の (id, 新しいラベル)"""
+        changed = []
+        with self.lock:
+            for i in ids:
+                r = self.conn.execute('SELECT labels FROM tracks WHERE id=?', (int(i),)).fetchone()
+                if not r:
+                    continue
+                try:
+                    cur = json.loads(r[0] or '[]')
+                except ValueError:
+                    cur = []
+                new = [(rename or {}).get(x, x) for x in cur if x not in remove]
+                for x in add:
+                    if x not in new:
+                        new.append(x)
+                new = list(dict.fromkeys(new))
+                if new != cur:
+                    self.conn.execute('UPDATE tracks SET labels=? WHERE id=?', (json.dumps(new, ensure_ascii=False) if new else None, int(i)))
+                    changed.append((int(i), new))
+            self.conn.commit()
+        return changed
+
+    def ids_with_label(self, name):
+        with self.lock:
+            rows = self.conn.execute('SELECT id, labels FROM tracks WHERE labels LIKE ?', (f'%{json.dumps(name, ensure_ascii=False)[1:-1]}%',)).fetchall()
+        out = []
+        for i, v in rows:
+            try:
+                if name in json.loads(v or '[]'):
+                    out.append(i)
+            except ValueError:
+                pass
+        return out
 
     def update_path(self, tid, new_path):
         """ファイルを動かしたあと、id はそのまま場所だけ変える（プレイリスト・再生回数が残る）"""

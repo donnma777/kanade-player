@@ -165,6 +165,68 @@ def _read_replaygain(f):
     return get('replaygain_track_gain'), get('replaygain_album_gain')
 
 
+# ---------- ラベル（Kanade の自由なラベル。設定でオンにしたときだけファイルにも書く） ----------
+LABEL_KEY = 'KANADE_LABELS'
+
+
+def split_labels(v):
+    out = []
+    for x in re.split(r'[;；\n]', str(v or '')):
+        x = x.strip()
+        if x and x not in out:
+            out.append(x[:40])
+    return out
+
+
+def _read_labels(f):
+    t = f.tags
+    if not t:
+        return []
+    try:
+        kind = _kind(f)
+        if kind == 'id3':
+            fr = t.get('TXXX:' + LABEL_KEY)
+            v = fr.text[0] if fr is not None and fr.text else ''
+        elif kind == 'vorbis':
+            v = (t.get(LABEL_KEY.lower()) or [''])[0]
+        else:
+            raw = t.get(FF + LABEL_KEY)
+            v = bytes(raw[0]).decode('utf-8', 'ignore') if raw else ''
+    except Exception:
+        v = ''
+    return split_labels(v)
+
+
+def write_labels(path, labels):
+    """ファイルにラベルを書く（空なら消す）。ほかのタグには触らない"""
+    from mutagen.id3 import TXXX
+    from mutagen.mp4 import MP4FreeForm
+    f = _open(path)
+    kind = _kind(f)
+    if f.tags is None:
+        f.add_tags()
+    t = f.tags
+    v = '; '.join(labels)
+    if kind == 'id3':
+        t.delall('TXXX:' + LABEL_KEY)
+        if v:
+            t.add(TXXX(encoding=3, desc=LABEL_KEY, text=[v]))
+        f.save(v2_version=3)
+        return
+    if kind == 'vorbis':
+        key = LABEL_KEY.lower()
+        if key in t:
+            del t[key]
+        if v:
+            t[key] = [v]
+    else:
+        if FF + LABEL_KEY in t:
+            del t[FF + LABEL_KEY]
+        if v:
+            t[FF + LABEL_KEY] = [MP4FreeForm(v.encode('utf-8'))]
+    f.save()
+
+
 def read(path):
     """一覧に入れる情報を読む"""
     f = _open(path)
@@ -180,6 +242,7 @@ def read(path):
     info['sample_rate'] = int(getattr(i, 'sample_rate', 0) or (48000 if isinstance(f, OggOpus) else 0)) or None
     info['bits'] = int(getattr(i, 'bits_per_sample', 0) or 0) or None
     info['lossless'] = 1 if _is_lossless(f) else 0
+    info['file_labels'] = _read_labels(f)
     return info
 
 

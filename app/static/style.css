@@ -1114,3 +1114,16 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .dev-pl button.ghost { padding: 3px 10px; font-size: 12px; }
 /* ボタンの「▾」：記号のフォントで行が高くならないように */
 .toolbar .dd { display: inline-block; line-height: 1; font-size: .85em; vertical-align: 1px; }
+
+/* ラベル */
+.lbl { display: inline-flex; align-items: center; gap: 2px; font-style: normal; font-size: 11px; line-height: 18px; padding: 0 8px; border-radius: 9px; background: #7c9cff26; color: var(--accent); margin: 0 4px 2px 0; white-space: nowrap; }
+.lbl.part { opacity: .55; border: 1px dashed var(--accent); cursor: pointer; }
+.lbl button { padding: 0 2px; font-size: 10px; color: inherit; background: none; border: 0; }
+.c-labels { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tag-labels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 2px 0 8px; font-size: 12px; }
+.tag-labels > .muted { margin-right: 4px; }
+.tag-labels .lbl-in { width: 130px; padding: 2px 8px; font-size: 12px; }
+.lbl-list { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.lbl-row { display: flex; align-items: center; gap: 10px; }
+.lbl-row .muted { min-width: 50px; }
+.lbl-row button { padding: 2px 8px; font-size: 12px; }

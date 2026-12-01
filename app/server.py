@@ -987,6 +987,51 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             raise ApiError(400, str(e))
 
+    def labels_api(self, body):
+        """ラベル：ids に足す・外す（add/remove）、名前を変える（rename: [旧, 新]）・消す（delete: 名前）、
+        ファイルにも書くか（to_file）、全部をファイルに書き出す（export）、一覧（list）"""
+        clean = lambda xs: [x for x in (tags.split_labels(';'.join(str(y) for y in xs or [])))]
+        if 'to_file' in body:
+            lib.set_setting('labels_to_file', bool(body['to_file']))
+        if body.get('export'):
+            if jobs.state['running']:
+                raise ApiError(409, 'ほかのコピーが終わってからにしてください')
+            ts = [t for t in lib.all() if t.get('labels')]
+
+            def run(job):
+                for t in ts:
+                    job['current'] = t['path']
+                    try:
+                        tags.write_labels(t['path'], t['labels'])
+                        lib.refresh(t['path'])
+                    except Exception as e:
+                        job['errors'].append(f"{os.path.basename(t['path'])}：{e}")
+                    job['done'] += 1
+                return {'written': len(ts)}
+            jobs.start('labels', 'ラベルをファイルに書き出し', len(ts), 0, run)
+            return self._json(jobs.public())
+        changed = []
+        if body.get('rename'):
+            old, new = (str(x).strip()[:40] for x in body['rename'][:2])
+            if old and new:
+                changed = lib.edit_labels(lib.ids_with_label(old), rename={old: new})
+        elif body.get('delete'):
+            name = str(body['delete'])
+            changed = lib.edit_labels(lib.ids_with_label(name), remove=[name])
+        elif body.get('ids'):
+            changed = lib.edit_labels([int(i) for i in body['ids']], add=clean(body.get('add')), remove=[str(x) for x in body.get('remove') or []])
+        errors = []
+        if changed and lib.get_setting('labels_to_file', False):
+            for i, labels in changed:
+                t = lib.get(i)
+                try:
+                    tags.write_labels(t['path'], labels)
+                    lib.refresh(t['path'])
+                except Exception as e:
+                    errors.append(f"{t['file']}：{e}")
+        return self._json({'tracks': [lib.get(i) for i, _ in changed], 'labels': lib.labels_all(),
+                           'to_file': bool(lib.get_setting('labels_to_file', False)), 'errors': errors})
+
     def scrobble_api(self, op, body):
         """設定の「再生の記録」：Last.fm・ListenBrainz とつなぐ・外す・オンオフ・ためた分を送る"""
         try:
@@ -1781,6 +1826,8 @@ class Handler(BaseHTTPRequestHandler):
             ids = [int(i) for i in body.get('ids') or []]
             lib.set_user(ids, clean)
             return self._json({'tracks': [lib.get(i) for i in ids]})
+        if path == '/api/labels':
+            return self.labels_api(body)
         if path == '/api/tracks/extra':
             out = {}
             for i in (body.get('ids') or [])[:500]:
