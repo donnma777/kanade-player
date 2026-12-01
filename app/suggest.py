@@ -15,7 +15,8 @@ from difflib import SequenceMatcher
 from version import VERSION
 UA = f'Kanade/{VERSION} (+https://github.com/donnma777/kanade-player)'
 TIMEOUT = 8
-COVER_HOSTS = ('mzstatic.com', 'coverartarchive.org', 'archive.org')
+COVER_HOSTS = ('mzstatic.com', 'coverartarchive.org', 'archive.org', 'discogs.com')
+DISCOGS = os.environ.get('KANADE_DISCOGS_URL', 'https://api.discogs.com')   # 確かめのときは偽のサーバー
 GENERIC_DIRS = {'music', 'ミュージック', 'download', 'downloads', 'ダウンロード', 'desktop',
                 'デスクトップ', 'new folder', '新しいフォルダー', 'unknown', 'misc', 'その他'}
 
@@ -214,6 +215,84 @@ def search_musicbrainz(title, artist):
     return out
 
 
+# ---------- Discogs（各自のトークンで。1 分に 60 回まで） ----------
+
+def _dc_get(path, token, params=None):
+    url = DISCOGS + path + ('?' + urllib.parse.urlencode(params) if params else '')
+    return _get_json(url, {'Authorization': f'Discogs token={token}'})
+
+
+def _dc_name(s):
+    """Discogs の名前の飾り（同じ名前の人を分ける「 (2)」、表記違いの「*」）を外す"""
+    return re.sub(r'\s*\(\d+\)$', '', str(s or '').strip()).rstrip('*').strip()
+
+
+def _dc_artists(lst):
+    out = ''
+    for a in lst or []:
+        out += _dc_name(a.get('anv') or a.get('name')) + (f" {a['join'].strip()} " if (a.get('join') or '').strip() not in ('', ',') else ', ' if a.get('join') == ',' else '')
+    return re.sub(r'(, )+$', '', out.strip())
+
+
+def _dc_secs(s):
+    m = re.fullmatch(r'(?:(\d+):)?(\d+):(\d{2})', str(s or '').strip())
+    return (int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))) if m else 0
+
+
+def _dc_pos(pos):
+    """曲の位置（「3」「1-02」「CD2-5」「2.07」）→ (ディスク, 番号)。レコードの「A1」などは ('', '')"""
+    m = re.fullmatch(r'(?:(?:CD)?(\d+)[-.])?(\d+)', str(pos or '').strip())
+    return (m.group(1) or '', m.group(2)) if m else ('', '')
+
+
+def identity_discogs(token):
+    """トークンが使えるか（使える人の名前）"""
+    return _dc_get('/oauth/identity', token).get('username') or ''
+
+
+def search_discogs(title, artist, token):
+    if not title or not token:
+        return []
+    params = {'type': 'release', 'track': title, 'per_page': 8}
+    if artist:
+        params['artist'] = artist
+    res = _dc_get('/database/search', token, params).get('results') or []
+    if not res and artist:   # アーティストの書き方が違うと出ないので、曲名だけでも
+        params.pop('artist')
+        res = _dc_get('/database/search', token, params).get('results') or []
+    out = []
+    for r in res[:3]:   # 曲の番号・長さは中身を見ないと分からないので、上の 3 つだけ
+        rel = _dc_get(f"/releases/{r['id']}", token)
+        tracks = [t for t in rel.get('tracklist') or [] if t.get('type_', 'track') == 'track']
+        if not tracks:
+            continue
+        best = max(tracks, key=lambda t: sim(title, t.get('title', '')))
+        if sim(title, best.get('title', '')) < 0.5:
+            continue
+        disc, no = _dc_pos(best.get('position'))
+        poss = [_dc_pos(t.get('position')) for t in tracks]
+        same_disc = [p for p in poss if p[1] and p[0] == disc]
+        discs = {p[0] for p in poss if p[0]}
+        aa = _dc_artists(rel.get('artists'))
+        img = (rel.get('images') or [{}])[0]
+        out.append({
+            'source': 'discogs', 'source_label': 'Discogs',
+            'fields': {
+                'title': best.get('title', ''), 'artist': _dc_artists(best.get('artists')) or aa,
+                'album': rel.get('title', ''), 'albumartist': aa,
+                'track': str(int(no)) if no else '', 'tracktotal': str(len(same_disc)) if no else '',
+                'disc': str(int(disc)) if disc else '', 'disctotal': str(len({d for d in discs if d})) if disc else '',
+                'year': str(rel.get('year') or '') if rel.get('year') else (rel.get('released') or '')[:4],
+                'genre': ((rel.get('styles') or []) + (rel.get('genres') or []) or [''])[0],
+            },
+            'length': _dc_secs(best.get('duration')),
+            'thumb': img.get('uri150') or r.get('thumb') or None,
+            'cover_url': img.get('uri') or r.get('cover_image') or None,
+            'url': rel.get('uri') or '',
+        })
+    return out
+
+
 # ---------- まとめ ----------
 
 def _score(c, title, artist, duration):
@@ -229,7 +308,9 @@ def _score(c, title, artist, duration):
 
 
 def _friendly_error(fn, e):
-    name = {'search_itunes': 'iTunes', 'search_musicbrainz': 'MusicBrainz'}.get(fn.__name__, fn.__name__)
+    name = {'search_itunes': 'iTunes', 'search_musicbrainz': 'MusicBrainz', 'discogs': 'Discogs'}.get(fn.__name__, fn.__name__)
+    if isinstance(e, urllib.error.HTTPError) and e.code == 401 and name == 'Discogs':
+        return 'Discogs のトークンが使えませんでした（設定の「ライブラリ」→「タグの候補」で確かめてください）'
     if isinstance(e, urllib.error.HTTPError):
         why = '混んでいるようです' if e.code in (429, 503) else f'エラー {e.code}'
     elif isinstance(e, (urllib.error.URLError, OSError)):
@@ -239,7 +320,7 @@ def _friendly_error(fn, e):
     return f'{name} は{why}。もう一度探すと出ることがあります'
 
 
-def suggest(track, siblings, roots):
+def suggest(track, siblings, roots, discogs_token=''):
     guess = parse_filename(track['path'])
     title = track.get('title') or guess.get('title', '')
     artist = track.get('artist') or guess.get('artist', '') or track.get('albumartist') or ''
@@ -253,8 +334,13 @@ def suggest(track, siblings, roots):
             errors.append(_friendly_error(fn, e))
             return []
 
-    with ThreadPoolExecutor(2) as ex:
-        for rs in ex.map(run, [search_itunes, search_musicbrainz]):
+    fns = [search_itunes, search_musicbrainz]
+    if discogs_token:
+        def discogs(t, a):
+            return search_discogs(t, a, discogs_token)
+        fns.append(discogs)
+    with ThreadPoolExecutor(len(fns)) as ex:
+        for rs in ex.map(run, fns):
             results.extend(rs)
     # アーティストつきで見つからなければ曲名だけで
     if artist and not results and title:

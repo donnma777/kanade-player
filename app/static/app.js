@@ -875,6 +875,20 @@ function renderTagLabels(box, ids) {
     box.querySelector('.lbl-in')?.focus();
   };
 }
+// 設定の「ライブラリ」：Discogs のトークン
+async function renderDiscogs(r = null) {
+  try { r = r || await api('/api/discogs', {}); } catch { return; }
+  $('#discogsToken').value = '';
+  $('#discogsToken').placeholder = r.has_token ? `保存しています（${r.hint}）。変えるときは貼り直す` : 'トークンを貼る';
+  $('#discogsClear').hidden = !r.has_token;
+  $('#discogsState').textContent = r.error ? r.error : r.user ? `${r.user} のトークンで探します` : r.has_token ? 'トークンを保存しています' : '使っていません';
+  $('#discogsState').classList.toggle('err-text', !!r.error);
+}
+$('#discogsSave').onclick = async () => {
+  const v = $('#discogsToken').value.trim();
+  try { renderDiscogs(await api('/api/discogs', v ? { token: v, test: true } : { test: true })); } catch (e) { toast(e.message, true); }
+};
+$('#discogsClear').onclick = async () => { try { renderDiscogs(await api('/api/discogs', { token: '' })); toast('Discogs のトークンを外しました'); } catch (e) { toast(e.message, true); } };
 // 設定の「ライブラリ」：ラベルの一覧（名前を変える・消す）とファイルへの書き出し
 async function renderLabelSettings() {
   await loadLabels();
@@ -5151,6 +5165,7 @@ function showSettingsTab(tab) {
   if (tab === 'lib') renderManaged();
   if (tab === 'lib') renderCdDefaults();
   if (tab === 'lib') renderLabelSettings();
+  if (tab === 'lib') renderDiscogs();
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }

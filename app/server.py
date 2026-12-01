@@ -1237,7 +1237,8 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/api/suggest/(\d+)', path)
         if m:
             t = self._track(m.group(1))
-            return self._json(suggest.suggest(t, lib.by_dir(os.path.dirname(t['path'])), lib.folders()))
+            return self._json(suggest.suggest(t, lib.by_dir(os.path.dirname(t['path'])), lib.folders(),
+                                              lib.get_setting('discogs_token', '')))
         raise ApiError(404, 'not found')
 
     def static(self, rel):
@@ -1826,6 +1827,18 @@ class Handler(BaseHTTPRequestHandler):
             ids = [int(i) for i in body.get('ids') or []]
             lib.set_user(ids, clean)
             return self._json({'tracks': [lib.get(i) for i in ids]})
+        if path == '/api/discogs':
+            # タグの候補に Discogs も使う：各自のトークン（https://www.discogs.com/settings/developers）
+            if 'token' in body:
+                lib.set_setting('discogs_token', str(body.get('token') or '').strip()[:100])
+            tok = lib.get_setting('discogs_token', '')
+            out = {'has_token': bool(tok), 'hint': (tok[:3] + '…' + tok[-3:]) if len(tok) > 8 else ''}
+            if body.get('test') and tok:
+                try:
+                    out['user'] = suggest.identity_discogs(tok)
+                except Exception as e:
+                    out['error'] = 'トークンが使えませんでした' if getattr(e, 'code', 0) == 401 else f'つながりませんでした（{e}）'
+            return self._json(out)
         if path == '/api/labels':
             return self.labels_api(body)
         if path == '/api/tracks/extra':
