@@ -6,7 +6,7 @@ Windows の PC の中だけで動く音楽プレイヤー。タグ編集・タ�
 
 | 手順 | すること |
 |---|---|
-| 1 | [Releases](https://github.com/donnma777/kanade-player/releases/latest) から `Kanade-<版>-win64.zip` を落として、好きな場所に展開する |
+| 1 | **[Kanade-win64.zip をダウンロード](https://github.com/donnma777/kanade-player/releases/latest/download/Kanade-win64.zip)**（いつも最新版。約 60 MB）して、好きな場所に展開する。[Releases](https://github.com/donnma777/kanade-player/releases/latest) の `Kanade-<版>-win64.zip` も中身は同じ。**「Source code (zip)」は開発用のソースで、`Kanade.exe` は入っていない** |
 | 2 | 中の `Kanade.exe` をダブルクリック（初めて開くと、スタートメニューとデスクトップに「Kanade」ができる） |
 | 3 | 初めて開くと設定が出るので、曲のフォルダを選ぶ |
 

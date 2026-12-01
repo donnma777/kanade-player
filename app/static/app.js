@@ -8447,8 +8447,10 @@ $('#btnUpdateCheck').onclick = async () => {
     const latest = String(j.tag_name || '').replace(/^v/, '');
     const num = v => v.split('.').map(n => parseInt(n, 10) || 0);
     const newer = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+    // ZIP を直接落とすリンク（リリースのページには、Kanade.exe の入っていない「Source code」も並んでいてまぎらわしいので）
+    const zip = (j.assets || []).find(a => /^Kanade-[\d.]+-win64\.zip$/.test(a.name)) || (j.assets || []).find(a => /win64\.zip$/.test(a.name));
     out.innerHTML = latest && newer(latest, S.version || '0')
-      ? `新しい版 <b>${esc(latest)}</b> があります。<a href="${esc(j.html_url)}" target="_blank" rel="noopener">ダウンロード ↗</a>（同じ場所に上書きで展開）`
+      ? `新しい版 <b>${esc(latest)}</b> があります。${zip ? `<a href="${esc(zip.browser_download_url)}" target="_blank" rel="noopener">${esc(zip.name)} を落とす ↓</a>（Kanade を閉じて、同じ場所に上書きで展開）・<a href="${esc(j.html_url)}" target="_blank" rel="noopener">変わったこと ↗</a>` : `<a href="${esc(j.html_url)}" target="_blank" rel="noopener">ダウンロード ↗</a>（同じ場所に上書きで展開）`}`
       : `いちばん新しい版です（${esc(S.version || latest)}）`;
   } catch (e) { out.textContent = '確かめられませんでした：' + e.message; }
 };
