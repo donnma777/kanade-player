@@ -170,7 +170,40 @@ def search_musicbrainz(q, n, cd_lengths):
     return out
 
 
-def search_by_name(q, toc):
+def search_discogs(q, n, cd_lengths, token):
+    """Discogs（各自のトークン）。CD のものを探して、曲数が同じ 1 枚を選ぶ"""
+    res = suggest._dc_get('/database/search', token, {'q': q, 'type': 'release', 'format': 'CD', 'per_page': 10}).get('results') or []
+    out = []
+    for r in res[:6]:   # 1 分に 60 回までなので、中身を見るのは 6 つまで
+        rel = suggest._dc_get(f"/releases/{r['id']}", token)
+        discs = {}
+        for t in rel.get('tracklist') or []:
+            if t.get('type_', 'track') != 'track':
+                continue
+            d, no = suggest._dc_pos(t.get('position'))
+            if no:
+                discs.setdefault(int(d or 1), []).append(t)
+        aa = suggest._dc_artists(rel.get('artists'))
+        labels = rel.get('labels') or [{}]
+        img = (rel.get('images') or [{}])[0]
+        barcode = next((i.get('value') for i in rel.get('identifiers') or [] if i.get('type') == 'Barcode'), '') or ''
+        for dn, ts in sorted(discs.items()):
+            if len(ts) != n:
+                continue
+            tracks = [{'num': i + 1, 'title': t.get('title') or '', 'artist': suggest._dc_artists(t.get('artists')) or aa,
+                       'length': suggest._dc_secs(t.get('duration')), 'mb_track': '', 'mb_recording': ''} for i, t in enumerate(ts)]
+            out.append({'release_id': '', 'album': rel.get('title') or '', 'albumartist': aa,
+                        'year': str(rel.get('year') or '') if rel.get('year') else (rel.get('released') or '')[:4],
+                        'date': rel.get('released') or '', 'country': rel.get('country') or '', 'barcode': re.sub(r'\D', '', barcode),
+                        'label': suggest._dc_name(labels[0].get('name')), 'catalog': labels[0].get('catno') or '',
+                        'genre': ((rel.get('styles') or []) + (rel.get('genres') or []) or [''])[0],
+                        'disc': dn, 'disctotal': len(discs), 'tracks': tracks,
+                        'cover_front': bool(img.get('uri')), 'cover_url': img.get('uri') or '', 'thumb': img.get('uri150') or r.get('thumb') or '',
+                        'by': 'discogs', 'score': _score([t['length'] for t in tracks], cd_lengths)})
+    return out
+
+
+def search_by_name(q, toc, discogs_token=''):
     """名前で探す。曲数が同じものだけ、曲の長さが近い順"""
     q = (q or '').strip()
     if not q:
@@ -178,15 +211,20 @@ def search_by_name(q, toc):
     audio = [t for t in toc['tracks'] if t['audio']]
     n, cd_lengths = len(audio), [t['sectors'] / 75 for t in audio]
     out, errors = [], []
-    # iTunes と MusicBrainz を同時に（MusicBrainz は 1 秒に 1 回なので遅い）
+    # iTunes と MusicBrainz（と Discogs）を同時に（MusicBrainz は 1 秒に 1 回なので遅い）
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(2) as ex:
+    with ThreadPoolExecutor(3) as ex:
         futs = {fn.__name__.replace('search_', ''): ex.submit(fn, q, n, cd_lengths) for fn in (search_itunes, search_musicbrainz)}
+        if discogs_token:
+            futs['Discogs'] = ex.submit(search_discogs, q, n, cd_lengths, discogs_token)
         for name, f in futs.items():
             try:
                 out += f.result(timeout=60)
             except Exception as e:
-                errors.append(f'{name}: {e}')
+                if name == 'Discogs' and getattr(e, 'code', 0) == 401:
+                    errors.append('Discogs のトークンが使えませんでした（設定の「ライブラリ」→「タグの候補」で確かめてください）')
+                else:
+                    errors.append(f'{name}: {e}')
     # CD のトラック番号に合わせる（候補は 1 始まりの通し番号）
     nums = [t['num'] for t in audio]
     for c in out:

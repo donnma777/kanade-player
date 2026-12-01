@@ -7051,7 +7051,7 @@ async function lookupCd() {
   else if (CD.autoRip) { CD.autoRip = false; if (!CD.candidates.length) toast('曲名が見つからなかったので、自動では取り込みませんでした。曲名を入れて「取り込む」を押してください', true); }
 }
 
-const CD_SRC = { id: 'MusicBrainz', toc: 'MusicBrainz（目次が近いもの）', gnudb: 'GnuDB', itunes: 'iTunes', musicbrainz: 'MusicBrainz' };
+const CD_SRC = { id: 'MusicBrainz', toc: 'MusicBrainz（目次が近いもの）', gnudb: 'GnuDB', itunes: 'iTunes', musicbrainz: 'MusicBrainz', discogs: 'Discogs' };
 function showCd(c) {
   $('#viewTitle').textContent = 'CD の取り込み';
   clearTimeout(cdTimer); cdTimer = setTimeout(pollCd, 3000);   // 開いているあいだは、CD の出し入れをこまめに見る
@@ -7078,7 +7078,7 @@ function showCd(c) {
   const src = CD.candidates[CD.pick] ? (CD_SRC[CD.candidates[CD.pick].by] || '') : '';
   const status = CD.busy ? `<span class="muted">${CD.searching ? '名前で探しています…' : 'CD の情報を調べています…'}</span>`
     : CD.lookErr ? `<span class="err-text">${esc(CD.lookErr)}</span>`
-    : CD.looked === CD.disc_id ? (CD.candidates.length ? `<span class="muted">${CD.candidates.length}件 見つかりました（今は ${src}${['toc', 'itunes', 'musicbrainz', 'gnudb'].includes(CD.candidates[CD.pick]?.by) ? '。確かめてください' : ''}）</span>` : `<span class="muted">見つかりませんでした。下の「名前で探す」か、曲名を入れてください。${CD.defaults?.gnudb ? '' : '（設定で GnuDB をオンにすると、見つかることがあります）'}</span>`) : '';
+    : CD.looked === CD.disc_id ? (CD.candidates.length ? `<span class="muted">${CD.candidates.length}件 見つかりました（今は ${src}${['toc', 'itunes', 'musicbrainz', 'gnudb', 'discogs'].includes(CD.candidates[CD.pick]?.by) ? '。確かめてください' : ''}）</span>` : `<span class="muted">見つかりませんでした。下の「名前で探す」か、曲名を入れてください。${CD.defaults?.gnudb ? '' : '（設定で GnuDB をオンにすると、見つかることがあります）'}</span>`) : '';
   c.innerHTML = `<div class="cd-view">
     <div class="row">ドライブ ${driveSel}<span class="muted">${audio.length}曲 · ${fmt(total)}${d.toc.tracks.length > audio.length ? ' · データトラックあり' : ''}</span>
       <span class="sp" style="flex:1"></span><button id="cdEject" class="ghost" title="CD を取り出す">⏏ 取り出す</button></div>

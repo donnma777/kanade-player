@@ -1439,7 +1439,7 @@ class Handler(BaseHTTPRequestHandler):
             import cdinfo
             letter, toc = cd_toc(body.get('drive'))
             try:
-                return self._json(cdinfo.search_by_name(str(body.get('q') or '')[:200], toc))
+                return self._json(cdinfo.search_by_name(str(body.get('q') or '')[:200], toc, lib.get_setting('discogs_token', '')))
             except ValueError as e:
                 raise ApiError(400, str(e))
         if path == '/api/cd/defaults':
