@@ -60,6 +60,13 @@ def _bus_usb(letter):
 def list_drives(skip_roots=()):
     """転送先になる機械：取り外せるドライブと、USB の外付けドライブ（Windows の入っているドライブ・読み込むフォルダのあるドライブは出さない）"""
     import shutil
+    test = os.environ.get('KANADE_TEST_DEVICE')   # 確かめ用：このフォルダだけを、つながっている機械として見せる（本物の機械は見ない）
+    if test:
+        if not os.path.isdir(test):
+            return []
+        u = shutil.disk_usage(test)
+        return [{'id': 'TEST0001', 'root': os.path.join(test, ''), 'letter': '', 'label': '確かめ用の機械', 'fs': 'NTFS',
+                 'total': u.total, 'free': u.free, 'removable': True}]
     sysd = os.path.splitdrive(os.environ.get('SystemRoot', 'C:\\'))[0].upper()
     skip = {os.path.splitdrive(os.path.abspath(r))[0].upper() for r in skip_roots} | {sysd}
     mask = k32.GetLogicalDrives()
@@ -80,11 +87,6 @@ def list_drives(skip_roots=()):
                 continue
             out.append({'id': f'{serial.value:08X}', 'root': root, 'letter': letter, 'label': label.value,
                         'fs': fsname.value, 'total': u.total, 'free': u.free, 'removable': kind == DRIVE_REMOVABLE})
-    test = os.environ.get('KANADE_TEST_DEVICE')   # 確かめ用：このフォルダを、つながっている機械として見せる
-    if test and os.path.isdir(test):
-        u = shutil.disk_usage(test)
-        out.append({'id': 'TEST0001', 'root': os.path.join(test, ''), 'letter': '', 'label': '確かめ用の機械', 'fs': 'NTFS',
-                    'total': u.total, 'free': u.free, 'removable': True})
     return out
 
 
@@ -122,13 +124,50 @@ def save_conf(lib, dev_id, body):
 
 # ---------- 計画 ----------
 
-def _manifest(dest_root, key='files'):
-    """Kanade が前に入れたもの（files：曲、covers：一緒に入れたジャケットの画像）"""
+def _read_manifest(dest_root):
+    """Kanade が前に入れたもの：files（曲の相対パス）、ids（相対パス → ライブラリの曲の番号）、covers（一緒に入れたジャケットの画像）"""
     try:
         with open(os.path.join(dest_root, MANIFEST), encoding='utf-8') as f:
-            return set(json.load(f).get(key) or [])
+            m = json.load(f)
     except (OSError, ValueError):
-        return set()
+        m = {}
+    return {'files': list(m.get('files') or []), 'ids': dict(m.get('ids') or {}), 'covers': list(m.get('covers') or [])}
+
+
+def _manifest(dest_root, key='files'):
+    return set(_read_manifest(dest_root)[key])
+
+
+def _write_manifest(dest_root, files, ids, covers):
+    files = sorted({r for r in files if os.path.exists(os.path.join(dest_root, r))})
+    with open(os.path.join(dest_root, MANIFEST), 'w', encoding='utf-8') as f:
+        json.dump({'by': 'Kanade', 'files': files, 'ids': {r: ids[r] for r in files if r in ids},
+                   'covers': sorted(c for c in covers if os.path.exists(os.path.join(dest_root, c)))}, f, ensure_ascii=False)
+
+
+def _delete(dest_root, rels, covers, errors):
+    """Kanade が入れた曲を消す。空になったフォルダも（入れ先の中だけ）。Kanade が入れたジャケットの画像しか残っていなければ、それも"""
+    removed = []
+    cover_keys = {os.path.normcase(c) for c in covers}
+    for r in rels:
+        f = os.path.join(dest_root, r)
+        try:
+            os.remove(f)
+            removed.append(r)
+            d = os.path.dirname(f)
+            while os.path.normcase(d).startswith(os.path.normcase(dest_root) + os.sep):
+                left = os.listdir(d)
+                lrel = [os.path.relpath(os.path.join(d, x), dest_root) for x in left]
+                if left and not all(os.path.normcase(x) in cover_keys for x in lrel):
+                    break
+                for x in lrel:
+                    os.remove(os.path.join(dest_root, x))
+                    covers.discard(x)
+                os.rmdir(d)
+                d = os.path.dirname(d)
+        except OSError as e:
+            errors.append(f'{r}：消せませんでした（{e}）')
+    return removed
 
 
 def plan(lib, dev, c, ids, playlists=(), allow_delete=True):
@@ -139,7 +178,7 @@ def plan(lib, dev, c, ids, playlists=(), allow_delete=True):
     fmt = FORMATS.get(c['fmt'])
     pattern = organize.PRESETS[c['preset']]
     opts = dict(organize.DEFAULT_OPTS)
-    items, errors, planned, taken = [], [], {}, set()
+    items, errors, planned, taken, planned_ids = [], [], {}, set(), {}
     same, need = 0, 0
     for tid in dict.fromkeys(ids):
         t = lib.get(int(tid))
@@ -162,6 +201,7 @@ def plan(lib, dev, c, ids, playlists=(), allow_delete=True):
                 raise ValueError('場所の文字数が長すぎます')
             size = os.path.getsize(src)
             planned[os.path.normcase(rel)] = rel
+            planned_ids[rel] = t['id']
             if os.path.exists(dst) and (conv or os.path.getsize(dst) == size):
                 same += 1
                 continue
@@ -206,7 +246,7 @@ def plan(lib, dev, c, ids, playlists=(), allow_delete=True):
     except OSError:
         free = 0
     return {'copy': items, 'same': same, 'delete': delete, 'bytes': need, 'free': free, 'dest_root': dest_root,
-            'm3u': m3u, 'errors': errors, 'planned': sorted(planned.values())}
+            'm3u': m3u, 'errors': errors, 'planned': sorted(planned.values()), 'planned_ids': planned_ids}
 
 
 def run(job, p):
@@ -241,28 +281,9 @@ def run(job, p):
         except Exception as e:
             job['errors'].append(f"{os.path.basename(it['from'])}：{e}")
         job['done'] += 1
-    removed = 0
-    cover_keys = {os.path.normcase(c) for c in covers}
-    for r in p['delete']:
-        f = os.path.join(dest_root, r)
-        try:
-            os.remove(f)
-            removed += 1
-            # 空になったフォルダも（入れ先フォルダの中だけ）。Kanade が入れたジャケットの画像しか残っていなければ、それも
-            d = os.path.dirname(f)
-            while os.path.normcase(d).startswith(os.path.normcase(dest_root) + os.sep):
-                left = os.listdir(d)
-                rels = [os.path.relpath(os.path.join(d, x), dest_root) for x in left]
-                if left and not all(os.path.normcase(x) in cover_keys for x in rels):
-                    break
-                for x in rels:
-                    os.remove(os.path.join(dest_root, x))
-                    covers.discard(x)
-                os.rmdir(d)
-                d = os.path.dirname(d)
-        except OSError as e:
-            job['errors'].append(f'{r}：消せませんでした（{e}）')
-        job['done'] += 1
+    old = _read_manifest(dest_root)
+    removed = _delete(dest_root, p['delete'], covers, job['errors'])
+    job['done'] += len(p['delete'])
     for m in p['m3u']:
         try:
             with open(os.path.join(dest_root, m['name']), 'w', encoding='utf-8-sig', newline='\r\n') as f:
@@ -271,11 +292,51 @@ def run(job, p):
                     f.write(f'#EXTINF:{dur},{title}\n{rel}\n')
         except OSError as e:
             job['errors'].append(f"{m['name']}：{e}")
-    have = [r for r in p['planned'] if os.path.exists(os.path.join(dest_root, r))]
+    # 一覧：前に入れたもの（消したもの以外）＋今回のもの。足すだけのとき（ドラッグ）も前のものを忘れない
+    gone = {os.path.normcase(r) for r in removed}
+    files = [r for r in old['files'] if os.path.normcase(r) not in gone] + list(p['planned'])
+    ids = {**old['ids'], **p['planned_ids']}
     try:
-        with open(os.path.join(dest_root, MANIFEST), 'w', encoding='utf-8') as f:
-            json.dump({'by': 'Kanade', 'files': have, 'covers': sorted(c for c in covers if os.path.exists(os.path.join(dest_root, c)))}, f, ensure_ascii=False)
+        _write_manifest(dest_root, files, ids, covers)
     except OSError as e:
         job['errors'].append(f'{MANIFEST}：{e}')
-    return {'copied': len(p['copy']), 'removed': removed, 'dest': dest_root}
+    return {'copied': len(p['copy']), 'removed': len(removed), 'dest': dest_root}
+
+
+AUDIO_EXTS = {'.mp3', '.flac', '.m4a', '.mp4', '.aac', '.ogg', '.opus', '.wav', '.wma', '.aiff', '.aif', '.ape', '.wv', '.dsf'}
+
+
+def contents(c, dev):
+    """機械の中身：Kanade が入れた曲（ライブラリの曲の番号つき）と、ほかの音楽ファイル（入れ先の中）"""
+    dest_root = os.path.join(dev['root'], c['dest']) if c['dest'] else dev['root']
+    m = _read_manifest(dest_root)
+    tracks = [{'rel': r, 'id': m['ids'].get(r)} for r in m['files'] if os.path.exists(os.path.join(dest_root, r))]
+    mine = {os.path.normcase(r) for r in m['files']}
+    others = []
+    if os.path.isdir(dest_root):
+        for d, dirs, fs in os.walk(dest_root):
+            dirs[:] = [x for x in dirs if not x.startswith(('.', '$')) and x != 'System Volume Information']
+            for f in fs:
+                if os.path.splitext(f)[1].lower() in AUDIO_EXTS:
+                    r = os.path.relpath(os.path.join(d, f), dest_root)
+                    if os.path.normcase(r) not in mine:
+                        others.append(r)
+                        if len(others) >= 5000:
+                            break
+    return {'dest_root': dest_root, 'tracks': tracks, 'others': sorted(others)}
+
+
+def remove(c, dev, ids=(), rels=()):
+    """機械から消す（Kanade が入れた曲だけ）。ids：ライブラリの曲の番号、rels：相対パス"""
+    dest_root = os.path.join(dev['root'], c['dest']) if c['dest'] else dev['root']
+    m = _read_manifest(dest_root)
+    want = {int(i) for i in ids}
+    rk = {os.path.normcase(r) for r in rels}
+    targets = [r for r in m['files'] if m['ids'].get(r) in want or os.path.normcase(r) in rk]
+    errors = []
+    covers = set(m['covers'])
+    removed = _delete(dest_root, targets, covers, errors)
+    gone = {os.path.normcase(r) for r in removed}
+    _write_manifest(dest_root, [r for r in m['files'] if os.path.normcase(r) not in gone], m['ids'], covers)
+    return {'removed': len(removed), 'errors': errors}
 

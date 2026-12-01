@@ -947,6 +947,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, str(e))
         if op == 'conf':
             return self._json({'conf': c})
+        if op == 'contents':
+            return self._json(devices.contents(c, dev))
+        if op == 'remove':
+            if jobs.state['running']:
+                raise ApiError(409, '転送が終わってからにしてください')
+            return self._json(devices.remove(c, dev, body.get('ids') or [], body.get('rels') or []))
         if lib.status['scanning']:
             raise ApiError(409, '読み込みが終わってからにしてください')
         if jobs.state['running']:
@@ -1657,7 +1663,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         if path == '/api/lan-remote':
             return self._json(LAN_REMOTE.set(body))
-        m = re.fullmatch(r'/api/devices/([0-9A-Z]{8})/(conf|plan|run|eject)', path)
+        m = re.fullmatch(r'/api/devices/([0-9A-Z]{8})/(conf|plan|run|eject|contents|remove)', path)
         if m:
             return self.device_api(m.group(1), m.group(2), body)
         if path == '/api/client':

@@ -1071,3 +1071,11 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .dev-plan-n b { font-size: 22px; }
 .dev-plan-n span { font-size: 12px; color: var(--muted); }
 .dev-del { font-size: 12px; color: var(--muted); max-height: 180px; overflow: auto; margin: 4px 0; }
+
+/* 機械の画面：上の見出しとタブ（下はミュージックと同じ一覧） */
+.dev-view .dev-top { padding-bottom: 6px; }
+.dev-tabs { margin: 12px 0 2px; }
+.dev-head button + button { margin-left: 6px; }
+.dev-extra { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; }
+.dev-others summary { cursor: pointer; color: var(--muted); }
+.dev-others ul { max-height: 160px; overflow: auto; font-size: 12px; color: var(--muted); margin: 4px 0; }
