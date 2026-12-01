@@ -929,6 +929,43 @@ class Handler(BaseHTTPRequestHandler):
             if who == 'mini':
                 EVENTS.publish('mini', {'count': EVENTS.count('mini')}, to='main')
 
+    def device_api(self, dev_id, op, body):
+        """機械への転送：設定を保存・確かめる（計画）・送る・取り出す"""
+        import devices
+        dev = next((d for d in devices.list_drives(lib.folders()) if d['id'] == dev_id), None)
+        if not dev:
+            raise ApiError(404, 'その機械が見つかりません（外されたかもしれません）')
+        if op == 'eject':
+            if jobs.state['running']:
+                raise ApiError(409, '転送が終わってから取り出してください')
+            if dev['letter']:
+                devices.eject(dev['letter'])
+            return self._json({'ok': True})
+        try:
+            c = devices.save_conf(lib, dev_id, body.get('conf') or {}) if op == 'conf' or body.get('conf') else devices.conf(lib, dev_id)
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        if op == 'conf':
+            return self._json({'conf': c})
+        if lib.status['scanning']:
+            raise ApiError(409, '読み込みが終わってからにしてください')
+        if jobs.state['running']:
+            raise ApiError(409, 'ほかのコピーが終わってからにしてください')
+        ids = [int(i) for i in body.get('ids') or []]
+        try:
+            p = devices.plan(lib, dev, c, ids, body.get('playlists') or [], allow_delete=not body.get('only_add'))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        if op == 'plan':
+            return self._json({**{k: v for k, v in p.items() if k not in ('copy', 'planned')},
+                               'copy_count': len(p['copy']), 'convert_count': sum(1 for i in p['copy'] if i['conv']),
+                               'copy_sample': [i['rel'] for i in p['copy'][:30]], 'm3u': [m['name'] for m in p['m3u']]})
+        if p['bytes'] > p['free']:
+            raise ApiError(400, f"空きが足りません（要る {p['bytes'] / 1e9:.1f}GB・空き {p['free'] / 1e9:.1f}GB）")
+        jobs.start('device', f"{dev['label'] or dev['letter'] + ':'} へ転送", len(p['copy']) + len(p['delete']),
+                   sum(i['size'] for i in p['copy']), lambda job: devices.run(job, p))
+        return self._json(jobs.public())
+
     def scrobble_api(self, op, body):
         """設定の「再生の記録」：Last.fm・ListenBrainz とつなぐ・外す・オンオフ・ためた分を送る"""
         try:
@@ -1020,6 +1057,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(SCROBBLER.public())
         if path == '/api/lan-remote':
             return self._json(LAN_REMOTE.status())
+        if path == '/api/devices':
+            # つながっている USB メモリ・SD カード・音楽プレイヤーなど（とそれぞれの転送の設定）
+            import devices
+            ds = devices.list_drives(lib.folders())
+            return self._json({'devices': [{**d, 'conf': devices.conf(lib, d['id'])} for d in ds],
+                               'presets': organize.PRESETS})
         if path == '/api/port':
             return self._json({'port': PORT, 'next': portconf.read(), 'default': portconf.DEFAULT})
         if path == '/api/ui-state':
@@ -1614,6 +1657,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         if path == '/api/lan-remote':
             return self._json(LAN_REMOTE.set(body))
+        m = re.fullmatch(r'/api/devices/([0-9A-Z]{8})/(conf|plan|run|eject)', path)
+        if m:
+            return self.device_api(m.group(1), m.group(2), body)
         if path == '/api/client':
             if body.get('app') and body.get('cid'):
                 EVENTS.mark_app(str(body['cid']))

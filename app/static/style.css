@@ -1043,3 +1043,31 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .lan-qr { display: flex; gap: 16px; align-items: flex-start; margin: 10px 0; }
 .lan-qr canvas { border-radius: 8px; flex: none; background: #fff; }
 .lan-qr p { margin: 0 0 6px; }
+
+/* デバイス（USB メモリなど）への転送 */
+#devNav button { text-align: left; background: transparent; border-color: transparent; padding: 7px 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; }
+#devNav button:hover, #devNav button.drop { background: var(--bg3); }
+#devNav button.on { background: var(--sel); color: #fff; }
+#devNav .n { font-size: 11px; color: var(--muted); }
+.dev-head { display: flex; align-items: center; gap: 14px; }
+.dev-head .dev-ic { font-size: 34px; }
+.dev-head .sp { flex: 1; }
+.dev-bar { width: 260px; height: 6px; background: var(--bg3); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+.dev-bar i { display: block; height: 100%; background: var(--accent); }
+.dev-mode { margin: 4px 0 10px; }
+.dev-pick { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+.dev-pick summary { cursor: pointer; font-weight: 600; }
+.dev-pick summary .muted { font-weight: 400; margin-left: 6px; font-size: 12px; }
+.dev-q { width: 260px; margin: 6px 0; }
+.dev-list { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.dev-list .check { font-size: 13px; }
+.dev-sum { margin: 10px 0; }
+.dev-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin-bottom: 8px; }
+.dev-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.dev-form small { font-size: 11px; word-break: break-all; }
+.dev-plan { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin-top: 10px; }
+.dev-plan-n { display: flex; gap: 28px; margin-bottom: 6px; }
+.dev-plan-n div { display: flex; flex-direction: column; }
+.dev-plan-n b { font-size: 22px; }
+.dev-plan-n span { font-size: 12px; color: var(--muted); }
+.dev-del { font-size: 12px; color: var(--muted); max-height: 180px; overflow: auto; margin: 4px 0; }

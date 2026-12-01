@@ -575,6 +575,7 @@ function render() {
     else if (v === 'nowplaying') showNowPlaying(c);
     else if (v === 'organize') showOrganize(c);
     else if (v === 'cd') showCd(c);
+    else if (v === 'device') showDevice(c);
     else if (v === 'videos') showVideos(c);
     else if (v === 'playlists') showPlaylists(c);
   }
@@ -5987,8 +5988,171 @@ async function pollJob() {
     : `${j.label}が終わりました（${j.done}件・${fmtSize(j.bytes)}${r.removed ? `・外した ${r.removed}件` : ''}）`;
   toast(msg + (j.error_count ? `\nできなかったもの ${j.error_count}件:\n${j.errors.slice(0, 6).join('\n')}` : ''), !!j.error_count);
   if (S.view === 'organize') { await loadOrganize(); render(); }
+  if (j.kind === 'device') { await pollDevices(); if (S.view === 'device') render(); }
   if (j.kind === 'cd' || j.kind === 'convert' || j.kind === 'import') { S.wasScanning = true; setTimeout(pollStatus, 500); if (S.view === 'cd') render(); }
 }
+
+// ---------- デバイス（USB メモリ・SD カード・音楽プレイヤー）への転送 ----------
+const DEV = { list: [], seen: null, presets: {}, plan: null, q: { playlists: '', artists: '', albums: '' } };
+const DEV_FMTS = [['keep', 'そのまま（いちばんいい音）'], ['mp3_320', 'MP3 320kbps（車・古い機械向け）'], ['mp3_256', 'MP3 256kbps'], ['mp3_192', 'MP3 192kbps（小さく）'], ['opus_160', 'Opus 160kbps（小さく・新しい機械向け）']];
+const PRESET_LABELS = { artist_album: 'アーティスト\\アルバム\\番号 曲名', artist_album_year: 'アーティスト\\アルバム (年)\\番号 曲名', artist_dash_album: 'アーティスト - アルバム\\番号 曲名' };
+const devName = d => `${d.label || (d.removable ? 'USB メモリ' : '外付けドライブ')}${d.letter ? `（${d.letter}:）` : ''}`;
+let devTimer;
+async function pollDevices() {
+  clearTimeout(devTimer);
+  try {
+    const r = await api('/api/devices');
+    const ids = r.devices.map(d => d.id).join();
+    const changed = ids !== DEV.list.map(d => d.id).join();
+    DEV.presets = r.presets;
+    if (DEV.seen) for (const d of r.devices) if (!DEV.seen.has(d.id)) toast(`${devName(d)}をつなぎました。左の「デバイス」から曲を送れます`);
+    DEV.seen = new Set(r.devices.map(d => d.id));
+    // 設定は画面で変えたもの（まだ保存していないかもしれない）を残す。空きなどだけ新しくする
+    const old = new Map(DEV.list.map(d => [d.id, d]));
+    DEV.list = r.devices.map(d => (old.has(d.id) ? Object.assign(old.get(d.id), { ...d, conf: old.get(d.id).conf }) : d));
+    renderDevNav();
+    if (changed && S.view === 'device') render();
+  } catch { /* サーバーが止まっているなど */ }
+  devTimer = setTimeout(pollDevices, document.hidden ? 15000 : 4000);
+}
+function renderDevNav() {
+  const nav = $('#devNav');
+  $('#devHead').hidden = nav.hidden = !DEV.list.length;
+  nav.innerHTML = DEV.list.map(d => `<button data-dev="${d.id}" class="${S.view === 'device' && S.arg === d.id ? 'on' : ''}" title="${esc(devName(d))}：押すと転送の画面。曲やアルバムをここへドラッグすると、その場で送ります">
+    <span>${d.removable ? '💾' : '🗄'} ${esc(devName(d))}</span><span class="n">${fmtSize(d.free)}</span></button>`).join('');
+}
+$('#devNav').onclick = e => { const b = e.target.closest('[data-dev]'); if (b) navigate('device', b.dataset.dev); };
+// 曲・アルバムを落とすと、その場で送る（足すだけ。消さない）
+$('#devNav').ondragover = e => { const b = e.target.closest('[data-dev]'); if (!b || !S.drag) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; $$('#devNav .drop').forEach(x => x.classList.remove('drop')); b.classList.add('drop'); };
+$('#devNav').ondragleave = e => e.target.closest('[data-dev]')?.classList.remove('drop');
+$('#devNav').ondrop = async e => {
+  const b = e.target.closest('[data-dev]'); if (!b || !S.drag) return;
+  e.preventDefault();
+  const ids = S.drag.ids.filter(id => S.byId.has(id) && !S.byId.get(id).isVideo);
+  endDrag();
+  const d = DEV.list.find(x => x.id === b.dataset.dev);
+  if (!d || !ids.length) return;
+  if (!(await ask(`${ids.length}曲を「${devName(d)}」へ送りますか？（形式・名前の付け方は、この機械の設定のとおり。もう入っている曲は飛ばします）`, '送る'))) return;
+  try { await api(`/api/devices/${d.id}/run`, { ids, only_add: true }); S.jobWatching = true; pollJob(); }
+  catch (er) { toast(er.message, true); }
+};
+// 入れるものを曲の一覧に（自動のプレイリストも、今の中身で）
+function devIds(c) {
+  const sel = c.select || {};
+  const songs = S.tracks.filter(t => !t.isVideo);
+  if (sel.all) return songs.map(t => t.id);
+  const out = new Set();
+  for (const pid of sel.playlists || []) { const p = S.pls.find(x => x.id === pid); if (p) plIds(p).forEach(id => out.add(id)); }
+  const ar = new Set(sel.artists || []), al = new Set(sel.albums || []);
+  if (ar.size || al.size) for (const t of songs) if (ar.has(aArtist(t)) || al.has(albumKey(t))) out.add(t.id);
+  return [...out].filter(id => S.byId.has(id));
+}
+const devPlaylists = c => (c.select?.all ? S.pls : S.pls.filter(p => (c.select?.playlists || []).includes(p.id))).map(p => ({ name: p.name, ids: plIds(p) }));
+let devSaveT;
+function devSave(d) {
+  clearTimeout(devSaveT);
+  devSaveT = setTimeout(() => api(`/api/devices/${d.id}/conf`, { conf: d.conf }).catch(e => toast(e.message, true)), 400);
+}
+function showDevice(c) {
+  S.mode = 'device';
+  const d = DEV.list.find(x => x.id === S.arg);
+  $('#viewTitle').textContent = 'デバイス';
+  renderDevNav();
+  if (!d) { c.innerHTML = '<div class="empty-msg">この機械は外されました。つなぎ直すと、左の「デバイス」に出ます。</div>'; return; }
+  const cf = d.conf, sel = cf.select;
+  const used = d.total - d.free;
+  const ids = devIds(cf);
+  const bytes = ids.reduce((n, id) => n + (S.byId.get(id)?.size || 0), 0);
+  const songs = S.tracks.filter(t => !t.isVideo);
+  // チェックの一覧（多いときは絞り込みと、はじめの 300 件）
+  const pick = (kind, label, items) => {
+    const q = normStr(DEV.q[kind]);
+    const on = new Set(sel[kind]);
+    const hit = items.filter(it => !q || normStr(it.label).includes(q));
+    hit.sort((a, b) => (on.has(b.key) - on.has(a.key)) || collator.compare(a.label, b.label));
+    return `<details class="dev-pick" ${on.size || DEV.open === kind ? 'open' : ''} data-kind="${kind}"><summary>${label}<span class="muted">（${on.size ? `${on.size}件 選んでいる` : '選んでいない'}）</span></summary>
+      <input class="dev-q" data-q="${kind}" placeholder="絞り込む" value="${esc(DEV.q[kind])}">
+      <div class="dev-list">${hit.slice(0, 300).map(it => `<label class="check"><input type="checkbox" data-pk="${kind}" data-key="${encodeURIComponent(String(it.key))}" ${on.has(it.key) ? 'checked' : ''}> ${esc(it.label)} <span class="muted">${it.sub || ''}</span></label>`).join('')}
+        ${hit.length > 300 ? `<p class="muted">ほか ${hit.length - 300}件（絞り込んでください）</p>` : ''}</div></details>`;
+  };
+  const arts = new Map(), albs = new Map();
+  for (const t of songs) {
+    const a = aArtist(t); if (a) arts.set(a, (arts.get(a) || 0) + 1);
+    if (t.album) { const k = albumKey(t); const e = albs.get(k) || { key: k, label: `${t.album} — ${aArtist(t)}`, n: 0 }; e.n++; albs.set(k, e); }
+  }
+  c.innerHTML = `<div class="dev org-pad">
+    <div class="dev-head"><span class="dev-ic">${d.removable ? '💾' : '🗄'}</span><div><b>${esc(devName(d))}</b><div class="muted">${esc(d.fs)} · ${fmtSize(d.total)} 中 ${fmtSize(used)} 使用 · 空き ${fmtSize(d.free)}</div>
+      <div class="dev-bar"><i style="width:${Math.round(used / d.total * 100)}%"></i></div></div><span class="sp"></span>
+      ${d.letter ? '<button id="devEject" class="ghost">⏏ 取り出す</button>' : ''}</div>
+    <h3>入れるもの</h3>
+    <div class="seg dev-mode"><button data-all="1" class="${sel.all ? 'on' : ''}">ライブラリ全部</button><button data-all="0" class="${sel.all ? '' : 'on'}">選ぶ</button></div>
+    ${sel.all ? `<p class="muted">ライブラリの曲を全部入れます（${songs.length}曲）。プレイリストも全部 M3U で書きます。</p>` : `
+      ${pick('playlists', 'プレイリスト', S.pls.map(p => ({ key: p.id, label: p.name, sub: `${plIds(p).length}曲${p.rule ? '・自動' : ''}` })))}
+      ${pick('artists', 'アーティスト', [...arts].map(([n, k]) => ({ key: n, label: n, sub: `${k}曲` })))}
+      ${pick('albums', 'アルバム', [...albs.values()].map(e => ({ key: e.key, label: e.label, sub: `${e.n}曲` })))}`}
+    <p class="dev-sum">入れる曲：<b>${ids.length}曲</b>（元の大きさで ${fmtSize(bytes)}）</p>
+    <h3>送り方</h3>
+    <div class="dev-form">
+      <label>入れ先のフォルダ<input id="devDest" value="${esc(cf.dest)}" placeholder="Music"><small class="muted">${esc(d.root)}${esc(cf.dest)}</small></label>
+      <label>形式<select id="devFmt">${DEV_FMTS.map(([k, l]) => `<option value="${k}" ${k === cf.fmt ? 'selected' : ''}>${l}</option>`).join('')}</select><small class="muted">M4A は変えずにそのまま送ります</small></label>
+      <label>フォルダと名前<select id="devPreset">${Object.keys(DEV.presets).map(k => `<option value="${k}" ${k === cf.preset ? 'selected' : ''}>${PRESET_LABELS[k] || DEV.presets[k]}</option>`).join('')}</select></label>
+    </div>
+    <label class="check"><input type="checkbox" id="devSync" ${cf.sync_delete ? 'checked' : ''}> 入れるものから外した曲は、機械からも消す（Kanade が入れたファイルだけ。もともと入っていた曲には触りません）</label>
+    <label class="check"><input type="checkbox" id="devM3u" ${cf.playlists_m3u ? 'checked' : ''}> プレイリストを M3U（.m3u8）でも書く（ウォークマン・車などでプレイリストとして流せます）</label>
+    <div class="row"><button id="devCheck" class="primary">確かめる</button></div>
+    <div id="devPlan"></div>
+  </div>`;
+  const set = (k, v) => { cf[k] = v; devSave(d); DEV.plan = null; };
+  c.querySelector('.dev-mode').onclick = e => { const b = e.target.closest('[data-all]'); if (b) { sel.all = b.dataset.all === '1'; set('select', sel); render(); } };
+  c.querySelectorAll('.dev-q').forEach(inp => inp.oninput = e => {
+    DEV.q[e.target.dataset.q] = e.target.value; DEV.open = e.target.dataset.q;
+    const p = e.target.selectionStart; render(); const x = $(`.dev-q[data-q="${DEV.open}"]`); x?.focus(); x?.setSelectionRange(p, p);
+  });
+  c.querySelectorAll('.dev-pick').forEach(dt => dt.ontoggle = () => { if (dt.open) DEV.open = dt.dataset.kind; });
+  c.querySelector('.dev').onchange = e => {
+    const pk = e.target.dataset.pk;
+    if (pk) {
+      const raw = decodeURIComponent(e.target.dataset.key);   // アルバムの見分けには見えない文字（ ）が入るので、符号にして書いてある
+      const key = pk === 'playlists' ? +raw : raw;
+      const arr = sel[pk] = (sel[pk] || []).filter(x => x !== key);
+      if (e.target.checked) arr.push(key);
+      DEV.open = pk; set('select', sel); render(); return;
+    }
+    if (e.target.id === 'devFmt') set('fmt', e.target.value);
+    if (e.target.id === 'devPreset') set('preset', e.target.value);
+    if (e.target.id === 'devSync') set('sync_delete', e.target.checked);
+    if (e.target.id === 'devM3u') set('playlists_m3u', e.target.checked);
+  };
+  $('#devDest').oninput = e => set('dest', e.target.value.trim());
+  $('#devEject')?.addEventListener('click', async () => {
+    try { await api(`/api/devices/${d.id}/eject`, {}); toast(`${devName(d)}を取り出しました。外してかまいません`); setTimeout(pollDevices, 1500); }
+    catch (e) { toast(e.message, true); }
+  });
+  $('#devCheck').onclick = async () => {
+    const box = $('#devPlan');
+    box.innerHTML = '<p class="muted">調べています…</p>';
+    try {
+      const body = { conf: cf, ids: devIds(cf), playlists: cf.playlists_m3u ? devPlaylists(cf) : [] };
+      const p = await api(`/api/devices/${d.id}/plan`, body);
+      const short = p.bytes > p.free;
+      box.innerHTML = `<div class="dev-plan">
+        <div class="dev-plan-n"><div><b>${p.copy_count}</b><span>曲を足す</span></div><div><b>${p.same}</b><span>曲はもう入っている</span></div><div><b>${p.delete.length}</b><span>曲を消す</span></div></div>
+        <p>${p.convert_count ? `そのうち ${p.convert_count}曲は形式を変えて送ります。` : ''}足す大きさ 約 ${fmtSize(p.bytes)}（空き ${fmtSize(p.free)}）${short ? ' <b class="err-text">空きが足りません</b>' : ''}</p>
+        ${p.m3u.length ? `<p class="muted">プレイリスト：${p.m3u.map(esc).join('・')}</p>` : ''}
+        ${p.delete.length ? `<details><summary>消すもの（${p.delete.length}曲）</summary><ul class="dev-del">${p.delete.slice(0, 100).map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
+        ${p.copy_sample.length ? `<details><summary>足すもの（はじめの ${p.copy_sample.length}曲）</summary><ul class="dev-del">${p.copy_sample.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
+        ${p.errors.length ? `<p class="err-text">${p.errors.slice(0, 5).map(esc).join('<br>')}</p>` : ''}
+        <div class="row"><button id="devRun" class="primary" ${short || !(p.copy_count || p.delete.length || p.m3u.length) ? 'disabled' : ''}>転送する</button>
+          ${!(p.copy_count || p.delete.length) ? '<span class="muted">足すものも消すものもありません</span>' : ''}</div></div>`;
+      $('#devRun').onclick = async () => {
+        if (p.delete.length && !(await ask(`${devName(d)}から ${p.delete.length}曲を消します（Kanade が前に入れた曲だけ）。よろしいですか？`, '転送する'))) return;
+        try { await api(`/api/devices/${d.id}/run`, body); box.innerHTML = '<p class="muted">転送しています。進み具合は左下に出ます。</p>'; S.jobWatching = true; pollJob(); }
+        catch (e) { toast(e.message, true); }
+      };
+    } catch (e) { box.innerHTML = `<p class="err-text">${esc(e.message)}</p>`; }
+  };
+}
+pollDevices();
 
 // ---------- 再生中の曲が入っているアルバム・アーティストなどに印 ----------
 function paintPlaying() {
