@@ -935,11 +935,13 @@ class Handler(BaseHTTPRequestHandler):
         dev = next((d for d in devices.list_drives(lib.folders()) if d['id'] == dev_id), None)
         if not dev:
             raise ApiError(404, 'その機械が見つかりません（外されたかもしれません）')
+        busy_here = jobs.state['running'] and jobs.state.get('dev') == dev_id
         if op == 'eject':
-            if jobs.state['running']:
+            if busy_here:
                 raise ApiError(409, '転送が終わってから取り出してください')
             if dev['letter']:
                 devices.eject(dev['letter'])
+            jobs.dequeue(dev=dev_id)   # 順番待ちにあれば外す
             return self._json({'ok': True})
         try:
             c = devices.save_conf(lib, dev_id, body.get('conf') or {}) if op == 'conf' or body.get('conf') else devices.conf(lib, dev_id)
@@ -950,27 +952,39 @@ class Handler(BaseHTTPRequestHandler):
         if op == 'contents':
             return self._json(devices.contents(c, dev))
         if op == 'remove':
-            if jobs.state['running']:
-                raise ApiError(409, '転送が終わってからにしてください')
+            if busy_here or any(q['dev'] == dev_id for q in jobs.queue):
+                raise ApiError(409, 'この機械への転送が終わってからにしてください')
             return self._json(devices.remove(c, dev, body.get('ids') or [], body.get('rels') or []))
         if lib.status['scanning']:
             raise ApiError(409, '読み込みが終わってからにしてください')
-        if jobs.state['running']:
-            raise ApiError(409, 'ほかのコピーが終わってからにしてください')
-        ids = [int(i) for i in body.get('ids') or []]
-        try:
-            p = devices.plan(lib, dev, c, ids, body.get('playlists') or [], allow_delete=not body.get('only_add'))
-        except ValueError as e:
-            raise ApiError(400, str(e))
+        body = {k: body.get(k) for k in ('ids', 'playlists', 'only_add')}
         if op == 'plan':
+            p = self._device_plan(dev, c, body)
             return self._json({**{k: v for k, v in p.items() if k not in ('copy', 'planned')},
                                'copy_count': len(p['copy']), 'convert_count': sum(1 for i in p['copy'] if i['conv']),
-                               'copy_sample': [i['rel'] for i in p['copy'][:30]], 'm3u': [m['name'] for m in p['m3u']]})
-        if p['bytes'] > p['free']:
-            raise ApiError(400, f"空きが足りません（要る {p['bytes'] / 1e9:.1f}GB・空き {p['free'] / 1e9:.1f}GB）")
-        jobs.start('device', f"{dev['label'] or dev['letter'] + ':'} へ転送", len(p['copy']) + len(p['delete']),
-                   sum(i['size'] for i in p['copy']), lambda job: devices.run(job, p))
+                               'copy_sample': [i['rel'] for i in p['copy'][:30]], 'm3u': [m['name'] for m in p['m3u']],
+                               'busy': jobs.state['running'], 'queue_len': len(jobs.queue)})
+        label = f"{dev['label'] or dev['letter'] + ':'} へ転送"
+        if jobs.state['running'] or jobs.queue:
+            # ほかのコピー（ほかの機械への転送など）が動いている：順番待ちに入れて、終わったら続けて送る
+            # 中身はそのときに確かめ直す（前の転送で入った曲は飛ばす）
+            n = jobs.enqueue(dev_id, label, body)
+            if not jobs.state['running']:
+                device_queue_next()
+            return self._json(jobs.public() | {'queued': n})
+        if not device_start(dev, c, body, label):
+            n = jobs.enqueue(dev_id, label, body)
+            return self._json(jobs.public() | {'queued': n})
         return self._json(jobs.public())
+
+    @staticmethod
+    def _device_plan(dev, c, body):
+        import devices
+        ids = [int(i) for i in body.get('ids') or []]
+        try:
+            return devices.plan(lib, dev, c, ids, body.get('playlists') or [], allow_delete=not body.get('only_add'))
+        except ValueError as e:
+            raise ApiError(400, str(e))
 
     def scrobble_api(self, op, body):
         """設定の「再生の記録」：Last.fm・ListenBrainz とつなぐ・外す・オンオフ・ためた分を送る"""
@@ -1827,6 +1841,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/job/cancel':
             jobs.state['cancel'] = True
             return self._json(jobs.public())
+        if path == '/api/job/dequeue':
+            jobs.dequeue(qid=int(body.get('qid') or 0))
+            return self._json(jobs.public())
         if path == '/api/cleanup':
             if 'auto_clean' in body:
                 lib.set_setting('auto_clean', bool(body['auto_clean']))
@@ -2389,6 +2406,48 @@ MCP_HTTP = McpHttp()
 
 
 # ---------- スマホ・ほかの PC から使う（家のネットの窓口） ----------
+
+def device_start(dev, c, body, label):
+    """機械への転送を始める（確かめ直してから）。始めたら True、ほかが動いていたら False"""
+    import devices
+    p = Handler._device_plan(dev, c, body)
+    if p['bytes'] > p['free']:
+        raise ApiError(400, f"空きが足りません（要る {p['bytes'] / 1e9:.1f}GB・空き {p['free'] / 1e9:.1f}GB）")
+    return jobs.start('device', label, len(p['copy']) + len(p['delete']), sum(i['size'] for i in p['copy']),
+                      lambda job: devices.run(job, p), dev=dev['id'])
+
+
+_queue_lock = threading.Lock()
+
+
+def device_queue_next():
+    """順番待ちの転送を前から始める（始められないものは知らせて飛ばす）。前の転送が終わったときに呼ばれる"""
+    import devices
+    if not _queue_lock.acquire(blocking=False):
+        return
+    try:
+        while not jobs.state['running']:
+            q = jobs.pop_queue()
+            if not q:
+                return
+            try:
+                while lib.status['scanning']:   # 読み込み中は待つ
+                    time.sleep(2)
+                dev = next((d for d in devices.list_drives(lib.folders()) if d['id'] == q['dev']), None)
+                if not dev:
+                    raise ApiError(404, '機械が見つかりません（外されたかもしれません）')
+                if not device_start(dev, devices.conf(lib, q['dev']), q['body'], q['label']):
+                    with jobs._lock:   # ほかのコピーが先に始まった：前に戻して、それが終わるのを待つ
+                        jobs.queue.insert(0, q)
+                    return
+            except Exception as e:
+                jobs.note(f"{q['label']}：{e}")
+    finally:
+        _queue_lock.release()
+
+
+jobs.after_idle = lambda: threading.Thread(target=device_queue_next, daemon=True).start()
+
 
 class RemoteHandler(Handler):
     """家のネット（とTailscale）から使う窓口。出すのは操作の画面・再生の様子・操作・検索・曲の音・ジャケットだけ。

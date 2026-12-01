@@ -338,7 +338,7 @@ const COLUMNS = [
   // 1 行ずつの小さいジャケット（初めは出さない）
   { k: 'thumb', label: '', menu: 'ジャケット（1曲ずつ）', w: '26px', sort: byNum(t => (t.has_cover || t.folder_cover ? 0 : 1)) },
   // つないでいる機械（USB メモリなど）に入っている曲（機械をつないでいるあいだだけ出す）
-  { k: 'dev', label: '💾', menu: 'デバイスに入っている（つないでいるとき）', w: '30px', val: t => (DEV.onDev.has(t.id) ? '💾' : ''), sort: byNum(t => (DEV.onDev.has(t.id) ? 0 : 1)) },
+  { k: 'dev', label: '💾', menu: 'デバイスに入っている（つないでいるとき）', w: '44px', val: t => (DEV.onDev.get(t.id) || []).map(id => DEV.list.find(d => d.id === id)?.letter || '').join(' '), sort: byNum(t => -(DEV.onDev.get(t.id)?.length || 0)) },
   { k: 'hr', label: 'HR', w: '30px', val: t => (isHiRes(t) ? 'HR' : ''), sort: (a, b) => isHiRes(b) - isHiRes(a) || qualityNum(b) - qualityNum(a) },
   { k: 'no', label: '#', w: '44px', num: true, sort: (a, b) => (a.track || 0) - (b.track || 0) },
   { k: 'title', label: 'タイトル', w: 'minmax(160px, 3fr)', fixed: true, val: tTitle, miss: t => !t.title, sort: byStr(sortTitle) },
@@ -847,7 +847,7 @@ function drawRows() {
       if (k === 'rating') return `<span class="c-rating stars">${starsHtml(t.rating)}</span>`;
       if (k === 'jacket') return '<span class="c-jacket"></span>';
       if (k === 'thumb') { const a = trackArt(t) || albumArt([t]); return `<span class="c-thumb">${a ? `<img loading="lazy" src="${a}" alt="" draggable="false">` : ''}</span>`; }
-      if (k === 'dev') return `<span class="c-dev">${DEV.onDev.has(t.id) ? `<b title="${esc(DEV.onDev.get(t.id).join('・'))}に入っています">💾</b>` : ''}</span>`;
+      if (k === 'dev') return `<span class="c-dev">${devTrackMarks(t)}</span>`;
       if (k === 'hr') return `<span class="c-hr">${isHiRes(t) ? `<b class="hr" title="ハイレゾ（${esc(qualityText(t))}）">HR</b>` : ''}</span>`;
       const miss = c.miss && c.miss(t);
       const v = miss ? '（なし）' : String(c.val(t) ?? '');
@@ -5971,38 +5971,81 @@ async function pollJob() {
   clearTimeout(jobTimer);
   let j;
   try { j = await api('/api/job'); } catch { return; }
+  S.job = j;
+  const hist = j.history || [], notes = j.notes || [], queue = j.queue || [];
+  // 初めて見たとき（画面を開いたとき）は、前に終わったものを知らせない
+  const first = S.jobSeen == null;
+  const fresh = first ? [] : hist.filter(h => h.seq > S.jobSeen);
+  const freshNotes = first ? [] : notes.filter(n => n.seq > S.noteSeen);
+  S.jobSeen = Math.max(S.jobSeen ?? 0, 0, ...hist.map(h => h.seq));
+  S.noteSeen = Math.max(S.noteSeen ?? 0, 0, ...notes.map(n => n.seq));
   const el = $('#jobStatus');
-  if (j.running) {
+  if (j.running || queue.length) {
     const p = j.total_bytes ? Math.round(j.bytes / j.total_bytes * 100) : (j.total ? Math.round(j.done / j.total * 100) : 0);
-    el.innerHTML = `<div class="job-box"><div class="row"><span>${esc(j.label)}中… ${p}%</span><button class="ghost" id="jobCancel">やめる</button></div>
+    el.innerHTML = `<div class="job-box">${j.running ? `<div class="row"><span>${esc(j.label)}中… ${p}%</span><button class="ghost" id="jobCancel">やめる</button></div>
       <div>${j.done} / ${j.total}件・${j.kind === 'convert' ? `${fmt(j.bytes / 1000)} / ${fmt(j.total_bytes / 1000)}` : `${fmtSize(j.bytes)} / ${fmtSize(j.total_bytes)}`}</div>
-      <div class="progress"><div style="width:${p}%"></div></div></div>`;
-    $('#jobCancel').onclick = async () => {
-      if (await ask(`${j.label}をやめますか？（ここまでコピーしたものは残ります）`, 'やめる')) api('/api/job/cancel', {}).catch(() => {});
-    };
+      <div class="progress"><div style="width:${p}%"></div></div>` : ''}
+      ${queue.length ? `<div class="job-q"><span class="muted">順番待ち</span>${queue.map((q, i) => `<div class="row"><span>${i + 1}. ${esc(q.label)}</span><button class="ghost" data-deq="${q.qid}" title="順番待ちから外す（送らない）">✕</button></div>`).join('')}</div>` : ''}</div>`;
     S.jobWatching = true;
     jobTimer = setTimeout(pollJob, 600);
-    return;
+  } else el.innerHTML = '';
+  if (DEV.list.length) renderDevNav();   // 機械の行の「転送中」「待ち」
+  for (const n of freshNotes) toast(n.msg, true);
+  let devDone = false;
+  for (const h of fresh) {
+    const r = h.result || {};
+    const msg = r.cancelled ? `${h.label}をやめました（${h.done}件まで）`
+      : h.kind === 'convert' ? `${h.label}が終わりました（${(r.files || []).length}曲）`
+      : h.kind === 'import' ? `取り込みが終わりました（${r.imported || 0}曲${r.videos ? `・ミュージックビデオ ${r.videos}本` : ''}）`
+      : `${h.label}が終わりました（${h.done}件・${fmtSize(h.bytes)}${r.removed ? `・外した ${r.removed}件` : ''}）`;
+    toast(msg + (h.error_count ? `\nできなかったもの ${h.error_count}件:\n${h.errors.join('\n')}` : ''), !!h.error_count);
+    if (h.kind === 'device') devDone = true;
+    if (h.kind === 'cd' || h.kind === 'convert' || h.kind === 'import') { S.wasScanning = true; setTimeout(pollStatus, 500); if (S.view === 'cd') render(); }
   }
-  el.innerHTML = '';
-  if (!S.jobWatching) return;
-  S.jobWatching = false;
-  const r = j.result || {};
-  const msg = r.cancelled ? `${j.label}をやめました（${j.done}件まで）`
-    : j.kind === 'convert' ? `${j.label}が終わりました（${(r.files || []).length}曲）`
-    : j.kind === 'import' ? `取り込みが終わりました（${r.imported || 0}曲${r.videos ? `・ミュージックビデオ ${r.videos}本` : ''}）`
-    : `${j.label}が終わりました（${j.done}件・${fmtSize(j.bytes)}${r.removed ? `・外した ${r.removed}件` : ''}）`;
-  toast(msg + (j.error_count ? `\nできなかったもの ${j.error_count}件:\n${j.errors.slice(0, 6).join('\n')}` : ''), !!j.error_count);
+  if (!fresh.length) return;
   if (S.view === 'organize') { await loadOrganize(); render(); }
-  if (j.kind === 'device') { DEV.contents = {}; await pollDevices(); await refreshOnDev(); if (S.view === 'device') render(); }
-  if (j.kind === 'cd' || j.kind === 'convert' || j.kind === 'import') { S.wasScanning = true; setTimeout(pollStatus, 500); if (S.view === 'cd') render(); }
+  if (devDone) { DEV.contents = {}; await pollDevices(); await refreshOnDev(); if (S.view === 'device') render(); }
 }
+$('#jobStatus').addEventListener('click', async e => {
+  const dq = e.target.closest('[data-deq]');
+  if (dq) { try { await api('/api/job/dequeue', { qid: +dq.dataset.deq }); } catch (er) { toast(er.message, true); } pollJob(); return; }
+  if (e.target.closest('#jobCancel')) {
+    const j = S.job || {}, nq = (j.queue || []).length;
+    if (await ask(`${j.label}をやめますか？（ここまでコピーしたものは残ります）${nq ? `\n順番待ちの ${nq}件は、このあと続けて送ります（送らないときは ✕ で外してください）` : ''}`, 'やめる')) api('/api/job/cancel', {}).catch(() => {});
+  }
+});
 
 // ---------- デバイス（USB メモリ・SD カード・音楽プレイヤー）への転送 ----------
 const DEV = { list: [], seen: null, presets: {}, plan: null, q: { playlists: '', artists: '', albums: '' } };
 const DEV_FMTS = [['keep', 'そのまま（いちばんいい音）'], ['mp3_320', 'MP3 320kbps（車・古い機械向け）'], ['mp3_256', 'MP3 256kbps'], ['mp3_192', 'MP3 192kbps（小さく）'], ['opus_160', 'Opus 160kbps（小さく・新しい機械向け）']];
 const PRESET_LABELS = { artist_album: 'アーティスト\\アルバム\\番号 曲名', artist_album_year: 'アーティスト\\アルバム (年)\\番号 曲名', artist_dash_album: 'アーティスト - アルバム\\番号 曲名' };
+// 転送を頼んだあと：すぐ始まったか、順番待ちに入ったか
+function devStarted(d, r) {
+  if (r.queued) toast(`ほかのコピーが終わったら、続けて「${devName(d)}」へ送ります（順番待ち ${r.queued}番目）`);
+  S.jobWatching = true; pollJob();
+}
 const devName = d => `${d.label || (d.removable ? 'USB メモリ' : '外付けドライブ')}${d.letter ? `（${d.letter}:）` : ''}`;
+// 機械ごとの色（1つ目は青、2つ目は緑…）。機械を覚えておき、つなぎ直しても同じ色
+const DEV_COLORS = ['#3b82f6', '#22c55e', '#f59e0b', '#ec4899', '#a855f7', '#14b8a6'];
+const DEV_COLOR_NAMES = ['青', '緑', '黄', 'ピンク', '紫', '水色'];
+function devColorIdx(id) {
+  let m; try { m = JSON.parse(localStorage.getItem('mp.devColors') || '{}'); } catch { m = {}; }
+  if (m[id] == null) {
+    const used = new Set(Object.values(m));
+    let i = DEV_COLORS.findIndex((_, k) => !used.has(k));
+    if (i < 0) {   // 6つを超えたら、いまつないでいる機械と重ならない色
+      const now = new Set(DEV.list.filter(d => d.id !== id).map(d => m[d.id]));
+      i = Math.max(0, DEV_COLORS.findIndex((_, k) => !now.has(k)));
+    }
+    m[id] = i; localStorage.setItem('mp.devColors', JSON.stringify(m));
+  }
+  return m[id];
+}
+const devColor = id => DEV_COLORS[devColorIdx(id) % DEV_COLORS.length];
+// 機械の印：その機械の色の小さな札（中はドライブの文字）
+function devChip(d, text) {
+  return `<i class="dev-chip" style="--c:${devColor(d.id)}">${esc(text ?? (d.letter || String(DEV.list.indexOf(d) + 1 || '•')))}</i>`;
+}
 let devTimer;
 async function pollDevices() {
   clearTimeout(devTimer);
@@ -6025,8 +6068,13 @@ async function pollDevices() {
 function renderDevNav() {
   const nav = $('#devNav');
   $('#devHead').hidden = nav.hidden = !DEV.list.length;
-  nav.innerHTML = DEV.list.map(d => `<button data-dev="${d.id}" class="${S.view === 'device' && S.arg === d.id ? 'on' : ''}" title="${esc(devName(d))}：押すと転送の画面。曲やアルバムをここへドラッグすると、その場で送ります">
-    <span>${d.removable ? '💾' : '🗄'} ${esc(devName(d))}</span><span class="n">${fmtSize(d.free)}</span></button>`).join('');
+  const j = S.job || {};
+  nav.innerHTML = DEV.list.map(d => {
+    const st = j.running && j.dev === d.id ? '<span class="n dev-busy">転送中</span>'
+      : (j.queue || []).some(q => q.dev === d.id) ? '<span class="n dev-busy">待ち</span>' : `<span class="n">${fmtSize(d.free)}</span>`;
+    return `<button data-dev="${d.id}" class="${S.view === 'device' && S.arg === d.id ? 'on' : ''}" title="${esc(devName(d))}：押すと転送の画面。曲やアルバムをここへドラッグすると、その場で送ります。一覧の ${DEV_COLOR_NAMES[devColorIdx(d.id) % DEV_COLORS.length]}の印は、この機械に入っている曲">
+    <span>${devChip(d)} ${esc(devName(d))}</span>${st}</button>`;
+  }).join('');
 }
 $('#devNav').onclick = e => { const b = e.target.closest('[data-dev]'); if (b) navigate('device', b.dataset.dev); };
 // 曲・アルバムを落とすと、その場で送る（足すだけ。消さない）
@@ -6040,18 +6088,31 @@ $('#devNav').ondrop = async e => {
   devSend(DEV.list.find(x => x.id === b.dataset.dev), ids);
 };
 // ---------- ミュージックの一覧に「機械に入っている」印 ----------
-DEV.onDev = new Map();   // 曲の番号 → [入っている機械の名前]
+DEV.onDev = new Map();   // 曲の番号 → [入っている機械の番号]
+// 曲の一覧の列：入っている機械の札を並べる
+function devTrackMarks(t) {
+  const ids = DEV.onDev.get(t.id);
+  if (!ids) return '';
+  const ds = ids.map(id => DEV.list.find(d => d.id === id)).filter(Boolean);
+  return `<span class="dev-marks" title="${esc(ds.map(devName).join('・'))}に入っています">${ds.map(d => devChip(d)).join('')}</span>`;
+}
+// アルバムのカード：機械ごとに、何曲入っているか（全部なら文字だけ、一部なら 3/10）
 function devBadge(ts) {
   if (!DEV.onDev.size) return '';
-  const n = ts.filter(t => DEV.onDev.has(t.id)).length;
-  if (!n) return '';
-  return `<span class="dev-mark" title="デバイスに ${n} / ${ts.length}曲 入っています">💾${n < ts.length ? ` ${n}/${ts.length}` : ''}</span>`;
+  const out = [], tip = [];
+  for (const d of DEV.list) {
+    const n = ts.filter(t => DEV.onDev.get(t.id)?.includes(d.id)).length;
+    if (!n) continue;
+    out.push(devChip(d, n < ts.length ? `${d.letter ? d.letter + ' ' : ''}${n}/${ts.length}` : null));
+    tip.push(`${devName(d)}：${n} / ${ts.length}曲`);
+  }
+  return out.length ? `<span class="dev-mark" title="${esc(tip.join('\n'))}">${out.join('')}</span>` : '';
 }
 async function refreshOnDev() {
   const m = new Map();
   for (const d of DEV.list) {
     const ct = await loadDevContents(d, true);
-    for (const x of ct.tracks) if (x.id != null) { if (!m.has(x.id)) m.set(x.id, []); m.get(x.id).push(devName(d)); }
+    for (const x of ct.tracks) if (x.id != null) { if (!m.has(x.id)) m.set(x.id, []); m.get(x.id).push(d.id); }
   }
   DEV.onDev = m;
   // 曲の一覧の「💾」列：機械をつないでいるあいだだけ出す（自分で出し入れしたら、そのまま）
@@ -6070,7 +6131,7 @@ DEV.contents = {};   // 機械の番号 → { tracks, others, at }
 function devHeadHtml(d) {
   const used = d.total - d.free;
   const ct = DEV.contents[d.id];
-  return `<div class="dev-head"><span class="dev-ic">${d.removable ? '💾' : '🗄'}</span><div><b>${esc(devName(d))}</b>
+  return `<div class="dev-head"><span class="dev-ic">${d.removable ? '💾' : '🗄'}</span><div><b>${devChip(d)} ${esc(devName(d))}</b>
       <div class="muted">${esc(d.fs)} · ${fmtSize(d.total)} 中 ${fmtSize(used)} 使用 · 空き ${fmtSize(d.free)}${ct ? ` · Kanade が入れた曲 ${ct.tracks.length}曲` : ''}</div>
       <div class="dev-bar"><i style="width:${Math.round(used / d.total * 100)}%"></i></div></div><span class="sp"></span>
       <button id="devSync" class="primary" title="「転送設定」で選んだものに、機械の中身をそろえる">⟳ 同期</button>
@@ -6144,9 +6205,8 @@ async function devSync(d) {
     const p = await api(`/api/devices/${d.id}/plan`, body);
     if (!(p.copy_count || p.delete.length || p.m3u.length)) { toast('もうそろっています（足すものも消すものもありません）'); return; }
     if (p.bytes > p.free) { toast(`空きが足りません（要る ${fmtSize(p.bytes)}・空き ${fmtSize(p.free)}）`, true); return; }
-    if (!(await ask(`${devName(d)}を同期します。\n足す ${p.copy_count}曲（約 ${fmtSize(p.bytes)}）・もう入っている ${p.same}曲・消す ${p.delete.length}曲（Kanade が入れた曲だけ）`, '同期する'))) return;
-    await api(`/api/devices/${d.id}/run`, body);
-    S.jobWatching = true; pollJob();
+    if (!(await ask(`${devName(d)}を同期します。\n足す ${p.copy_count}曲（約 ${fmtSize(p.bytes)}）・もう入っている ${p.same}曲・消す ${p.delete.length}曲（Kanade が入れた曲だけ）${p.busy ? '\n（いまほかのコピーが動いているので、順番待ちに入れて、終わったら続けて送ります）' : ''}`, '同期する'))) return;
+    devStarted(d, await api(`/api/devices/${d.id}/run`, body));
   } catch (e) { toast(e.message, true); }
 }
 // 曲を機械へ送る（足すだけ。ドラッグ・右クリックから）
@@ -6154,7 +6214,7 @@ async function devSend(d, ids) {
   ids = ids.filter(id => S.byId.has(id) && !S.byId.get(id).isVideo);
   if (!d || !ids.length) return;
   if (!(await ask(`${ids.length}曲を「${devName(d)}」へ送りますか？（形式・名前の付け方は、この機械の転送設定のとおり。もう入っている曲は飛ばします）`, '送る'))) return;
-  try { await api(`/api/devices/${d.id}/run`, { ids, only_add: true }); S.jobWatching = true; pollJob(); }
+  try { devStarted(d, await api(`/api/devices/${d.id}/run`, { ids, only_add: true })); }
   catch (er) { toast(er.message, true); }
 }
 // この機械から消す（Kanade が入れた曲だけ。機械の画面の右クリック）
@@ -6267,7 +6327,7 @@ function showDeviceSettings(c, d) {
           ${!(p.copy_count || p.delete.length) ? '<span class="muted">足すものも消すものもありません</span>' : ''}</div></div>`;
       $('#devRun').onclick = async () => {
         if (p.delete.length && !(await ask(`${devName(d)}から ${p.delete.length}曲を消します（Kanade が前に入れた曲だけ）。よろしいですか？`, '転送する'))) return;
-        try { await api(`/api/devices/${d.id}/run`, body); box.innerHTML = '<p class="muted">転送しています。進み具合は左下に出ます。</p>'; S.jobWatching = true; pollJob(); }
+        try { const r = await api(`/api/devices/${d.id}/run`, body); box.innerHTML = `<p class="muted">${r.queued ? `順番待ちに入れました（${r.queued}番目）。ほかのコピーが終わったら続けて送ります。` : '転送しています。'}進み具合は左下に出ます。</p>`; devStarted(d, r); }
         catch (e) { toast(e.message, true); }
       };
     } catch (e) { box.innerHTML = `<p class="err-text">${esc(e.message)}</p>`; }

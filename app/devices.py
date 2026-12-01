@@ -61,12 +61,15 @@ def list_drives(skip_roots=()):
     """転送先になる機械：取り外せるドライブと、USB の外付けドライブ（Windows の入っているドライブ・読み込むフォルダのあるドライブは出さない）"""
     import shutil
     test = os.environ.get('KANADE_TEST_DEVICE')   # 確かめ用：このフォルダだけを、つながっている機械として見せる（本物の機械は見ない）
-    if test:
-        if not os.path.isdir(test):
-            return []
-        u = shutil.disk_usage(test)
-        return [{'id': 'TEST0001', 'root': os.path.join(test, ''), 'letter': '', 'label': '確かめ用の機械', 'fs': 'NTFS',
-                 'total': u.total, 'free': u.free, 'removable': True}]
+    if test:   # 「;」で区切ると、いくつも（TEST0001・TEST0002…）
+        out = []
+        for i, t in enumerate(test.split(';'), 1):
+            if os.path.isdir(t):
+                u = shutil.disk_usage(t)
+                out.append({'id': f'TEST{i:04d}', 'root': os.path.join(t, ''), 'letter': '', 'fs': 'NTFS',
+                            'label': '確かめ用の機械' + (f' {i}' if i > 1 else ''),
+                            'total': u.total, 'free': u.free, 'removable': True})
+        return out
     sysd = os.path.splitdrive(os.environ.get('SystemRoot', 'C:\\'))[0].upper()
     skip = {os.path.splitdrive(os.path.abspath(r))[0].upper() for r in skip_roots} | {sysd}
     mask = k32.GetLogicalDrives()

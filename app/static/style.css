@@ -741,6 +741,8 @@ dialog code { background: var(--bg); border: 1px solid var(--line); border-radiu
 .job-box { display: flex; flex-direction: column; gap: 4px; }
 .job-box .row { margin: 0; justify-content: space-between; }
 .job-box button { padding: 0 8px; font-size: 12px; }
+.job-box .row > span { flex: 1; min-width: 0; }
+.job-box .row > button { flex: none; white-space: nowrap; }
 .bk-last { font-size: 12px; color: var(--muted); margin: 8px 0 12px; }
 .bk-sum { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; margin-bottom: 10px; }
 .bk-sum b { font-size: 16px; }
@@ -1082,4 +1084,11 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 
 /* デバイスに入っている印（曲の一覧の列・アルバムのカード） */
 .c-dev { text-align: center; font-size: 12px; }
-.card .dev-mark { position: absolute; right: 6px; top: 6px; background: #000b; color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 9px; }
+.card .dev-mark { position: absolute; right: 6px; top: 6px; display: flex; gap: 3px; }
+/* 機械ごとの色の札（中はドライブの文字） */
+.dev-chip { display: inline-block; min-width: 15px; padding: 0 4px; border-radius: 4px; background: var(--c); color: #fff; font: 700 10px/15px system-ui, sans-serif; font-style: normal; text-align: center; box-shadow: 0 0 0 1px #0003; vertical-align: middle; }
+.card .dev-mark .dev-chip { font-size: 11px; line-height: 17px; padding: 0 6px; }
+.dev-marks { display: inline-flex; gap: 2px; }
+#devNav .dev-busy { color: var(--accent, #3b82f6); font-weight: 600; }
+.job-q { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; font-size: 12px; }
+.job-q .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
