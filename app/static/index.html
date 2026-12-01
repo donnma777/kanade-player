@@ -125,9 +125,8 @@
       <button id="btnCast" class="ghost cast-btn" title="テレビなどで再生（キャスト）">
         <svg viewBox="0 0 24 24" width="18" height="18" id="castIcon"><path fill="currentColor" d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg><span id="castName"></span></button>
       <button id="btnLyr" class="ghost eq-btn" title="歌詞をバーに出す（時刻つきの歌詞のとき）">歌詞</button>
-      <button id="btnEq" class="ghost eq-btn" title="イコライザー">EQ</button>
+      <button id="btnEq" class="ghost eq-btn" title="イコライザー・カラオケ">EQ</button>
       <button id="btnRate" class="ghost eq-btn" title="再生の速さ（Ctrl+Shift+＞ ＜）。曲を変えても同じ速さのまま">1.0×</button>
-      <button id="btnKara" class="ghost eq-btn" title="カラオケ：真ん中にあるボーカルを小さくする（Ctrl+K）">カラオケ</button>
       <div class="vol-wrap" id="volWrap">
         <button id="btnMute" class="ghost icon vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="19" height="19" id="volIcon"></svg><span class="vol-level"><i id="volLevel"></i></span></button>
         <div class="vol-pop"><span id="volPct">80</span><input id="volume" type="range" min="0" max="100" value="80" title="音量"></div>
@@ -172,7 +171,6 @@
     </div>
     <button id="bigEq" class="ghost" title="イコライザー">EQ</button>
     <button id="bigRate" class="ghost" title="再生の速さ">1.0×</button>
-    <button id="bigKara" class="ghost" title="カラオケ（ボーカルを小さくする）">カラオケ</button>
     <button id="bigSleep" class="ghost" title="スリープタイマー">⏾</button>
     <button id="bigLyr" class="ghost" title="歌詞を出す・隠す">歌詞</button>
     <button id="bigJk" class="ghost" title="ジャケットを大きく出して、曲名・操作・歌詞をその上に重ねる（J）">ジャケット</button>
@@ -209,6 +207,11 @@
     <button id="eqClose" class="ghost" title="閉じる">✕</button>
   </div>
   <div class="eq" id="eqBands"></div>
+  <div class="eq-acts" id="eqActs"></div>
+  <div class="eq-kara">
+    <label class="check" title="真ん中にあるボーカルを小さくします。ボーカルが左右に広がっている曲・モノラルの曲では、うまく消えません。ミュージックビデオ・キャストでは効きません"><input type="checkbox" id="eqKara"> カラオケ（真ん中のボーカルを小さくする）</label>
+    <span class="muted">Ctrl+K</span>
+  </div>
 </div>
 
 <dialog id="settings">

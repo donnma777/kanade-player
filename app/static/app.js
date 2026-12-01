@@ -3033,7 +3033,8 @@ function applyKaraoke(quiet) {
     G.dry.gain.setTargetAtTime(on ? 0 : 1, now, quiet ? 0.001 : 0.05);
     G.wet.gain.setTargetAtTime(on ? 1.3 : 0, now, quiet ? 0.001 : 0.05);   // 打ち消した分、少し大きく
   }
-  for (const id of ['#btnKara', '#bigKara']) $(id)?.classList.toggle('on', on);
+  if ($('#eqKara')) $('#eqKara').checked = on;
+  updateEqBtn();
 }
 function setKaraoke(on) {
   PB.karaoke = on === undefined || on === null ? !PB.karaoke : !!on;
@@ -3381,9 +3382,16 @@ const EQ_PRESETS = {
   classical: ['クラシック', [3, 2, 1, 0, 0, 0, -1, -1, 1, 2]],
   loudness: ['小さい音でも聴きやすく', [5, 4, 1, 0, -1, 0, -1, 0, 3, 5]],
 };
-const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), resume: false, xfade: 0, xfAlbum: true, rate: 1, karaoke: false },
+const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), eqUser: [], resume: false, xfade: 0, xfAlbum: true, rate: 1, karaoke: false },
   JSON.parse(localStorage.getItem('mp.playback') || '{}'));
 const savePB = () => localStorage.setItem('mp.playback', JSON.stringify(PB));
+if (!Array.isArray(PB.eqUser)) PB.eqUser = [];
+// プリセットの名前と帯（もとからあるもの・自分で名前を付けたもの〈u:番号〉）
+function eqPresetInfo(key) {
+  if (EQ_PRESETS[key]) return { name: EQ_PRESETS[key][0], eq: EQ_PRESETS[key][1] };
+  const u = key?.startsWith('u:') && PB.eqUser.find(x => 'u:' + x.id === key);
+  return u ? { name: u.name, eq: u.eq, user: u } : null;
+}
 let G = null; // { ctx, filters, gain }
 
 // 音は audio → イコライザー → 音量 → 再生機器 の順に通す。最初に再生したときに作る
@@ -3517,11 +3525,58 @@ $('#lyricsOnline').onchange = e => { PB.lyricsOnline = e.target.checked; savePB(
 // イコライザーは再生バーの「EQ」から開く
 function renderEqPanel() {
   $('#eqOn').checked = PB.eqOn;
+  $('#eqKara').checked = !!PB.karaoke;
+  if (PB.eqPreset !== 'custom' && !eqPresetInfo(PB.eqPreset)) PB.eqPreset = 'custom';
   $('#eqPreset').innerHTML = Object.entries(EQ_PRESETS).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join('') +
-    '<option value="custom">自分で調整</option>';
+    (PB.eqUser.length ? `<optgroup label="自分のプリセット">${PB.eqUser.map(u => `<option value="u:${u.id}">${esc(u.name)}</option>`).join('')}</optgroup>` : '') +
+    '<option value="custom">自分で調整（保存していない）</option>';
   $('#eqPreset').value = PB.eqPreset;
+  renderEqActions();
   renderEqBands();
 }
+// 「名前を付けて保存」と、自分のプリセットの「上書き・名前を変える・消す」
+function renderEqActions() {
+  const cur = eqPresetInfo(PB.eqPreset);
+  const from = PB.eqPreset === 'custom' && eqPresetInfo(PB.eqFrom)?.user;
+  $('#eqActs').innerHTML = `<button class="ghost" data-eqa="save" title="今の帯の設定に名前を付けて、プルダウンに足す">名前を付けて保存…</button>`
+    + (from ? `<button class="ghost" data-eqa="over" title="変えた帯の設定で「${esc(from.name)}」を上書きする">「${esc(from.name)}」に上書き</button>` : '')
+    + (cur?.user ? `<button class="ghost" data-eqa="rename">名前を変える…</button><button class="ghost" data-eqa="del">消す</button>` : '');
+}
+$('#eqActs').onclick = async e => {
+  const a = e.target.closest('[data-eqa]')?.dataset.eqa;
+  if (!a) return;
+  const cur = eqPresetInfo(PB.eqPreset)?.user;
+  if (a === 'save') {
+    const base = eqPresetInfo(PB.eqPreset)?.name;
+    let name = await askText('このイコライザーの設定に名前を付けてください', PB.eqPreset !== 'custom' && !EQ_PRESETS[PB.eqPreset] ? base : `自分の設定 ${PB.eqUser.length + 1}`, '保存');
+    if (!name) return;
+    name = name.slice(0, 40);
+    const same = PB.eqUser.find(u => u.name === name);
+    if (same) {
+      if (!(await ask(`「${name}」はもうあります。上書きしますか？`, '上書きする'))) return;
+      same.eq = PB.eq.slice(); PB.eqPreset = 'u:' + same.id;
+    } else {
+      const id = Math.max(0, ...PB.eqUser.map(u => u.id)) + 1;
+      PB.eqUser.push({ id, name, eq: PB.eq.slice() });
+      PB.eqPreset = 'u:' + id;
+    }
+    toast(`イコライザー「${name}」を保存しました`);
+  } else if (a === 'over') {
+    const u = eqPresetInfo(PB.eqFrom)?.user; if (!u) return;
+    u.eq = PB.eq.slice(); PB.eqPreset = 'u:' + u.id;
+    toast(`「${u.name}」を上書きしました`);
+  } else if (a === 'rename' && cur) {
+    const name = await askText('新しい名前', cur.name, '変える');
+    if (!name) return;
+    cur.name = name.slice(0, 40);
+  } else if (a === 'del' && cur) {
+    if (!(await ask(`イコライザー「${cur.name}」を消しますか？（今の音はそのまま）`, '消す'))) return;
+    PB.eqUser = PB.eqUser.filter(u => u !== cur);
+    PB.eqPreset = 'custom';
+  }
+  PB.eqFrom = null;
+  savePB(); renderEqPanel();
+};
 
 function toggleEq(open = $('#eqPop').hidden) {
   $('#eqPop').hidden = !open;
@@ -3530,8 +3585,7 @@ function toggleEq(open = $('#eqPop').hidden) {
   if (open) renderEqPanel();
 }
 $('#btnEq').onclick = () => { $('#eqPop').classList.remove('in-big'); toggleEq(); };
-$('#btnKara').onclick = () => setKaraoke();
-$('#bigKara').onclick = () => setKaraoke();
+$('#eqKara').onchange = e => setKaraoke(e.target.checked);
 $('#bigRate').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); rateMenu(r.left - 40, r.bottom + 6); };
 applyKaraoke(true);
 function rateMenu(x, y) {
@@ -3545,19 +3599,26 @@ $('#btnRate').onclick = e => {
 applyRate();
 $('#eqClose').onclick = () => toggleEq(false);
 document.addEventListener('mousedown', e => {
-  if (!$('#eqPop').hidden && !e.target.closest('#eqPop, #btnEq, #bigEq')) toggleEq(false);
+  if (!$('#eqPop').hidden && !e.target.closest('#eqPop, #btnEq, #bigEq, #ask')) toggleEq(false);
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#eqPop').hidden) toggleEq(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#eqPop').hidden && !$('#ask').open) toggleEq(false); });
 
 function renderEqBands() {
   const box = $('#eqBands');
   box.classList.toggle('off', !PB.eqOn);
-  $('#btnEq').classList.toggle('on', PB.eqOn);
-  $('#btnEq').title = PB.eqOn ? `イコライザー：${EQ_PRESETS[PB.eqPreset]?.[0] || '自分で調整'}` : 'イコライザー（使っていない）';
+  updateEqBtn();
   box.innerHTML = EQ_FREQS.map((f, i) => `<div>
     <div class="db" data-db="${i}">${PB.eq[i] > 0 ? '+' : ''}${PB.eq[i]}</div>
     <input type="range" min="-12" max="12" step="1" value="${PB.eq[i]}" data-band="${i}">
     <div>${f >= 1000 ? f / 1000 + 'k' : f}</div></div>`).join('');
+}
+
+// 「EQ」ボタン：イコライザーかカラオケを使っているとき光らせる
+function updateEqBtn() {
+  const on = PB.eqOn || PB.karaoke;
+  const parts = [PB.eqOn ? `イコライザー：${eqPresetInfo(PB.eqPreset)?.name || '自分で調整'}` : 'イコライザー（使っていない）'];
+  if (PB.karaoke) parts.push('カラオケ：オン（Ctrl+K）');
+  for (const id of ['#btnEq', '#bigEq']) { const b = $(id); if (!b) continue; b.classList.toggle('on', on); b.title = parts.join('・'); }
 }
 
 $('#sinkSelect').onchange = async e => {
@@ -3587,16 +3648,17 @@ $('#rgPre').onchange = e => { PB.rgPre = Math.max(-12, Math.min(12, +e.target.va
 $('#eqOn').onchange = e => { PB.eqOn = e.target.checked; savePB(); applyEq(); renderEqBands(); };
 $('#eqPreset').onchange = e => {
   PB.eqPreset = e.target.value;
-  if (EQ_PRESETS[PB.eqPreset]) PB.eq = EQ_PRESETS[PB.eqPreset][1].slice();
-  PB.eqOn = true; $('#eqOn').checked = true;
-  savePB(); applyEq(); renderEqBands();
+  const info = eqPresetInfo(PB.eqPreset);
+  if (info) PB.eq = info.eq.slice();
+  PB.eqOn = true; $('#eqOn').checked = true; PB.eqFrom = null;
+  savePB(); applyEq(); renderEqActions(); renderEqBands();
 };
-$('#eqReset').onclick = () => { PB.eq = EQ_PRESETS.flat[1].slice(); PB.eqPreset = 'flat'; $('#eqPreset').value = 'flat'; savePB(); applyEq(); renderEqBands(); };
+$('#eqReset').onclick = () => { PB.eq = EQ_PRESETS.flat[1].slice(); PB.eqPreset = 'flat'; PB.eqFrom = null; $('#eqPreset').value = 'flat'; savePB(); applyEq(); renderEqActions(); renderEqBands(); };
 $('#eqBands').oninput = e => {
   const i = e.target.dataset.band;
   if (i === undefined) return;
   PB.eq[i] = +e.target.value;
-  PB.eqPreset = 'custom'; $('#eqPreset').value = 'custom';
+  if (PB.eqPreset !== 'custom') { PB.eqFrom = PB.eqPreset; PB.eqPreset = 'custom'; $('#eqPreset').value = 'custom'; renderEqActions(); }
   $(`[data-db="${i}"]`).textContent = (PB.eq[i] > 0 ? '+' : '') + PB.eq[i];
   savePB(); applyEq();
 };
@@ -4007,6 +4069,7 @@ function syncBigControls() {
   $('#bigVolIcon').innerHTML = $('#volIcon').innerHTML;
   $('#bigMute').classList.toggle('muted', +$('#volume').value === 0);
   $('#bigEq').classList.toggle('on', $('#btnEq').classList.contains('on'));
+  $('#bigEq').title = $('#btnEq').title;
   $('#bigSleep').classList.toggle('on', $('#btnSleep').classList.contains('on'));
   $('#bigSleep').title = $('#btnSleep').title;
 }
