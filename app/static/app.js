@@ -6087,6 +6087,7 @@ function devStarted(d, r) {
   if (r.queued) toast(`ほかのコピーが終わったら、続けて「${devName(d)}」へ送ります（順番待ち ${r.queued}番目）`);
   S.jobWatching = true; pollJob();
 }
+const devIcon = d => (d.kind === 'mtp' ? '📱' : d.removable ? '💾' : '🗄');
 const devName = d => `${d.label || (d.removable ? 'USB メモリ' : '外付けドライブ')}${d.letter ? `（${d.letter}:）` : ''}`;
 // 機械ごとの色（1つ目は青、2つ目は緑…）。機械を覚えておき、つなぎ直しても同じ色
 const DEV_COLORS = ['#3b82f6', '#22c55e', '#f59e0b', '#ec4899', '#a855f7', '#14b8a6'];
@@ -6119,6 +6120,10 @@ async function pollDevices() {
     DEV.presets = r.presets;
     if (DEV.seen) for (const d of r.devices) if (!DEV.seen.has(d.id)) toast(`${devName(d)}をつなぎました。左の「デバイス」から曲を送れます`);
     DEV.seen = new Set(r.devices.map(d => d.id));
+    // スマホをつないだが中が見えない（ロック中・「充電だけ」）：1回だけ知らせる
+    DEV.waitTold ||= new Set();
+    for (const w of r.waiting || []) if (!DEV.waitTold.has(w)) { DEV.waitTold.add(w); toast(`${w}の中が見えません。スマホのロックを外して、USB の使い方を「ファイル転送」にしてください`, true); }
+    for (const w of [...DEV.waitTold]) if (!(r.waiting || []).includes(w)) DEV.waitTold.delete(w);
     // 設定は画面で変えたもの（まだ保存していないかもしれない）を残す。空きなどだけ新しくする
     const old = new Map(DEV.list.map(d => [d.id, d]));
     DEV.list = r.devices.map(d => (old.has(d.id) ? Object.assign(old.get(d.id), { ...d, conf: old.get(d.id).conf }) : d));
@@ -6194,7 +6199,7 @@ DEV.contents = {};   // 機械の番号 → { tracks, others, at }
 function devHeadHtml(d) {
   const used = d.total - d.free;
   const ct = DEV.contents[d.id];
-  return `<div class="dev-head"><span class="dev-ic">${d.removable ? '💾' : '🗄'}</span><div><b>${devChip(d)} ${esc(devName(d))}</b>
+  return `<div class="dev-head"><span class="dev-ic">${devIcon(d)}</span><div><b>${devChip(d)} ${esc(devName(d))}</b>
       <div class="muted">${esc(d.fs)} · ${fmtSize(d.total)} 中 ${fmtSize(used)} 使用 · 空き ${fmtSize(d.free)}${ct ? ` · Kanade が入れた曲 ${ct.tracks.length}曲` : ''}</div>
       <div class="dev-bar"><i style="width:${Math.round(used / d.total * 100)}%"></i></div></div><span class="sp"></span>
       <button id="devSync" class="primary" title="「転送設定」で選んだものに、機械の中身をそろえる">⟳ 同期</button>

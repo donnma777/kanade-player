@@ -6,3 +6,5 @@ pyatv==0.18.0
 srptools<2
 soundfile>=0.12
 numpy>=1.26
+# Android のスマホなど（MTP）への転送：Windows の WPD を使う
+comtypes>=1.4

@@ -960,7 +960,7 @@ class Handler(BaseHTTPRequestHandler):
         body = {k: body.get(k) for k in ('ids', 'playlists', 'only_add')}
         if op == 'plan':
             p = self._device_plan(dev, c, body)
-            return self._json({**{k: v for k, v in p.items() if k not in ('copy', 'planned')},
+            return self._json({**{k: v for k, v in p.items() if k not in ('copy', 'planned') and not k.startswith('_')},
                                'copy_count': len(p['copy']), 'convert_count': sum(1 for i in p['copy'] if i['conv']),
                                'copy_sample': [i['rel'] for i in p['copy'][:30]], 'm3u': [m['name'] for m in p['m3u']],
                                'busy': jobs.state['running'], 'queue_len': len(jobs.queue)})
@@ -1081,7 +1081,7 @@ class Handler(BaseHTTPRequestHandler):
             # つながっている USB メモリ・SD カード・音楽プレイヤーなど（とそれぞれの転送の設定）
             import devices
             ds = devices.list_drives(lib.folders())
-            return self._json({'devices': [{**d, 'conf': devices.conf(lib, d['id'])} for d in ds],
+            return self._json({'devices': [{**d, 'conf': devices.conf(lib, d['id'])} for d in ds], 'waiting': devices.mtp_waiting(),
                                'presets': organize.PRESETS})
         if path == '/api/port':
             return self._json({'port': PORT, 'next': portconf.read(), 'default': portconf.DEFAULT})

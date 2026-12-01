@@ -1054,6 +1054,8 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 #devNav button { text-align: left; background: transparent; border-color: transparent; padding: 7px 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; }
 #devNav button:hover, #devNav button.drop { background: var(--bg3); }
 #devNav button.on { background: var(--sel); color: #fff; }
+#devNav button > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#devNav button .n { flex: none; }
 #devNav .n { font-size: 11px; color: var(--muted); }
 .dev-head { display: flex; align-items: center; gap: 14px; }
 .dev-head .dev-ic { font-size: 34px; }
