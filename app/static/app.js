@@ -8553,20 +8553,51 @@ $('#setSide').onclick = e => {
   openSettings(k);
 };
 // 設定の「このアプリについて」：新しい版があるか（押したときだけ GitHub に聞く）
+// ---------- 新しい版があるか（GitHub の Releases に聞く） ----------
+const verNum = v => String(v || '').split('.').map(n => parseInt(n, 10) || 0);
+const verNewer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+async function fetchLatest() {
+  const r = await fetch('https://api.github.com/repos/donnma777/kanade-player/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+  if (!r.ok) throw new Error(`GitHub：${r.status}`);
+  const j = await r.json();
+  // ZIP を直接落とすリンク（リリースのページには、Kanade.exe の入っていない「Source code」も並んでいてまぎらわしいので）
+  const zip = (j.assets || []).find(a => /^Kanade-[\d.]+-win64\.zip$/.test(a.name)) || (j.assets || []).find(a => /win64\.zip$/.test(a.name));
+  return { latest: String(j.tag_name || '').replace(/^v/, ''), page: j.html_url || '', zip: zip ? zip.browser_download_url : '', zipName: zip ? zip.name : '' };
+}
 $('#btnUpdateCheck').onclick = async () => {
   const out = $('#updateResult');
   out.textContent = '確かめています…';
   try {
-    const r = await fetch('https://api.github.com/repos/donnma777/kanade-player/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
-    if (!r.ok) throw new Error(`GitHub：${r.status}`);
-    const j = await r.json();
-    const latest = String(j.tag_name || '').replace(/^v/, '');
-    const num = v => v.split('.').map(n => parseInt(n, 10) || 0);
-    const newer = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
-    // ZIP を直接落とすリンク（リリースのページには、Kanade.exe の入っていない「Source code」も並んでいてまぎらわしいので）
-    const zip = (j.assets || []).find(a => /^Kanade-[\d.]+-win64\.zip$/.test(a.name)) || (j.assets || []).find(a => /win64\.zip$/.test(a.name));
-    out.innerHTML = latest && newer(latest, S.version || '0')
-      ? `新しい版 <b>${esc(latest)}</b> があります。${zip ? `<a href="${esc(zip.browser_download_url)}" target="_blank" rel="noopener">${esc(zip.name)} を落とす ↓</a>（Kanade を閉じて、同じ場所に上書きで展開）・<a href="${esc(j.html_url)}" target="_blank" rel="noopener">変わったこと ↗</a>` : `<a href="${esc(j.html_url)}" target="_blank" rel="noopener">ダウンロード ↗</a>（同じ場所に上書きで展開）`}`
-      : `いちばん新しい版です（${esc(S.version || latest)}）`;
+    const u = await fetchLatest();
+    localStorage.setItem('mp.updateInfo', JSON.stringify(u)); localStorage.setItem('mp.updateAt', String(Date.now()));
+    out.innerHTML = u.latest && verNewer(u.latest, S.version || '0')
+      ? `新しい版 <b>${esc(u.latest)}</b> があります。${u.zip ? `<a href="${esc(u.zip)}" target="_blank" rel="noopener">${esc(u.zipName)} を落とす ↓</a>（Kanade を閉じて、同じ場所に上書きで展開）・<a href="${esc(u.page)}" target="_blank" rel="noopener">変わったこと ↗</a>` : `<a href="${esc(u.page)}" target="_blank" rel="noopener">ダウンロード ↗</a>（同じ場所に上書きで展開）`}`
+      : `いちばん新しい版です（${esc(S.version || u.latest)}）`;
+    showUpdateNote(u);
   } catch (e) { out.textContent = '確かめられませんでした：' + e.message; }
 };
+// 起動したときに確かめる（1 日 1 回まで。そのあいだは前の答えを使う）。新しい版があれば左下に出す。✕ でその版は出さない
+$('#updateAuto').checked = localStorage.getItem('mp.updateAuto') !== '0';
+$('#updateAuto').onchange = e => { localStorage.setItem('mp.updateAuto', e.target.checked ? '1' : '0'); if (!e.target.checked) $('#updateNote').hidden = true; };
+function showUpdateNote(u) {
+  const el = $('#updateNote');
+  if (!u || !u.latest || !S.version || !verNewer(u.latest, S.version) || localStorage.getItem('mp.updateSkip') === u.latest || localStorage.getItem('mp.updateAuto') === '0') { el.hidden = true; return; }
+  el.innerHTML = `<b>新しい版 ${esc(u.latest)} があります</b>
+    <div class="row">${u.zip ? `<a class="btn" href="${esc(u.zip)}" target="_blank" rel="noopener" title="${esc(u.zipName)}。Kanade を閉じて、同じ場所に上書きで展開してください">落とす ↓</a>` : ''}
+      <a href="${esc(u.page)}" target="_blank" rel="noopener">変わったこと</a><button class="ghost" data-skip title="この版はもう知らせない">✕</button></div>`;
+  el.hidden = false;
+  el.querySelector('[data-skip]').onclick = () => { localStorage.setItem('mp.updateSkip', u.latest); el.hidden = true; };
+}
+async function autoUpdateCheck() {
+  if (localStorage.getItem('mp.updateAuto') === '0') return;
+  for (let n = 0; !S.version && n < 20; n++) await new Promise(r => setTimeout(r, 500));   // 版を読み終えるまで
+  if (!S.version) return;
+  let u = null;
+  try { u = JSON.parse(localStorage.getItem('mp.updateInfo') || 'null'); } catch { /* 壊れていれば聞き直す */ }
+  if (!u || Date.now() - (+localStorage.getItem('mp.updateAt') || 0) > 20 * 3600 * 1000) {
+    try { u = await fetchLatest(); localStorage.setItem('mp.updateInfo', JSON.stringify(u)); localStorage.setItem('mp.updateAt', String(Date.now())); }
+    catch { return; }   // つながらないときは黙っておく
+  }
+  showUpdateNote(u);
+}
+setTimeout(autoUpdateCheck, 5000);
