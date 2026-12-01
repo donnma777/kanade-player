@@ -235,6 +235,8 @@
     <div class="tabs tool-tabs" id="toolTabs">
       <button data-tool-tab="export" class="on">一覧を書き出す</button>
       <button data-tool-tab="ytm">YouTube Music 照合</button>
+      <button data-tool-tab="obs">配信（OBS）</button>
+      <button data-tool-tab="lan">スマホ・ほかの PC から使う</button>
     </div>
     <div data-tool-page="export" class="tool-page">
       <p class="muted">ライブラリの曲情報を表計算ソフトで確認できます。</p>
@@ -245,6 +247,24 @@
       </div>
     </div>
     <div data-tool-page="ytm" class="tool-page" hidden><div id="ytmTool"></div></div>
+    <div data-tool-page="lan" class="tool-page" hidden>
+      <p class="muted">同じ家のネット（Wi-Fi）につないだスマホやほかの PC のブラウザから、Kanade を操作したり（PC で鳴らす）、曲をその機械で聴いたりできます。オンにしたときだけ、家のネットに窓口を開きます。</p>
+      <label class="check"><input type="checkbox" id="lanOn"> スマホ・ほかの PC から使えるようにする</label>
+      <div id="lanBox" hidden>
+        <div class="row"><label>場所 <select id="lanHost"></select></label><label>ポート <input id="lanPort" type="number" min="1024" max="65535" style="width:90px"></label><button id="lanApply">変える</button></div>
+        <div class="lan-qr"><canvas id="lanQr" width="180" height="180"></canvas>
+          <div><p>スマホのカメラでこの QR コードを読むと、操作の画面が開きます。</p>
+            <p class="muted" style="word-break:break-all;font-size:12px"><span id="lanUrl"></span> <button class="ghost small" id="lanCopy">コピー</button></p>
+            <p class="muted" style="font-size:12px">URL に合言葉が入っています。家の人以外には見せないでください。漏れたら「合言葉を作り直す」で古い QR コードは使えなくなります。</p>
+            <button id="lanNewKey" class="ghost">合言葉を作り直す</button></div></div>
+        <p class="muted" style="font-size:12px">はじめてオンにすると、Windows のファイアウォールの確認が出ることがあります。「プライベート ネットワーク」だけ許可してください。開けるのは操作と再生の画面だけで、タグの書き換えや設定はできません。</p>
+        <p class="err-text" id="lanErr"></p>
+      </div>
+    </div>
+    <div data-tool-page="obs" class="tool-page" hidden>
+      <p class="muted">OBS の「ソース」→「＋」→「ブラウザ」で、下の URL を貼ると、Kanade で流している曲の名前・アーティスト・ジャケットが出ます（曲が変わると切り替わります）。見た目はここで選んで、URL を貼り直してください。OBS とこの PC が同じときに使えます。</p>
+      <div class="obs-set" id="obsSet"></div>
+    </div>
   </section>
 
   <section data-sec="play" hidden>
@@ -363,23 +383,6 @@
     <h3>画面の色</h3>
     <div class="row" style="margin-top:0"><select id="themeSel"><option value="dark">ダーク</option><option value="light">ライト</option><option value="system">Windows の設定に合わせる</option></select></div>
     <p class="muted">大きいジャケットの画面・動画・ミニプレイヤーは、見やすさのためいつも暗い色です。</p>
-
-    <h3>配信（OBS）に再生中の曲を出す</h3>
-    <p class="muted">OBS の「ソース」→「＋」→「ブラウザ」で、下の URL を貼ると、Kanade で流している曲の名前・アーティスト・ジャケットが出ます（曲が変わると切り替わります）。見た目はここで選んで、URL を貼り直してください。OBS とこの PC が同じときに使えます。</p>
-    <div class="obs-set" id="obsSet"></div>
-    <h3>スマホ・ほかの PC から使う</h3>
-    <p class="muted">同じ家のネット（Wi-Fi）につないだスマホやほかの PC のブラウザから、Kanade を操作したり（PC で鳴らす）、曲をその機械で聴いたりできます。オンにしたときだけ、家のネットに窓口を開きます。</p>
-    <label class="check"><input type="checkbox" id="lanOn"> スマホ・ほかの PC から使えるようにする</label>
-    <div id="lanBox" hidden>
-      <div class="row"><label>場所 <select id="lanHost"></select></label><label>ポート <input id="lanPort" type="number" min="1024" max="65535" style="width:90px"></label><button id="lanApply">変える</button></div>
-      <div class="lan-qr"><canvas id="lanQr" width="180" height="180"></canvas>
-        <div><p>スマホのカメラでこの QR コードを読むと、操作の画面が開きます。</p>
-          <p class="muted" style="word-break:break-all;font-size:12px"><span id="lanUrl"></span> <button class="ghost small" id="lanCopy">コピー</button></p>
-          <p class="muted" style="font-size:12px">URL に合言葉が入っています。家の人以外には見せないでください。漏れたら「合言葉を作り直す」で古い QR コードは使えなくなります。</p>
-          <button id="lanNewKey" class="ghost">合言葉を作り直す</button></div></div>
-      <p class="muted" style="font-size:12px">はじめてオンにすると、Windows のファイアウォールの確認が出ることがあります。「プライベート ネットワーク」だけ許可してください。開けるのは操作と再生の画面だけで、タグの書き換えや設定はできません。</p>
-      <p class="err-text" id="lanErr"></p>
-    </div>
 
     <h3>左のメニュー</h3>
     <p class="muted">出す項目を選びます。</p>

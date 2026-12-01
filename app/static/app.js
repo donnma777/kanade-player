@@ -5602,7 +5602,7 @@ function showSettingsTab(tab) {
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
-  if (tab === 'ops') { renderAutoStart(); renderNavOpts(); renderPort(); renderLan(); renderObs(); }
+  if (tab === 'ops') { renderAutoStart(); renderNavOpts(); renderPort(); }
   if (tab === 'ops') { $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
@@ -5615,10 +5615,12 @@ $('#toolTabs').onclick = e => {
   renderConvenienceTools();
 };
 function renderConvenienceTools() {
-  const tab = localStorage.getItem('mp.toolTab') === 'ytm' ? 'ytm' : 'export';
+  const tab = ['ytm', 'obs', 'lan'].includes(localStorage.getItem('mp.toolTab')) ? localStorage.getItem('mp.toolTab') : 'export';
   $$('#toolTabs [data-tool-tab]').forEach(b => b.classList.toggle('on', b.dataset.toolTab === tab));
   $$('[data-tool-page]').forEach(p => { p.hidden = p.dataset.toolPage !== tab; });
   if (tab === 'export') { renderLibraryExport(); renderAlbumExport(); renderPlaylistExport(); }
+  else if (tab === 'obs') renderObs();
+  else if (tab === 'lan') renderLan();
   else renderYtmTool();
 }
 $$('#settings [data-close]').forEach(b => { b.onclick = () => $('#settings').close(); });
