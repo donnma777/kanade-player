@@ -2547,7 +2547,7 @@ function goToMenu(ids) {
   if (!t || t.isVideo) return [];
   const short = x => (x.length > 20 ? x.slice(0, 19) + '…' : x);
   const aa = GROUPERS.artist(t), ta = GROUPERS.tartist(t), al = GROUPERS.alias(t);
-  const open = (type, value) => navigate('group', { type, value });
+  const open = (type, value) => openAndReveal('group', { type, value }, t.id);
   // 曲のアーティストとアルバムアーティストが違うとき（コンピレーション・ゲストの曲など）は両方。名義を登録している人は「名義を開く」も
   const artistItems = ta && normStr(ta) !== normStr(aa)
     ? [{ label: `アーティストを開く（${short(ta)}）`, fn: () => open('tartist', ta) },
@@ -2555,12 +2555,29 @@ function goToMenu(ids) {
     : [{ label: 'アーティストを開く', fn: () => open('artist', aa), disabled: !aa }];
   const hasAlias = !!(aliasGroupOf(t.artist) || aliasGroupOf(aArtist(t)));
   return [
-    { label: 'アルバムを開く', fn: () => navigate('album', albumKey(t)), disabled: !t.album },
+    { label: 'アルバムを開く', fn: () => openAndReveal('album', albumKey(t), t.id), disabled: !t.album },
     ...artistItems,
     ...(hasAlias && al ? [{ label: `名義を開く（${short(al)}）`, fn: () => open('alias', al) }] : []),
     { label: '曲の一覧で表示', fn: () => revealInSongs(t.id) },
     { sep: true },
   ];
+}
+// アルバム・アーティストなどを開いて、その曲（アルバムの並びなら、その曲の入ったアルバム）を選んで見える位置へ
+async function openAndReveal(view, arg, id) {
+  await navigate(view, arg);
+  if (S.mode === 'list') {
+    const i = S.visible.indexOf(id);
+    if (i < 0) return;
+    S.anchor = i;
+    await setSel(new Set([id]));
+    const body = S.listBody;
+    if (body) { body.scrollTop = Math.max(0, i * ROW - body.clientHeight / 3); drawRows(); }
+  } else if (S.mode === 'grid') {
+    const n = S.gridAlbums.findIndex(a => a.tracks.some(x => x.id === id));
+    if (n < 0) return;
+    await setSelAlb(new Set([S.gridAlbums[n].key]));
+    $(`.grid .card[data-i="${n}"]`)?.scrollIntoView({ block: 'center' });
+  }
 }
 // 曲の一覧（「曲」タブ）を開いて、その曲を選んで見える位置へ
 async function revealInSongs(id) {
