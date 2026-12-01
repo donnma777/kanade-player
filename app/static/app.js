@@ -967,6 +967,87 @@ function renderTagLabels(box, ids) {
     box.querySelector('.lbl-in')?.focus();
   };
 }
+// ---------- 配信（OBS）に再生中の曲を出す ----------
+// 見た目は URL（/obs?…）に入れる。ここで選ぶと横の見本が変わり、URL をコピーして OBS のブラウザソースに貼る
+const OBS_DEF = { layout: 'card', bg: 'dark', bgc: '#202533', fg: '#ffffff', acc: '#7c9cff', size: 100, r: 14, w: 520, font: 'sans', align: 'left', anim: 'slide',
+  hp: true, flow: true, shadow: true, label: 'Now Playing', show: ['art', 'title', 'artist', 'label'] };
+let OBS = { ...OBS_DEF, ...JSON.parse(localStorage.getItem('mp.obs') || '{}') };
+function obsQuery(o = OBS) {
+  const p = new URLSearchParams();
+  const put = (k, v, d) => { if (String(v) !== String(d)) p.set(k, v); };
+  put('layout', o.layout, OBS_DEF.layout);
+  put('bg', o.bg === 'color' ? o.bgc.replace('#', '') + 'e6' : o.bg, OBS_DEF.bg);
+  put('fg', o.fg.replace('#', ''), o.bg === 'light' ? '1d2030' : 'ffffff');
+  put('acc', o.acc.replace('#', ''), '7c9cff');
+  put('size', o.size, 100); put('r', o.r, 14); put('w', o.w, 520);
+  put('font', o.font, 'sans'); put('align', o.align, 'left'); put('anim', o.anim, 'slide');
+  put('hp', o.hp ? 1 : 0, 1); put('flow', o.flow ? 1 : 0, 1); if (o.bg !== 'none') put('shadow', o.shadow ? 1 : 0, o.bg === 'light' ? 0 : 1);
+  put('label', o.label, OBS_DEF.label);
+  put('show', o.show.join(','), OBS_DEF.show.join(','));
+  const q = p.toString();
+  return q ? '?' + q : '';
+}
+const obsUrl = () => `${location.origin}/obs${obsQuery()}`;
+function renderObs() {
+  const box = $('#obsSet');
+  if (!box) return;
+  const o = OBS;
+  const sel = (k, opts) => `<select data-o="${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(o[k]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const SHOW = [['art', 'ジャケット'], ['title', '曲名'], ['artist', 'アーティスト'], ['album', 'アルバム'], ['label', '見出し'], ['bar', '進み具合のバー'], ['time', '時間']];
+  box.innerHTML = `<div class="obs-grid">
+    <div class="obs-form">
+      <label>形${sel('layout', [['card', 'カード（ジャケット＋文字）'], ['line', '1 行（細い帯）'], ['big', 'ジャケットを大きく'], ['text', '文字だけ']])}</label>
+      <label>背景${sel('bg', [['dark', '半透明の黒'], ['black', '黒'], ['light', '白'], ['none', 'なし（文字に影）'], ['color', '色を選ぶ']])}</label>
+      ${o.bg === 'color' ? `<label>背景の色<input type="color" data-o="bgc" value="${o.bgc}"></label>` : ''}
+      <label>文字の色<input type="color" data-o="fg" value="${o.fg}"></label>
+      <label>強調の色（見出し・バー）<input type="color" data-o="acc" value="${o.acc}"></label>
+      <label>大きさ <b>${o.size}%</b><input type="range" data-o="size" min="50" max="250" step="10" value="${o.size}"></label>
+      <label>幅（いちばん広いとき） <b>${o.w}px</b><input type="range" data-o="w" min="240" max="1400" step="20" value="${o.w}"></label>
+      <label>角の丸さ <b>${o.r}px</b><input type="range" data-o="r" min="0" max="32" step="1" value="${o.r}"></label>
+      <label>フォント${sel('font', [['sans', 'ゴシック'], ['round', '丸ゴシック'], ['serif', '明朝'], ['mono', '等幅']])}</label>
+      <label>寄せる${sel('align', [['left', '左'], ['right', '右']])}</label>
+      <label>曲が変わるときの動き${sel('anim', [['slide', 'スライド'], ['fade', 'ふわっと'], ['none', 'なし']])}</label>
+      <label>見出しの文字<input data-o="label" value="${esc(o.label)}" maxlength="40" placeholder="Now Playing"></label>
+      <div class="obs-show"><span class="muted">出すもの</span>${SHOW.map(([k, l]) => `<label class="check"><input type="checkbox" data-show="${k}" ${o.show.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+      <label class="check"><input type="checkbox" data-o="hp" ${o.hp ? 'checked' : ''}> 止めているときは隠す</label>
+      <label class="check"><input type="checkbox" data-o="flow" ${o.flow ? 'checked' : ''}> 長い曲名は流す</label>
+      ${o.bg !== 'none' ? `<label class="check"><input type="checkbox" data-o="shadow" ${o.shadow ? 'checked' : ''}> 文字に影を付ける</label>` : ''}
+    </div>
+    <div class="obs-prev"><span class="muted">見本（実際は背景が透明です）</span><iframe id="obsPrev" src="/obs${obsQuery()}${obsQuery() ? '&' : '?'}demo=1" title="見本"></iframe></div>
+  </div>
+  <div class="row"><input id="obsUrl" readonly value="${esc(obsUrl())}" style="flex:1"><button id="obsCopy" class="primary">URL をコピー</button><button id="obsReset" class="ghost">はじめに戻す</button></div>
+  <p class="muted">OBS のブラウザソースは、幅 ${Math.max(600, o.w + 60)}・高さ ${o.layout === 'big' ? Math.round(o.w * 1.5) : Math.round(160 * o.size / 100)} くらいにしてください（はみ出す分は OBS で切れます）。</p>`;
+  const save = () => { localStorage.setItem('mp.obs', JSON.stringify(OBS)); };
+  const refresh = (full) => {
+    save();
+    if (full) { renderObs(); return; }
+    $('#obsUrl').value = obsUrl();
+    $('#obsPrev').src = `/obs${obsQuery()}${obsQuery() ? '&' : '?'}demo=1`;
+    box.querySelectorAll('label > b').forEach(b => { const inp = b.parentElement.querySelector('input[type=range]'); if (inp) b.textContent = inp.dataset.o === 'size' ? `${inp.value}%` : `${inp.value}px`; });
+  };
+  box.oninput = e => {
+    const k = e.target.dataset.o;
+    if (k && e.target.type === 'range') { OBS[k] = +e.target.value; refresh(false); }
+    else if (k && (e.target.type === 'color' || e.target.tagName === 'INPUT') && e.target.type !== 'checkbox') { OBS[k] = e.target.value; clearTimeout(OBS._t); OBS._t = setTimeout(() => refresh(false), 300); }
+  };
+  box.onchange = e => {
+    const k = e.target.dataset.o, sh = e.target.dataset.show;
+    if (sh) { OBS.show = e.target.checked ? [...new Set([...OBS.show, sh])] : OBS.show.filter(x => x !== sh); refresh(false); return; }
+    if (!k) return;
+    if (e.target.type === 'checkbox') { OBS[k] = e.target.checked; refresh(false); return; }
+    if (e.target.tagName === 'SELECT') {
+      OBS[k] = e.target.value;
+      if (k === 'bg') { OBS.fg = OBS.bg === 'light' ? '#1d2030' : (OBS.fg === '#1d2030' ? '#ffffff' : OBS.fg); OBS.shadow = OBS.bg !== 'light'; }
+      refresh(true);
+    }
+  };
+  $('#obsCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(obsUrl()); toast('URL をコピーしました。OBS のブラウザソースの「URL」に貼ってください'); }
+    catch { $('#obsUrl').select(); toast('コピーできませんでした。URL を選んだので Ctrl+C でコピーしてください', true); }
+  };
+  $('#obsReset').onclick = () => { OBS = { ...OBS_DEF }; refresh(true); };
+}
+
 // 設定の「ライブラリ」：Discogs のトークン
 async function renderDiscogs(r = null) {
   try { r = r || await api('/api/discogs', {}); } catch { return; }
@@ -5521,7 +5602,7 @@ function showSettingsTab(tab) {
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
-  if (tab === 'ops') { renderAutoStart(); renderNavOpts(); renderPort(); renderLan(); }
+  if (tab === 'ops') { renderAutoStart(); renderNavOpts(); renderPort(); renderLan(); renderObs(); }
   if (tab === 'ops') { $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }

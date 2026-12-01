@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kanade：再生中（OBS）</title>
+<style>
+  /* OBS のブラウザソース用。背景は透明。見た目は URL の ?… で決める（Kanade の設定「配信（OBS）」で作れる） */
+  :root { --fg: #ffffff; --sub: #ffffffb3; --acc: #7c9cff; --bg: #000000a6; --r: 14px; --s: 1; --w: 520px; --font: "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
+  :root { color-scheme: light dark; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  body { font-family: var(--font); color: var(--fg); font-size: calc(16px * var(--s)); padding: calc(10px * var(--s)); }
+  #np { display: flex; align-items: center; gap: calc(14px * var(--s)); max-width: var(--w); width: max-content; box-sizing: border-box;
+        background: var(--bg); border-radius: var(--r); padding: calc(12px * var(--s)) calc(16px * var(--s)); transition: opacity .5s, transform .5s; }
+  body.right #np { margin-left: auto; flex-direction: row-reverse; text-align: right; }
+  body.nobg #np { background: none; padding-left: 0; padding-right: 0; }
+  .shadow #np .t, .shadow #np .a, .shadow #np .lbl { text-shadow: 0 1px 3px #000c, 0 0 8px #0008; }
+  #art { flex: none; width: calc(64px * var(--s)); height: calc(64px * var(--s)); border-radius: calc(var(--r) * .6); background: #ffffff22 center / cover no-repeat;
+         display: grid; place-items: center; font-size: calc(28px * var(--s)); color: var(--sub); box-shadow: 0 2px 10px #0006; }
+  #txt { min-width: 0; display: flex; flex-direction: column; gap: calc(3px * var(--s)); }
+  .lbl { font-size: .62em; font-weight: 700; letter-spacing: .14em; color: var(--acc); text-transform: uppercase; white-space: nowrap; }
+  .line { overflow: hidden; white-space: nowrap; }
+  .line > span { display: inline-block; }
+  .line.flow > span { padding-right: 2.5em; }
+  .line.flow > span { animation: flow var(--dur, 12s) linear infinite; }
+  @keyframes flow { 0%, 12% { transform: translateX(0); } 100% { transform: translateX(var(--shift)); } }
+  .t { font-size: 1.12em; font-weight: 700; }
+  .a { font-size: .86em; color: var(--sub); }
+  .bar { height: calc(4px * var(--s)); border-radius: 3px; background: #ffffff2e; overflow: hidden; margin-top: calc(4px * var(--s)); }
+  .bar i { display: block; height: 100%; width: 0; background: var(--acc); transition: width .5s linear; }
+  .tm { font-size: .7em; color: var(--sub); font-variant-numeric: tabular-nums; }
+  /* 形 */
+  body.l-line #art { width: 1.3em; height: 1.3em; font-size: 1em; border-radius: 4px; }
+  body.l-line #txt { flex-direction: row; align-items: baseline; gap: .6em; }
+  body.l-line .a::before { content: '— '; }
+  body.l-big #np { flex-direction: column; align-items: flex-start; width: var(--w); }
+  body.l-big.right #np { align-items: flex-end; }
+  body.l-big #art { width: 100%; height: auto; aspect-ratio: 1; font-size: calc(80px * var(--s)); }
+  body.l-big #txt { width: 100%; }
+  /* 出し入れの動き */
+  body.hide #np { opacity: 0; }
+  body.an-slide.hide #np { transform: translateX(-30px); }
+  body.an-slide.right.hide #np { transform: translateX(30px); }
+  body.an-none #np { transition: none; }
+  body.swap #np { opacity: 0; }
+  body.an-slide.swap #np { transform: translateY(10px); }
+</style>
+</head>
+<body>
+<div id="np"><div id="art">♪</div><div id="txt">
+  <div class="lbl" id="lbl"></div>
+  <div class="line t" id="t"><span></span></div>
+  <div class="line a" id="a"><span></span></div>
+  <div class="bar" id="bar"><i></i></div>
+  <div class="tm" id="tm"></div>
+</div></div>
+<script>
+// 設定（URL の ?…）。Kanade の設定の「配信（OBS）」でこの形の URL を作る
+const P = new URLSearchParams(location.search);
+const g = (k, d) => (P.has(k) ? P.get(k) : d);
+const show = new Set(g('show', 'art,title,artist,label').split(',').filter(Boolean));
+const root = document.documentElement.style;
+const BG = { dark: '#000000a6', black: '#000000', light: '#ffffffe6', none: 'transparent' };
+const bg = g('bg', 'dark');
+root.setProperty('--bg', BG[bg] || (/^[0-9a-f]{6,8}$/i.test(bg) ? '#' + bg : BG.dark));
+const fg = g('fg', bg === 'light' ? '1d2030' : 'ffffff');
+if (/^[0-9a-f]{6}$/i.test(fg)) { root.setProperty('--fg', '#' + fg); root.setProperty('--sub', '#' + fg + 'b3'); }
+if (/^[0-9a-f]{6}$/i.test(g('acc', ''))) root.setProperty('--acc', '#' + g('acc'));
+root.setProperty('--s', Math.max(0.4, Math.min(4, (+g('size', 100) || 100) / 100)));
+root.setProperty('--r', `${Math.max(0, Math.min(40, +g('r', 14) || 0))}px`);
+root.setProperty('--w', `${Math.max(160, Math.min(1600, +g('w', 520) || 520))}px`);
+const FONTS = { sans: '"Yu Gothic UI", "Meiryo", system-ui, sans-serif', round: '"M PLUS Rounded 1c", "Kosugi Maru", "HG丸ｺﾞｼｯｸM-PRO", "Yu Gothic UI", sans-serif',
+  serif: '"Yu Mincho", "游明朝", "Hiragino Mincho ProN", serif', mono: '"BIZ UDGothic", "Consolas", monospace' };
+root.setProperty('--font', FONTS[g('font', 'sans')] || FONTS.sans);
+document.body.className = [`l-${g('layout', 'card')}`, `an-${g('anim', 'slide')}`, g('align', 'left') === 'right' ? 'right' : '',
+  bg === 'none' ? 'nobg' : '', bg === 'none' || g('shadow', bg === 'light' ? '0' : '1') === '1' ? 'shadow' : ''].filter(Boolean).join(' ');
+const hideWhenPaused = g('hp', '1') === '1';
+const $ = s => document.querySelector(s);
+$('#art').hidden = !show.has('art') || g('layout', 'card') === 'text';
+$('#lbl').hidden = !show.has('label');
+$('#lbl').textContent = g('label', 'Now Playing');
+$('#bar').hidden = !show.has('bar');
+$('#tm').hidden = !show.has('time');
+$('#t').hidden = !show.has('title');
+$('#a').hidden = !show.has('artist') && !show.has('album');
+
+const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+// 長い文字は流す（入りきるときは止めておく）
+function setLine(el, text) {
+  const sp = el.firstElementChild;
+  if (sp.textContent === text) return;
+  sp.textContent = text;
+  el.classList.remove('flow');
+  requestAnimationFrame(() => {
+    const over = sp.scrollWidth - el.clientWidth;
+    if (over > 4 && g('flow', '1') === '1') {
+      el.style.setProperty('--shift', `-${sp.scrollWidth - el.clientWidth + 20}px`);
+      el.style.setProperty('--dur', `${Math.max(6, (sp.scrollWidth) / 40)}s`);
+      el.classList.add('flow');
+    }
+  });
+}
+let st = {}, base = Date.now(), lastId;
+function paint() {
+  const has = st.id != null && (st.title || st.artist);
+  document.body.classList.toggle('hide', !has || (hideWhenPaused && !st.playing));
+  if (!has) return;
+  const sub = [show.has('artist') ? st.artist : '', show.has('album') ? st.album : ''].filter(Boolean).join(' — ');
+  const apply = () => {
+    setLine($('#t'), st.title || '');
+    setLine($('#a'), sub);
+    const art = $('#art');
+    art.style.backgroundImage = st.art ? `url("${st.art}")` : 'none';
+    art.textContent = st.art ? '' : '♪';
+  };
+  if (lastId !== undefined && lastId !== st.id && g('anim', 'slide') !== 'none') {
+    // 曲が変わった：いったん消して、入れ替えて出す
+    document.body.classList.add('swap');
+    setTimeout(() => { apply(); document.body.classList.remove('swap'); }, 450);
+  } else apply();
+  lastId = st.id;
+}
+function tick() {
+  if (st.id == null) return;
+  const pos = Math.min(st.dur || 0, (st.pos || 0) + (st.playing ? (Date.now() - base) / 1000 * (st.rate || 1) : 0));
+  $('#bar i').style.width = st.dur ? `${pos / st.dur * 100}%` : '0';
+  $('#tm').textContent = st.dur ? `${fmt(pos)} / ${fmt(st.dur)}` : '';
+}
+setInterval(tick, 500);
+// 試しに見るとき（設定のプレビュー）：?demo=1 で見本の曲
+if (P.get('demo') === '1') {
+  st = { id: 1, title: 'はじまりの朝のうた（見本の曲名がここに出ます）', artist: 'どんま', album: '見本のアルバム', art: '', playing: true, pos: 40, dur: 215, rate: 1 };
+  base = Date.now(); paint(); tick();
+} else {
+  const connect = () => {
+    const es = new EventSource('/api/events?who=obs');
+    es.addEventListener('state', e => { st = JSON.parse(e.data) || {}; base = st.at ? Math.min(Date.now(), st.at * 1000) : Date.now(); paint(); tick(); });
+    es.onerror = () => { es.close(); setTimeout(connect, 3000); };   // Kanade を開き直したら、つなぎ直す
+  };
+  connect();
+}
+</script>
+</body>
+</html>

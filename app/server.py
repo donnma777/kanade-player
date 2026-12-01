@@ -901,8 +901,8 @@ class Handler(BaseHTTPRequestHandler):
     def event_stream(self, who, cid='', app=False):
         """Server-Sent Events：つながっているあいだ、お知らせを流し続ける"""
         import queue
-        if who not in ('main', 'mini'):
-            raise ApiError(400, 'who は main か mini')
+        if who not in ('main', 'mini', 'obs'):   # obs：配信用の「再生中」のページ（/obs）
+            raise ApiError(400, 'who は main か mini か obs')
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
         self.send_header('Cache-Control', 'no-cache')
@@ -913,7 +913,7 @@ class Handler(BaseHTTPRequestHandler):
         if who == 'mini':
             EVENTS.publish('mini', {'count': EVENTS.count('mini')}, to='main')
         try:
-            if who == 'mini' and REMOTE['state']:
+            if who in ('mini', 'obs') and REMOTE['state']:
                 q.put_nowait(('state', remote_state_lean()))
             self.wfile.write(b': hello\n\n')
             self.wfile.flush()
@@ -1110,6 +1110,8 @@ class Handler(BaseHTTPRequestHandler):
     def route_get(self, path, q):
         if path == '/' or path.startswith('/static/'):
             return self.static('index.html' if path == '/' else path[len('/static/'):])
+        if path == '/obs':   # 配信用の「再生中」（OBS のブラウザソースに URL を貼る）
+            return self.static('obs.html')
         if path == '/api/tracks':
             return self._json({'tracks': lib.all()})
         if path == '/api/listening-summary':
@@ -1550,6 +1552,7 @@ class Handler(BaseHTTPRequestHandler):
             q = body.get('queue')
             REMOTE['state'] = {**st, 'queue': q[:2000] if isinstance(q, list) else [], 'qi': body.get('qi', -1)}
             EVENTS.publish('state', st, to='mini')
+            EVENTS.publish('state', {k: st[k] for k in ('id', 'title', 'artist', 'album', 'art', 'playing', 'pos', 'dur', 'rate', 'at')}, to='obs')
             if hooks['remote_state']:
                 try:
                     hooks['remote_state'](st)

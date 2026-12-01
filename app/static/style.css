@@ -1175,3 +1175,17 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 
 /* 候補：曲ごとの曲名（GnuDB） */
 .cand-detail .cand-titles { font-size: 12px; line-height: 1.5; max-height: 160px; overflow: auto; }
+
+/* 設定：配信（OBS） */
+.obs-grid { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(280px, 1.2fr); gap: 16px; align-items: start; }
+.obs-form { display: flex; flex-direction: column; gap: 8px; }
+.obs-form > label:not(.check) { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.obs-form > label:not(.check) > select, .obs-form > label:not(.check) > input:not([type=color]) { margin-left: auto; width: 55%; }
+.obs-prev iframe { color-scheme: light dark; }
+.obs-form > label > b { font-weight: 600; color: var(--accent); }
+.obs-form input[type=color] { width: 48px; height: 26px; padding: 0; border: 0; background: none; }
+.obs-show { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
+.obs-prev { position: sticky; top: 0; display: flex; flex-direction: column; gap: 4px; }
+.obs-prev iframe { width: 100%; height: 300px; border: 1px solid var(--line); border-radius: 8px;
+  background: repeating-conic-gradient(#3a3f4c 0 25%, #2a2e38 0 50%) 0 0 / 20px 20px; }
+@media (max-width: 760px) { .obs-grid { grid-template-columns: 1fr; } }
