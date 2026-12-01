@@ -8,6 +8,7 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import time
 import wave
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import urllib.error
 from urllib.parse import parse_qs, urlparse
 
 import backup
@@ -55,11 +57,12 @@ lib = Library(os.path.join(DATA, 'library.db'))
 import scrobble  # noqa: E402
 SCROBBLER = scrobble.Scrobbler(lib)   # 再生の記録（Last.fm・ListenBrainz。設定でオンにしたときだけ）
 # アプリ（app.py）から差し替える：フォルダ選択、ウィンドウを前に出す、全画面
-hooks = {'pick_folder': None, 'focus': None, 'fullscreen': None,
+hooks = {'pick_folder': None, 'save_file': None, 'focus': None, 'fullscreen': None,
          'mini': None,        # ミニプレイヤーを開く・閉じる
          'remote_state': None,  # 再生の様子が変わったとき（タスクバーのボタンを変える）
          'drag_files': None,    # 曲のファイルを Windows のドラッグで外へ（コピーだけ）
          'clipboard_files': None,  # 曲のファイルをクリップボードへ
+         'share_files': None,   # Windows の共有画面へ曲のファイルを渡す
          'quit': None}          # アプリを閉じる（アンインストールのあと）
 
 
@@ -124,7 +127,7 @@ EVENTS = Events()
 REMOTE = {'state': {}}  # 本体の画面が知らせてくる再生の様子（曲名・再生中か・位置など）
 REMOTE_CMDS = {'play', 'pause', 'toggle', 'next', 'prev', 'stop', 'seek', 'volume', 'open_main', 'lyrics', 'sleep', 'shuffle', 'repeat', 'mute',
                'play_ids', 'queue_ids',   # play_ids・queue_ids：AI（MCP）・スマホから曲を再生・キューへ
-               'play_at',                 # play_at：キューのその場所から再生（スマホから）
+               'play_at', 'time_display', # play_at：キューのその場所から再生 / time_display：時間表示を切替
                'rate',                    # rate：再生の速さ（0.5〜2）
                'karaoke'}                 # karaoke：ボーカルを消す（arg が true / false、なければ切り替え）
 
@@ -358,7 +361,7 @@ def convert_plan(body):
             'size': int(converter.estimate_size(fmt, secs, opts)), 'seconds': secs}
 
 
-RULE_SORTS = {'added', 'plays', 'last_played', 'not_played', 'rating', 'random', 'album', 'title', 'year'}
+RULE_SORTS = {'added', 'plays', 'last_played', 'not_played', 'rating', 'finish_rate', 'random', 'album', 'title', 'year'}
 
 
 def clean_rule(r):
@@ -1109,6 +1112,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.static('index.html' if path == '/' else path[len('/static/'):])
         if path == '/api/tracks':
             return self._json({'tracks': lib.all()})
+        if path == '/api/listening-summary':
+            try:
+                start = float((q.get('from') or [''])[0])
+                end = float((q.get('to') or [''])[0])
+            except ValueError:
+                raise ApiError(400, '期間が正しくありません')
+            if end <= start or end - start > 366 * 86400:
+                raise ApiError(400, '期間は1年以内にしてください')
+            return self._json(lib.listening_summary(start, end))
         if path == '/api/status':
             return self._json(lib.status)
         if path == '/api/events':
@@ -1121,6 +1133,15 @@ class Handler(BaseHTTPRequestHandler):
                                'artist_aliases': alias_groups(lib.get_setting('artist_aliases', []))})
         if path == '/api/hidden':
             return self._json({'tracks': lib.hidden_tracks()})
+        if path == '/api/acoustid/status':
+            fpcalc = str(lib.get_setting('fpcalc_path', '') or '').strip() or shutil.which('fpcalc') or ''
+            return self._json({'fpcalc': fpcalc if fpcalc and os.path.isfile(fpcalc) else '',
+                               'has_app_key': bool(lib.get_setting('acoustid_app_key', '')),
+                               'has_user_key': bool(lib.get_setting('acoustid_user_key', ''))})
+        if path == '/api/replaygain/status':
+            configured = str(lib.get_setting('rsgain_path', '') or '').strip()
+            executable = configured if configured and os.path.isfile(configured) else shutil.which(configured or 'rsgain')
+            return self._json({'path': configured, 'available': bool(executable), 'executable': executable or ''})
         m = re.fullmatch(r'/audio/(\d+)', path)
         if m:
             return self.audio(self._track(m.group(1)))
@@ -1384,6 +1405,87 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             return self.receive_pcm(self._track(m.group(1)), convert=True)
         body = self._body()
+        if path == '/api/replaygain/settings':
+            configured = str(body.get('path') or '').strip()[:1000]
+            lib.set_setting('rsgain_path', configured)
+            executable = configured if configured and os.path.isfile(configured) else shutil.which(configured or 'rsgain')
+            return self._json({'path': configured, 'available': bool(executable), 'executable': executable or ''})
+        if path == '/api/replaygain/scan':
+            configured = str(lib.get_setting('rsgain_path', '') or '').strip()
+            executable = configured if configured and os.path.isfile(configured) else shutil.which(configured or 'rsgain')
+            if not executable:
+                raise ApiError(400, 'rsgain が見つかりません。公式配布版を入れて、設定で場所を指定してください')
+            tracks = [t for t in lib.all() if os.path.isfile(t['path'])]
+            albums = {}
+            for t in tracks:
+                album = (t.get('album') or '').strip()
+                artist = (t.get('albumartist') or t.get('artist') or '').strip()
+                year = str(t.get('year') or '')[:4]
+                key = (artist.casefold(), album.casefold(), year) if album else ('dir', os.path.dirname(t['path']).casefold())
+                albums.setdefault(key, {'name': album or os.path.basename(os.path.dirname(t['path'])), 'tracks': []})['tracks'].append(t)
+            albums = {k: a for k, a in albums.items() if any(t.get('rg_track') is None for t in a['tracks'])}
+            if not albums:
+                raise ApiError(400, 'ReplayGain がない曲はありません')
+
+            def run(job):
+                done = set()
+                if WATCH:
+                    WATCH.pause(3600)
+                try:
+                    for album in albums.values():
+                        if job['cancel']:
+                            break
+                        title = album['name']
+                        job['current'] = title
+                        paths = [t['path'] for t in album['tracks']]
+                        try:
+                            result = subprocess.run([executable, 'custom', '-a', '-s', 'i', *paths],
+                                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3600)
+                            if result.returncode:
+                                detail = (result.stderr or result.stdout).decode('utf-8', 'replace').strip().splitlines()
+                                raise RuntimeError(detail[-1][:300] if detail else f'exit {result.returncode}')
+                            done.update(paths)
+                        except Exception as e:
+                            job['errors'].append(f'{title}: {e}')
+                        job['done'] += 1
+                finally:
+                    if WATCH:
+                        WATCH.paused_until = 0
+                for path in done:
+                    try:
+                        lib.refresh(path)
+                    except OSError as e:
+                        job['errors'].append(f'{os.path.basename(path)}: タグを読み直せませんでした: {e}')
+                return {'albums': len(albums), 'updated_files': len(done)}
+
+            if not jobs.start('replaygain', 'ReplayGain の測定', len(albums), 0, run):
+                raise ApiError(409, 'ほかの処理が終わってから測定してください')
+            return self._json({'ok': True, 'albums': len(albums), 'files': sum(len(a['tracks']) for a in albums.values())})
+        if path == '/api/acoustid/settings':
+            for key, setting, limit in (('app_key', 'acoustid_app_key', 200),
+                                         ('user_key', 'acoustid_user_key', 200),
+                                         ('fpcalc_path', 'fpcalc_path', 1000)):
+                value = str(body.get(key) or '').strip()[:limit]
+                if value:
+                    lib.set_setting(setting, value)
+            if body.get('clear'):
+                for setting in ('acoustid_app_key', 'acoustid_user_key', 'fpcalc_path'):
+                    lib.set_setting(setting, '')
+            fpcalc = str(lib.get_setting('fpcalc_path', '') or '').strip() or shutil.which('fpcalc') or ''
+            return self._json({'fpcalc': fpcalc if fpcalc and os.path.isfile(fpcalc) else '',
+                               'has_app_key': bool(lib.get_setting('acoustid_app_key', '')),
+                               'has_user_key': bool(lib.get_setting('acoustid_user_key', ''))})
+        if path == '/api/suggest/acoustid':
+            track = self._track(int(body.get('id') or 0))
+            if not os.path.isfile(track['path']):
+                raise ApiError(404, 'ファイルが見つかりません')
+            try:
+                candidates = suggest.search_acoustid(
+                    track['path'], lib.get_setting('acoustid_app_key', ''),
+                    lib.get_setting('acoustid_user_key', ''), lib.get_setting('fpcalc_path', ''))
+            except (ValueError, urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
+                raise ApiError(400, str(e))
+            return self._json({'candidates': candidates})
         if path == '/api/artist-aliases':
             raw = body.get('groups', body.get('aliases'))
             if not isinstance(raw, (list, dict)):
@@ -1411,6 +1513,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'folders': lib.folders(), **lib.excludes()})
         if path == '/api/pick-folder':
             return self._json({'path': (hooks['pick_folder'] or pick_folder)()})
+        if path == '/api/save-csv':
+            name = os.path.basename(str(body.get('filename') or 'Kanade.csv'))[:160]
+            if not name.lower().endswith('.csv'):
+                name += '.csv'
+            text = body.get('text')
+            if not isinstance(text, str):
+                raise ApiError(400, '保存する CSV の内容がありません')
+            if not hooks['save_file']:
+                raise ApiError(400, 'アプリの保存ダイアログを使えません')
+            target = hooks['save_file'](name)
+            if not target:
+                return self._json({'cancelled': True})
+            with open(target, 'w', encoding='utf-8', newline='') as f:
+                f.write(text)
+            return self._json({'saved': True})
         if path == '/api/window/fullscreen':
             if not hooks['fullscreen']:
                 return self._json({'ok': False})  # ブラウザで開いているとき
@@ -1427,7 +1544,7 @@ class Handler(BaseHTTPRequestHandler):
             if body.get('cid') and ctl and body['cid'] != ctl:
                 return self._json({'ok': True, 'ignored': True})
             st = {k: body.get(k) for k in ('id', 'title', 'artist', 'album', 'art', 'playing', 'pos', 'dur',
-                                            'volume', 'has_prev', 'has_next', 'casting', 'lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track', 'shuffle', 'repeat', 'rate', 'karaoke')}
+                                            'volume', 'has_prev', 'has_next', 'casting', 'timeDisplay', 'lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track', 'shuffle', 'repeat', 'rate', 'karaoke')}
             st['at'] = time.time()
             # キュー（スマホ・ほかの PC の画面で出す）。ミニプレイヤーには送らない
             q = body.get('queue')
@@ -1556,6 +1673,24 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, 'ファイルが見つかりません')
             hook(paths[:5000])
             return self._json({'ok': True, 'count': count, 'folders': folders})
+        if path == '/api/share-files':
+            raw_ids = body.get('ids')
+            if not isinstance(raw_ids, list) or not raw_ids or len(raw_ids) > 100:
+                raise ApiError(400, '共有する曲を 1〜100 曲選んでください')
+            if not hooks['share_files']:
+                raise ApiError(400, '共有は Kanade アプリのウィンドウで使えます')
+            try:
+                ids = list(dict.fromkeys(int(i) for i in raw_ids))
+            except (TypeError, ValueError):
+                raise ApiError(400, '共有する曲の指定が正しくありません')
+            tracks = [lib.get(i) for i in ids]
+            if not tracks or any(not t or not os.path.isfile(t['path']) for t in tracks):
+                raise ApiError(404, '選んだ曲の一部が見つかりません')
+            title = tracks[0].get('title') or os.path.basename(tracks[0]['path'])
+            if len(tracks) > 1:
+                title += f' ほか {len(tracks) - 1} 曲'
+            hooks['share_files']([t['path'] for t in tracks], title)
+            return self._json({'ok': True, 'count': len(tracks)})
         if path == '/api/port':
             # 起動するポートを変える（次に開いたときから）
             try:
@@ -1746,10 +1881,23 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         m = re.fullmatch(r'/api/play/(\d+)', path)
         if m:
-            lib.played(int(m.group(1)))
+            try:
+                started = float(body.get('started') or 0)
+                listened = float(body.get('listened_seconds') or 0)
+            except (TypeError, ValueError):
+                started, listened = 0, 0
+            event_id = lib.played(int(m.group(1)), started, listened)
             t = lib.get(int(m.group(1)))
             if t:
                 SCROBBLER.played(t, body.get('started'))   # 記録をオンにしていれば送る
+            return self._json({'ok': True, 'event_id': event_id})
+        if path == '/api/play-complete':
+            try:
+                event_id = int(body.get('event_id'))
+                listened = float(body.get('listened_seconds') or 0)
+            except (TypeError, ValueError):
+                raise ApiError(400, '再生履歴が正しくありません')
+            lib.complete_play(event_id, listened)
             return self._json({'ok': True})
         m = re.fullmatch(r'/api/now-playing/(\d+)', path)
         if m:
@@ -1847,6 +1995,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'added': added, 'playlists': lib.playlists()})
         if path == '/api/tags':
             return self.save_tags(body)
+        if path == '/api/tags/import':
+            return self.import_tags(body)
         if path == '/api/tracks/settings':
             v = body.get('values') or {}
             clean = {}
@@ -2155,6 +2305,32 @@ class Handler(BaseHTTPRequestHandler):
             renamed = len(moved)
             errors += errs
         return self._json({'tracks': list(updated.values()), 'errors': errors, 'renamed': renamed})
+
+    def import_tags(self, body):
+        items = body.get('items')
+        if not isinstance(items, list) or len(items) > 100:
+            raise ApiError(400, '一度に反映できるのは 100 曲までです')
+        updated, errors = {}, []
+        allowed = set(tags.FIELDS) | set(tags.EXTRA)
+        for item in items:
+            label = item.get('title') or item.get('id') if isinstance(item, dict) else 'CSV 行'
+            try:
+                tid = int(item.get('id'))
+                track = lib.get(tid)
+                if not track or not os.path.isfile(track['path']):
+                    raise ValueError('曲が見つかりません')
+                fields = {k: str(v or '')[:20000] for k, v in (item.get('fields') or {}).items() if k in allowed}
+                if not fields:
+                    continue
+                tags.write(track['path'], fields)
+                updated[tid] = lib.refresh(track['path'])
+            except Exception as e:
+                errors.append(f'{label}: {e}')
+        moved, rename_errors = managed_rename(list(updated.values()))
+        for track in moved:
+            updated[track['id']] = track
+        errors.extend(rename_errors)
+        return self._json({'tracks': list(updated.values()), 'errors': errors})
 
 
 # ---------- キャスト ----------

@@ -15,6 +15,7 @@
     <nav id="setSide" class="set-side" hidden>
       <div class="set-side-title">設定</div>
       <button data-ss="org" class="on">整理</button>
+      <button data-ss="tools">便利機能</button>
       <button data-ss="play">再生</button>
       <button data-ss="lib">ライブラリ</button>
       <button data-ss="ops">操作</button>
@@ -34,6 +35,7 @@
       <button data-nav="nowplaying">再生中</button>
       <button data-nav="recent">最近追加</button>
       <button data-nav="top">よく聴く</button>
+      <button data-nav="listening">聴いた記録</button>
       <button data-nav="cd" id="navCd" hidden title="CD を取り込む">CD の取り込み <span class="badge cd-badge" id="cdBadge"></span></button>
     </nav>
     <div class="side-sec" id="devHead" hidden><span>デバイス</span></div>
@@ -110,9 +112,9 @@
         <button id="btnRepeat" class="ghost icon" title="リピート">↻</button>
       </div>
       <div class="seek">
-        <span id="tCur">0:00</span>
-        <input id="seek" type="range" min="0" max="1000" value="0">
-        <span id="tDur">0:00</span>
+        <span id="tCur" class="time-display" role="button" tabindex="0">0:00</span>
+        <div class="seek-slider" id="seekSlider"><output id="seekPreview" hidden aria-hidden="true">0:00</output><input id="seek" type="range" min="0" max="1000" value="0" aria-label="再生位置"></div>
+        <span id="tDur" class="time-display" role="button" tabindex="0">0:00</span>
       </div>
     </div>
     <div class="right">
@@ -183,8 +185,8 @@
       <div class="big-title" id="bigTitle"></div>
       <div class="big-artist" id="bigArtist"></div>
       <div class="big-album" id="bigAlbum"></div>
-      <div class="big-seek" id="bigSeek"><div id="bigBar"></div></div>
-      <div class="big-times"><span id="bigCur">0:00</span><span id="bigDur">0:00</span></div>
+      <div class="big-seek" id="bigSeek"><output id="bigSeekPreview" hidden>0:00</output><div id="bigBar"></div></div>
+      <div class="big-times"><span id="bigCur" class="time-display" role="button" tabindex="0">0:00</span><span id="bigDur" class="time-display" role="button" tabindex="0">0:00</span></div>
       <div class="big-ctrl">
         <button id="bigShuffle" class="ghost side" title="シャッフル">⤮</button>
         <button id="bigPrev" class="ghost" title="前の曲">⏮</button>
@@ -217,7 +219,7 @@
 <dialog id="settings">
   <div class="set-head">
     <h2>設定</h2>
-    <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="ops">操作</button><button data-st="ai">AI 連携<span class="cnt" id="aiTabCnt"></span></button><button data-st="about">このアプリについて</button></div>
+    <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="tools">便利機能</button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="ops">操作</button><button data-st="ai">AI 連携<span class="cnt" id="aiTabCnt"></span></button><button data-st="about">このアプリについて</button></div>
     <a class="set-browser" href="/" target="_blank" data-open-browser title="いつものブラウザ（Chrome・Edge など）で同じ画面を開く">ブラウザで開く ↗</a>
     <button class="ghost set-close" data-close title="閉じる（Esc）">✕ 閉じる</button>
   </div>
@@ -226,6 +228,23 @@
     <h3>整理</h3>
     <p class="muted">ライブラリを片付ける道具です。選ぶと、曲の一覧の画面で開きます（曲を聴いたり、タグを直したりしながら使えます）。</p>
     <div id="orgCards" class="org-cards"></div>
+  </section>
+
+  <section data-sec="tools" hidden>
+    <h3>便利機能</h3>
+    <div class="tabs tool-tabs" id="toolTabs">
+      <button data-tool-tab="export" class="on">一覧を書き出す</button>
+      <button data-tool-tab="ytm">YouTube Music 照合</button>
+    </div>
+    <div data-tool-page="export" class="tool-page">
+      <p class="muted">ライブラリの曲情報を表計算ソフトで確認できます。</p>
+      <div class="org-group">
+        <h4>ライブラリを書き出す</h4>
+        <p class="muted">全曲・アルバム・プレイリストの一覧を CSV にします。Excel や Google スプレッドシートで開けます。プレイリストは曲順と曲の照合情報も含みます。</p>
+        <div class="row"><button id="exportLibraryCsv">全曲を書き出す</button><span id="exportLibraryCount" class="muted"></span><button id="exportAlbumsCsv">アルバム一覧を書き出す</button><span id="exportAlbumCount" class="muted"></span><button id="exportPlaylistsCsv">プレイリストを書き出す</button><span id="exportPlaylistCount" class="muted"></span></div>
+      </div>
+    </div>
+    <div data-tool-page="ytm" class="tool-page" hidden><div id="ytmTool"></div></div>
   </section>
 
   <section data-sec="play" hidden>
@@ -242,6 +261,12 @@
       <label class="check">全体を <input type="number" id="rgPre" min="-12" max="12" step="1" style="width:64px"> dB</label>
     </div>
     <p class="muted" id="rgNote"></p>
+    <div class="row" style="margin-top:0; flex-wrap:wrap">
+      <input id="rgainPath" type="text" placeholder="rsgain.exe の場所（PATH にあれば空欄）" style="min-width:260px; flex:1">
+      <button id="rgainSave" class="ghost">場所を保存</button>
+      <button id="rgainScan" class="ghost">ReplayGain がないアルバムを測定</button>
+    </div>
+    <p class="muted" id="rgainNote">測定には無料の rsgain を使います。未導入の場合は <a href="https://github.com/complexlogic/rsgain/releases" target="_blank" rel="noopener">公式配布ページ</a>から入手してください。対象アルバムの既存値も再計算し、音声データは変更しません。</p>
 
     <h3>歌詞</h3>
     <label class="check"><input type="checkbox" id="lyricsOnline"> 歌詞がない曲は、ネットの LRCLIB（lrclib.net）で探す</label>
@@ -252,7 +277,8 @@
       <option value="2">2 秒重ねる</option><option value="4">4 秒重ねる</option><option value="6">6 秒重ねる</option><option value="8">8 秒重ねる</option>
       <option value="10">10 秒重ねる</option><option value="12">12 秒重ねる</option></select></div>
     <label class="check"><input type="checkbox" id="xfAlbum"> 同じアルバムの続きの曲は重ねない（ライブ盤・続き物のアルバム）</label>
-    <p class="muted">曲の終わりと次の曲の始めを重ねて、だんだん入れ替えます（クロスフェード）。曲が最後まで流れて次へ移るときだけで、自分で次へ飛ばしたとき・1 曲リピート・キャスト・ミュージックビデオでは重ねません。</p>
+    <label class="check"><input type="checkbox" id="gapless"> 重ねないときは、曲間を空けずにつなぐ（ギャップレス。次の曲を先に読み込んでおく）</label>
+    <p class="muted">曲の終わりと次の曲の始めを重ねて、だんだん入れ替えます（クロスフェード）。曲が最後まで流れて次へ移るときだけで、自分で次へ飛ばしたとき・1 曲リピート・キャスト・ミュージックビデオでは重ねません。<br>重ねないとき（「そのまま」・同じアルバムの続きの曲）は、次の曲を先に読み込んでおいて、曲の切れ目に無音が入らないようにつなぎます（ギャップレス）。</p>
 
     <h3>再生の記録（Last.fm・ListenBrainz）</h3>
     <p class="muted">聴いた曲を、外のサービスに記録します（オンにしたときだけ）。再生回数と同じで、曲の半分か 4 分を聴いたら送ります（30 秒より短い曲は送りません）。送るのは曲名・アーティスト・アルバム・長さ・聴いた時刻です。</p>
@@ -433,6 +459,13 @@
   <p class="muted">タグの編集の「候補」と、CD の取り込みの「名前で探す」で、iTunes・MusicBrainz に加えて <b>Discogs</b> も探します。Discogs のアカウントで「個人用のアクセストークン」を作って、ここに貼ってください（<a href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener">Discogs の開発者設定</a> →「Generate new token」）。トークンはこの PC の中だけに保存します。</p>
   <div class="row"><input id="discogsToken" type="password" placeholder="トークンを貼る" autocomplete="off" style="flex:1"><button id="discogsSave" class="primary">保存して確かめる</button><button id="discogsClear" class="ghost">外す</button></div>
   <p id="discogsState" class="muted"></p>
+
+  <h3>音から曲を調べる（AcoustID）</h3>
+  <p class="muted">ファイル名やタグがなくても、選んだ曲の音から候補を探します。Chromaprint の <code>fpcalc</code> で音の指紋を作り、指紋と曲の長さだけを AcoustID に送ります。曲の音声ファイル自体は送りません。非商用利用の範囲で使えます。</p>
+  <p class="muted"><a href="https://acoustid.org/new-application" target="_blank" rel="noopener">AcoustID のアプリキーを作る</a> · <a href="https://acoustid.org/api-key" target="_blank" rel="noopener">ユーザーキーを見る</a> · <a href="https://acoustid.org/chromaprint" target="_blank" rel="noopener">Chromaprint（fpcalc）を入手</a></p>
+  <div class="row"><input id="acoustidAppKey" type="password" placeholder="アプリキー" autocomplete="off" style="flex:1"><input id="acoustidUserKey" type="password" placeholder="ユーザーキー" autocomplete="off" style="flex:1"></div>
+  <div class="row"><input id="fpcalcPath" placeholder="fpcalc.exe の場所（例：C:\Tools\Chromaprint\fpcalc.exe）" style="flex:1"><button id="acoustidSave" class="primary">保存</button><button id="acoustidClear" class="ghost">設定を外す</button></div>
+  <p id="acoustidState" class="muted"></p>
 
   <h3>読み込むフォルダ</h3>
   <p class="muted">中のフォルダも全部読みます。いくつでも足せます。</p>

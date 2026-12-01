@@ -8,3 +8,6 @@ soundfile>=0.12
 numpy>=1.26
 # Android のスマホなど（MTP）への転送：Windows の WPD を使う
 comtypes>=1.4
+winrt-Windows.ApplicationModel.DataTransfer>=4.0.0
+winrt-Windows.ApplicationModel.DataTransfer.Interop>=4.0.0
+winrt-Windows.Storage>=4.0.0

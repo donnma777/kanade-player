@@ -56,8 +56,16 @@ class Library:
                     playlist_id INTEGER NOT NULL, pos INTEGER NOT NULL, track_id INTEGER NOT NULL,
                     PRIMARY KEY (playlist_id, pos));
                 CREATE TABLE IF NOT EXISTS folder_covers (dir TEXT PRIMARY KEY, path TEXT NOT NULL, mtime REAL);
+                CREATE TABLE IF NOT EXISTS listening_events (
+                    id INTEGER PRIMARY KEY, track_id INTEGER NOT NULL, played_at REAL NOT NULL, seconds REAL NOT NULL DEFAULT 0,
+                    completed INTEGER);
+                CREATE INDEX IF NOT EXISTS listening_events_time ON listening_events(played_at);
             ''')
             have = {r['name'] for r in self.conn.execute('PRAGMA table_info(tracks)')}
+            event_cols = {r['name'] for r in self.conn.execute('PRAGMA table_info(listening_events)')}
+            if 'completed' not in event_cols:
+                # 既存履歴は完了したか判定できないので NULL のまま除外する
+                self.conn.execute('ALTER TABLE listening_events ADD COLUMN completed INTEGER')
             missing = [c for c in ADDED_COLS if c not in have]
             for c in missing:
                 self.conn.execute(f'ALTER TABLE tracks ADD COLUMN {c} {ADDED_COLS[c]}')
@@ -240,7 +248,14 @@ class Library:
 
     def all(self):
         with self.lock:
-            rows = self.conn.execute('SELECT * FROM tracks').fetchall()
+            rows = self.conn.execute('''SELECT t.*,
+                s.finish_count, s.finish_total,
+                CASE WHEN s.finish_total > 0 THEN CAST(s.finish_count AS REAL) / s.finish_total END AS finish_rate
+                FROM tracks t LEFT JOIN (
+                    SELECT track_id, SUM(CASE WHEN completed=1 THEN 1 ELSE 0 END) AS finish_count,
+                        COUNT(*) AS finish_total
+                    FROM listening_events WHERE completed IS NOT NULL GROUP BY track_id
+                ) s ON s.track_id=t.id''').fetchall()
         return [self._row(r) for r in rows]
 
     def get(self, tid):
@@ -254,11 +269,59 @@ class Library:
                                      (directory.rstrip('\\/') + os.sep + '%',)).fetchall()
         return [self._row(r) for r in rows if os.path.dirname(r['path']) == directory]
 
-    def played(self, tid):
+    def played(self, tid, started=None, seconds=0):
         with self.lock:
-            self.conn.execute('UPDATE tracks SET play_count=play_count+1, last_played=? WHERE id=?',
-                              (time.time(), tid))
+            now = time.time()
+            played_at = max(now - 86400 * 365, min(now, float(started))) if started else now
+            self.conn.execute('UPDATE tracks SET play_count=play_count+1, last_played=? WHERE id=?', (now, tid))
+            cur = self.conn.execute('INSERT INTO listening_events (track_id, played_at, seconds, completed) VALUES (?, ?, ?, 0)',
+                                    (tid, played_at, max(0, min(86400, float(seconds or 0)))))
             self.conn.commit()
+            return cur.lastrowid
+
+    def complete_play(self, event_id, seconds):
+        with self.lock:
+            self.conn.execute('UPDATE listening_events SET completed=1, seconds=? WHERE id=?',
+                              (max(0, min(86400, float(seconds or 0))), int(event_id)))
+            self.conn.commit()
+
+    def listening_summary(self, start, end):
+        with self.lock:
+            rows = self.conn.execute('''SELECT e.played_at, e.seconds, t.title, t.artist, t.albumartist, t.album, t.genre
+                FROM listening_events e LEFT JOIN tracks t ON t.id=e.track_id
+                WHERE e.played_at>=? AND e.played_at<?''', (start, end)).fetchall()
+        import datetime
+        hours = [0] * 24
+        artists, albums, songs, genres, days, months = {}, {}, {}, {}, {}, {}
+        seconds = 0
+        for r in rows:
+            at = datetime.datetime.fromtimestamp(r['played_at'])
+            hours[at.hour] += 1
+            seconds += r['seconds'] or 0
+            day = at.strftime('%Y-%m-%d')
+            month = at.strftime('%Y-%m')
+            days.setdefault(day, {'plays': 0, 'seconds': 0, 'songs': {}})
+            days[day]['plays'] += 1
+            days[day]['seconds'] += r['seconds'] or 0
+            month_data = months.setdefault(month, {'plays': 0, 'seconds': 0})
+            month_data['plays'] += 1
+            month_data['seconds'] += r['seconds'] or 0
+            artist = r['albumartist'] or r['artist'] or '不明なアーティスト'
+            album = (artist, r['album'] or '不明なアルバム')
+            song = (r['title'] or '不明な曲', artist)
+            artists[artist] = artists.get(artist, 0) + 1
+            albums[album] = albums.get(album, 0) + 1
+            songs[song] = songs.get(song, 0) + 1
+            genre = r['genre'] or 'ジャンルなし'
+            genres[genre] = genres.get(genre, 0) + 1
+            days[day]['songs'][song] = days[day]['songs'].get(song, 0) + 1
+        top = lambda d: [{'name': (k if isinstance(k, str) else k[0]), 'detail': ('' if isinstance(k, str) else k[1]), 'plays': v}
+                         for k, v in sorted(d.items(), key=lambda x: (-x[1], str(x[0])))[:10]]
+        day_rows = [{'date': d, 'plays': v['plays'], 'seconds': round(v['seconds']),
+                     'songs': top(v['songs'])[:5]} for d, v in sorted(days.items())]
+        return {'plays': len(rows), 'seconds': round(seconds), 'hours': hours,
+                'artists': top(artists), 'albums': top(albums), 'songs': top(songs), 'genres': top(genres),
+                'days': day_rows, 'months': [{'month': m, **v} for m, v in sorted(months.items())]}
 
     # ---------- 読み込み ----------
 

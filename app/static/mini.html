@@ -45,11 +45,13 @@
   .small { font-size: 12px; color: var(--muted); padding: 3px 6px; }
   .small.on { color: var(--accent); }
   #more { font-size: 18px; padding: 2px 8px; }
-  .seek { height: 14px; display: flex; align-items: center; cursor: pointer; margin: 2px 0 4px; flex: none; }
+  .seek { height: 14px; display: flex; align-items: center; cursor: pointer; margin: 2px 0 4px; flex: none; position: relative; }
   .bar { position: relative; height: 3px; width: 100%; background: #ffffff22; border-radius: 2px; }
   .fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 2px; }
   .seek:hover .bar { height: 5px; }
   .time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #time { cursor: pointer; user-select: none; }
+  #seekPreview { position: absolute; left: 0; bottom: calc(100% + 2px); transform: translateX(-50%); padding: 3px 6px; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 5px; font-size: 11px; white-space: nowrap; pointer-events: none; z-index: 12; }
   .off { opacity: .35; pointer-events: none; }
   /* 「⋯」のパネル：右側（曲名などのところ）をおおう。小さいウィンドウでもスクロールなしで入るように、ボタンを並べる */
   .main { position: relative; }
@@ -89,9 +91,9 @@
     <div class="a" id="artist">本体の画面とつないでいます…</div>
     <div class="lyr" id="lyrBox" hidden><div class="now" id="ly1"></div><div class="next" id="ly2"></div></div>
     <div class="sp0" id="spacer"></div>
-    <div class="seek" id="seek" title="押した位置へ"><div class="bar"><div class="fill" id="fill" style="width:0"></div></div></div>
+    <div class="seek" id="seek" title="位置を確認して押した場所へ"><output id="seekPreview" hidden>0:00</output><div class="bar"><div class="fill" id="fill" style="width:0"></div></div></div>
     <div class="row ctl">
-      <span class="time" id="time"></span>
+      <span class="time" id="time" role="button" tabindex="0" title="クリックで時間表示を切替"></span>
       <div class="mid">
         <button id="prev" title="前の曲">⏮</button>
         <button id="play" title="再生／一時停止（Space）">▶</button>
@@ -186,7 +188,10 @@ function sleepShow() {
 function tick() {
   const d = st.dur || 0, p = Math.min(pos(), d || Infinity);
   $('#fill').style.width = d ? (p / d * 100) + '%' : '0';
-  $('#time').textContent = st.id ? `${fmt(p)} / ${fmt(d)}` : '';
+  const mode = [0, 1, 2].includes(+st.timeDisplay) ? +st.timeDisplay : 0;
+  const remain = `${d ? '−' : ''}${fmt(Math.max(0, d - p))}`;
+  $('#time').textContent = !st.id ? '' : mode === 1 ? remain : mode === 2 ? `${fmt(p)} / ${remain}` : `${fmt(p)} / ${fmt(d)}`;
+  $('#time').title = `時間表示：${['経過時間・曲の長さ', '残り時間', '経過時間・残り時間'][mode]}（クリックで切替）`;
 }
 setInterval(() => { tick(); sleepShow(); }, 500);
 
@@ -218,6 +223,7 @@ function buildMenu() {
   m.innerHTML = `<div class="head"><span>ほかの操作</span><button class="x" data-a="close" title="閉じる（Esc）">✕</button></div>
     <div class="chips">
       <button class="chip${lyrOn ? ' on' : ''}" data-a="lyrics">歌詞</button>
+      <button class="chip" data-a="time_display">時間表示：${['経過＋長さ', '残り時間', '経過＋残り'][[0, 1, 2].includes(+st.timeDisplay) ? +st.timeDisplay : 0]}</button>
       <button class="chip${st.shuffle ? ' on' : ''}" data-a="shuffle">⤮ シャッフル</button>
       <button class="chip${st.repeat && st.repeat !== 'off' ? ' on' : ''}" data-a="repeat">↻ リピート：${rep}</button>
       <button class="chip" data-a="stop">■ 停止</button>
@@ -254,6 +260,7 @@ $('#menu').onclick = e => {
   if (r) { rateOpen = false; cmd('rate', +r.dataset.r); st.rate = +r.dataset.r; buildMenu(); return; }
   const a = e.target.closest('[data-a]')?.dataset.a;
   if (!a) return;
+  if (a === 'time_display') { cycleTimeDisplay(); buildMenu(); return; }
   if (a === 'rate') { rateOpen = true; buildMenu(); return; }
   if (a === 'sleep' || a === 'back') { sleepOpen = a === 'sleep'; rateOpen = false; buildMenu(); return; }
   if (a === 'close') { $('#menu').hidden = true; return; }
@@ -279,6 +286,19 @@ $('#seek').onclick = e => {
   const r = e.currentTarget.getBoundingClientRect();
   cmd('seek', Math.round((e.clientX - r.left) / r.width * st.dur * 10) / 10);
 };
+function cycleTimeDisplay() {
+  st.timeDisplay = (([0, 1, 2].includes(+st.timeDisplay) ? +st.timeDisplay : 0) + 1) % 3;
+  cmd('time_display', st.timeDisplay);
+  tick();
+}
+$('#time').onclick = cycleTimeDisplay;
+$('#time').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cycleTimeDisplay(); } };
+$('#seek').addEventListener('pointermove', e => {
+  if (!st.dur) return;
+  const r = $('#seek').getBoundingClientRect(), ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  const tip = $('#seekPreview'); tip.textContent = fmt(ratio * st.dur); tip.style.left = `${ratio * r.width}px`; tip.hidden = false;
+});
+$('#seek').addEventListener('pointerleave', () => { $('#seekPreview').hidden = true; });
 document.addEventListener('keydown', e => {
   if (e.target.matches('input')) return;
   if (e.key === 'Escape') $('#menu').hidden = true;

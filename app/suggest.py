@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import shutil
+import subprocess
 import threading
 import time
 import unicodedata
@@ -212,6 +214,65 @@ def search_musicbrainz(title, artist):
                 'thumb': f'https://coverartarchive.org/release/{rel["id"]}/front-250',
                 'cover_url': f'https://coverartarchive.org/release/{rel["id"]}/front-500',
             })
+    return out
+
+
+# ---------- AcoustID（音の指紋） ----------
+
+def search_acoustid(path, app_key, user_key, fpcalc_path=''):
+    """Chromaprint で曲の指紋を作り、AcoustID 経由で MusicBrainz の候補を得る。"""
+    exe = fpcalc_path.strip() if fpcalc_path else (shutil.which('fpcalc') or '')
+    if not exe or not os.path.isfile(exe):
+        raise ValueError('fpcalc が見つかりません。設定の「ライブラリ」→「音から曲を調べる」で場所を指定してください')
+    if not app_key or not user_key:
+        raise ValueError('AcoustID のアプリキーとユーザーキーを設定してください')
+    try:
+        p = subprocess.run([exe, '-json', path], capture_output=True, text=True, timeout=90,
+                           check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        fp = json.loads(p.stdout)
+    except subprocess.TimeoutExpired as e:
+        raise ValueError('音の解析が時間切れになりました') from e
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as e:
+        raise ValueError('音の指紋を作れませんでした（fpcalc の場所とファイル形式を確認してください）') from e
+    duration = int(float(fp.get('duration') or 0))
+    fingerprint = str(fp.get('fingerprint') or '')
+    if duration < 5 or not fingerprint:
+        raise ValueError('曲の長さが短すぎるか、音の指紋を作れませんでした')
+
+    payload = urllib.parse.urlencode({'format': 'json', 'duration': duration, 'fingerprint': fingerprint,
+                                      'meta': 'recordings+releasegroups+compress'}).encode('utf-8')
+    req = urllib.request.Request('https://api.acoustid.org/v2/lookup', data=payload, method='POST', headers={
+        'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded',
+        'Acoustid-App-Key': app_key, 'Acoustid-User-Key': user_key,
+    })
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        data = json.loads(r.read().decode('utf-8'))
+    if data.get('status') != 'ok':
+        err = data.get('error') or {}
+        raise ValueError(f'AcoustID: {err.get("description") or err.get("message") or "検索できませんでした"}')
+
+    out, seen = [], set()
+    for result in sorted(data.get('results') or [], key=lambda x: -float(x.get('score') or 0)):
+        for rec in result.get('recordings') or []:
+            artists = rec.get('artists') or []
+            artist = ' & '.join(a.get('name', '') for a in artists if a.get('name'))
+            releases = rec.get('releasegroups') or []
+            album = releases[0].get('title', '') if releases else ''
+            title = rec.get('title') or ''
+            if not title:
+                continue
+            key = (norm(title), norm(artist), norm(album))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({'source': 'acoustid', 'source_label': '音（AcoustID）',
+                        'score': round(float(result.get('score') or 0) * 100),
+                        'fields': {'title': title, 'artist': artist, 'album': album,
+                                   'albumartist': artist, 'track': '', 'tracktotal': '', 'disc': '',
+                                   'disctotal': '', 'year': '', 'genre': ''},
+                        'thumb': None, 'cover_url': None})
+            if len(out) >= 12:
+                return out
     return out
 
 

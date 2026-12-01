@@ -1,6 +1,7 @@
 """Kanade（奏）のアプリ本体。自分のウィンドウ（Edge WebView2）で開く。
 pythonw.exe で起動すると黒いウィンドウは出ない。"""
 import ctypes
+import asyncio
 import json
 import os
 import sys
@@ -169,6 +170,51 @@ def clipboard_files(win, paths):
         for p in paths:
             sc.Add(p)
         Clipboard.SetFileDropList(sc)
+    on_ui_thread(win, apply)
+
+
+_share_state = {'manager': None, 'handler': None, 'items': [], 'title': '', 'apartment_initialized': False}
+
+
+def share_files(win, paths, title):
+    """選んだ音源ファイルを Windows の共有画面へ渡す。"""
+    try:
+        from winrt.windows.storage import StorageFile
+        from winrt.windows.applicationmodel.datatransfer.interop import get_for_window, show_share_ui_for_window
+    except ImportError as e:
+        raise RuntimeError('共有機能の部品を読み込めませんでした。開発版は setup.bat を再実行してください。') from e
+
+    async def load_items():
+        items = []
+        for path in paths:
+            items.append(await StorageFile.get_file_from_path_async(path))
+        return items
+
+    items = asyncio.run(load_items())
+    _share_state['items'] = items
+    _share_state['title'] = title[:200]
+
+    def apply():
+        if not _share_state['apartment_initialized']:
+            from winrt.runtime import ApartmentType, init_apartment
+            init_apartment(ApartmentType.SINGLE_THREADED)
+            _share_state['apartment_initialized'] = True
+        hwnd = win.native.Handle.ToInt64()
+        manager = _share_state['manager']
+        if manager is None:
+            manager = get_for_window(hwnd)
+
+            def on_data_requested(_sender, args):
+                data = args.request.data
+                data.properties.title = _share_state['title'] or 'Kanade から共有'
+                data.properties.description = 'Kanade のライブラリから共有した音楽ファイル'
+                data.set_storage_items(_share_state['items'])
+
+            _share_state['manager'] = manager
+            _share_state['handler'] = on_data_requested
+            manager.add_data_requested(on_data_requested)
+        show_share_ui_for_window(hwnd)
+
     on_ui_thread(win, apply)
 
 
@@ -353,6 +399,14 @@ def pick_folder(win):
     return os.path.normpath(r[0] if isinstance(r, (list, tuple)) else r)
 
 
+def save_file(win, filename):
+    kind = getattr(webview, 'SAVE_DIALOG', None) or webview.FileDialog.SAVE
+    result = win.create_file_dialog(kind, save_filename=filename, file_types=('CSV Files (*.csv)',))
+    if not result:
+        return None
+    return os.path.normpath(result[0] if isinstance(result, (list, tuple)) else result)
+
+
 def main():
     # タスクバーで Python と別のアプリとして扱わせる
     try:
@@ -397,6 +451,7 @@ def main():
         background_color='#121318', text_select=False,
         minimized=startup and bool(server.lib.get_setting('autostart_minimized', False)))
     server.hooks['pick_folder'] = lambda: pick_folder(win)
+    server.hooks['save_file'] = lambda filename: save_file(win, filename)
     server.hooks['focus'] = lambda: focus(win)
     full = {'on': False}
 
@@ -409,6 +464,7 @@ def main():
     server.hooks['mini'] = mini.set
     server.hooks['drag_files'] = lambda paths: drag_files(win, paths)
     server.hooks['clipboard_files'] = lambda paths: clipboard_files(win, paths)
+    server.hooks['share_files'] = lambda paths, title: share_files(win, paths, title)
     server.hooks['quit'] = lambda: win.destroy()   # アンインストールのあと
     win.events.shown += lambda: setup_window(win)
     win.events.shown += lambda: setup_taskbar(win)
