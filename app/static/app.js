@@ -6194,7 +6194,7 @@ async function refreshOnDev() {
 }
 
 // ---------- 機械の画面：曲・アルバム・アーティスト（機械の中身）と転送設定 ----------
-const DEV_TABS = [['songs', '曲'], ['albums', 'アルバム'], ['artists', 'アーティスト'], ['mv', 'MV'], ['settings', '転送設定']];
+const DEV_TABS = [['songs', '曲'], ['albums', 'アルバム'], ['artists', 'アーティスト'], ['playlists', 'プレイリスト'], ['mv', 'MV'], ['settings', '転送設定']];
 DEV.tab = localStorage.getItem('mp.devTab') || 'albums';
 DEV.contents = {};   // 機械の番号 → { tracks, others, at }
 function devHeadHtml(d) {
@@ -6244,7 +6244,7 @@ function showDevice(c) {
   let tracks = ct.tracks.map(x => S.byId.get(x.id)).filter(Boolean);
   const lost = ct.tracks.length - tracks.length;
   const f = DEV.filter;
-  if (f && DEV.tab === 'songs') tracks = tracks.filter(t => GROUPERS[f.type](t) === f.value);
+  if (f && DEV.tab === 'songs') tracks = f.ids ? tracks.filter(t => f.ids.has(t.id)) : tracks.filter(t => GROUPERS[f.type](t) === f.value);
   const extra = (lost ? `<span class="muted">ライブラリにない曲 ${lost}曲</span>` : '')
     + (ct.others.length ? `<details class="dev-others"><summary>ほかのファイル ${ct.others.length}件（Kanade が入れていないもの。ここでは消しません）</summary><ul>${ct.others.slice(0, 300).map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '')
     + (f && DEV.tab === 'songs' ? `<span class="pl-chip">${esc(f.label)}<button data-devf="x" title="絞り込みを外す">✕</button></span>` : '');
@@ -6254,6 +6254,7 @@ function showDevice(c) {
   box.querySelector('[data-devf]')?.addEventListener('click', () => { DEV.filter = null; render(); });
   const dvids = (ct.videos || []).map(x => S.videos.find(v => v.id === x.vid)).filter(Boolean);
   if (DEV.tab === 'mv') { showDevVideos(box, d, dvids, (ct.videos || []).length - dvids.length); $('#viewTitle').textContent = 'デバイス'; return; }
+  if (DEV.tab === 'playlists') { showDevPlaylists(box, d, ct); $('#viewTitle').textContent = 'デバイス'; return; }
   if (!ct.tracks.length) {
     box.insertAdjacentHTML('beforeend', `<div class="empty-msg">Kanade が入れた曲はまだありません。<br>ミュージックから曲やアルバムを、左の「${esc(devName(d))}」へドラッグするか、右クリックの「デバイスへ送る」で送れます。<br>「転送設定」で入れるものを選んで「⟳ 同期」でも入れられます。</div>`);
     return;
@@ -6265,6 +6266,44 @@ function showDevice(c) {
     showGroups(g, 'tartist', tracks, (type, value) => { DEV.filter = { type, value, label: `${GROUP_NAMES[type] || ''}：${groupLabel(type, value)}` }; DEV.tab = 'songs'; render(); });
   }
   $('#viewTitle').textContent = 'デバイス';   // 一覧の部品が見出しを変えるので戻す
+}
+// プレイリストごとに、この機械に何曲入っているか（押すとその曲の一覧。足りない曲を送る・同期で入れる）
+function showDevPlaylists(box, d, ct) {
+  const on = new Set(ct.tracks.map(x => x.id));
+  const m3u = new Set((ct.m3u || []).map(x => x.toLowerCase()));
+  const sel = d.conf.select || {};
+  const pls = S.pls.filter(p => !PL_HIDE.has(p.id));
+  if (!pls.length) { box.insertAdjacentHTML('beforeend', '<div class="empty-msg">プレイリストがありません。</div>'); return; }
+  const rows = pls.map(p => {
+    const ids = plIds(p).filter(id => S.byId.has(id) && !S.byId.get(id).isVideo);
+    const have = ids.filter(id => on.has(id)).length;
+    const fname = (p.name || '').toLowerCase();
+    const hasM3u = [...m3u].some(x => x === fname + '.m3u8' || x === fname + '.m3u');
+    const synced = sel.all || (sel.playlists || []).includes(p.id);
+    return `<div class="dev-pl" data-pl="${p.id}">
+      <button class="dev-pl-name" data-open="${p.id}" title="この機械に入っている曲を見る"><b>${esc(p.name)}</b>${p.rule ? '<span class="muted">（自動）</span>' : ''}</button>
+      <span class="dev-pl-n ${!ids.length ? '' : have === ids.length ? 'full' : have ? 'part' : ''}">${have} / ${ids.length}曲</span>
+      <span class="muted">${hasM3u ? 'M3U あり' : ''}</span>
+      <button class="ghost" data-send="${p.id}" ${have === ids.length ? 'disabled' : ''} title="この機械にまだない曲だけ送る（足すだけ）">足りない曲を送る</button>
+      <label class="check" title="「⟳ 同期」で、このプレイリストの曲をそろえる（転送設定のプレイリストと同じ）"><input type="checkbox" data-sync="${p.id}" ${synced ? 'checked' : ''} ${sel.all ? 'disabled' : ''}> 同期で入れる</label>
+    </div>`;
+  }).join('');
+  box.insertAdjacentHTML('beforeend', `<div class="dev-pls org-pad">${rows}</div>`);
+  const el = box.querySelector('.dev-pls');
+  el.onclick = e => {
+    const o = e.target.closest('[data-open]');
+    if (o) { const p = S.pls.find(x => x.id === +o.dataset.open); DEV.filter = { ids: new Set(plIds(p)), label: `プレイリスト：${p.name}` }; DEV.tab = 'songs'; render(); return; }
+    const sn = e.target.closest('[data-send]');
+    if (sn) { const p = S.pls.find(x => x.id === +sn.dataset.send); devSend(d, plIds(p).filter(id => !on.has(id))); }
+  };
+  el.onchange = e => {
+    const sy = e.target.dataset.sync; if (!sy) return;
+    const id = +sy;
+    sel.playlists = (sel.playlists || []).filter(x => x !== id);
+    if (e.target.checked) sel.playlists.push(id);
+    d.conf.select = sel; devSave(d);
+    toast(e.target.checked ? '「⟳ 同期」で、このプレイリストの曲も入れます' : '同期で入れるものから外しました（次の「⟳ 同期」で、Kanade が入れたほかで要らない曲は消えます）');
+  };
 }
 // 機械に入っている MV（押すと再生、右クリックで「この機械から消す」）
 function showDevVideos(box, d, list, lost) {

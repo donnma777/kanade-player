@@ -1101,3 +1101,14 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 
 /* MV のカードの、機械に入っている印 */
 .vthumb .vdev { position: absolute; right: 6px; top: 6px; z-index: 2; }
+
+/* 機械の画面：プレイリストのタブ */
+.dev-pls { display: flex; flex-direction: column; gap: 2px; }
+.dev-pl { display: grid; grid-template-columns: minmax(0, 1fr) 90px 70px auto auto; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 8px; }
+.dev-pl:hover { background: var(--bg3); }
+.dev-pl-name { text-align: left; background: none; border: 0; padding: 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-pl-name:hover b { text-decoration: underline; }
+.dev-pl-n { font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; }
+.dev-pl-n.full { color: #22c55e; }
+.dev-pl-n.part { color: var(--accent); }
+.dev-pl button.ghost { padding: 3px 10px; font-size: 12px; }

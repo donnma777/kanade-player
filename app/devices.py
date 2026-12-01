@@ -501,8 +501,10 @@ def contents(c, dev):
     tracks = [{'rel': r, 'id': m['ids'].get(r)} for r in here if r not in m['vids']]
     vids = [{'rel': r, 'vid': m['vids'][r]} for r in here if r in m['vids']]
     mine = {os.path.normcase(r) for r in m['files']}
-    others = [r for r in store.list_files() if os.path.splitext(r)[1].lower() in AUDIO_EXTS and os.path.normcase(r) not in mine][:5000]
-    return {'dest_root': store.label, 'tracks': tracks, 'videos': vids, 'others': sorted(others)}
+    allf = store.list_files()
+    others = [r for r in allf if os.path.splitext(r)[1].lower() in AUDIO_EXTS and os.path.normcase(r) not in mine][:5000]
+    m3u = sorted(r for r in allf if os.sep not in r and os.path.splitext(r)[1].lower() in ('.m3u', '.m3u8'))   # 入れ先のすぐ下のプレイリスト
+    return {'dest_root': store.label, 'tracks': tracks, 'videos': vids, 'others': sorted(others), 'm3u': m3u}
 
 
 def remove(c, dev, ids=(), rels=(), vids=()):
