@@ -72,9 +72,10 @@ def _load():
 
 # ---------- 名前（PortableDevice.h の値） ----------
 
-def _key(fmtid, pid):
+def _key(fmtid, pid, lib=None):
+    """PROPERTYKEY。型は PortableDeviceApi のものにそろえる（Types 側にも同じ名前の別の型がある）"""
     from comtypes import GUID
-    k = _api._tagpropertykey()
+    k = (lib or _api)._tagpropertykey()
     k.fmtid = GUID(fmtid)
     k.pid = pid
     return k
@@ -102,13 +103,13 @@ AUDIO_EXT = {'.mp3', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.wav', '.wma'}
 def _values():
     import comtypes.client as cc
     import comtypes
-    return cc.CreateObject(_ty.PortableDeviceValues, clsctx=comtypes.CLSCTX_INPROC_SERVER, interface=_ty.IPortableDeviceValues)
+    return cc.CreateObject(_ty.PortableDeviceValues, clsctx=comtypes.CLSCTX_INPROC_SERVER, interface=_api.IPortableDeviceValues)
 
 
 def _keys(*names):
     import comtypes.client as cc
     import comtypes
-    kc = cc.CreateObject(_ty.PortableDeviceKeyCollection, clsctx=comtypes.CLSCTX_INPROC_SERVER, interface=_ty.IPortableDeviceKeyCollection)
+    kc = cc.CreateObject(_ty.PortableDeviceKeyCollection, clsctx=comtypes.CLSCTX_INPROC_SERVER, interface=_api.IPortableDeviceKeyCollection)
     for n in names:
         kc.Add(_key(*K[n]))
     return kc
@@ -162,9 +163,9 @@ def _friendly(mgr, pnp):
     n = c_ulong(0)
     try:
         mgr._IPortableDeviceManager__com_GetDeviceFriendlyName(pnp, None, byref(n))
-        buf = ctypes.create_unicode_buffer(n.value + 1)
+        buf = (ctypes.c_ushort * (n.value + 1))()
         mgr._IPortableDeviceManager__com_GetDeviceFriendlyName(pnp, buf, byref(n))
-        return buf.value
+        return ctypes.wstring_at(ctypes.addressof(buf)).strip()
     except Exception:
         return ''
 
@@ -405,7 +406,7 @@ class MtpStore:
     def _read(self, oid):
         content = _device(self.dev['pnp']).Content()
         res = content.Transfer()
-        key = _key('{E81E79BE-34F0-41BF-B53F-F1A06AE87842}', 0)   # WPD_RESOURCE_DEFAULT
+        key = _key('{E81E79BE-34F0-41BF-B53F-F1A06AE87842}', 0, _api)   # WPD_RESOURCE_DEFAULT
         stream = POINTER(_api.IStream)()
         bufsize = c_ulong(0)
         res._IPortableDeviceResources__com_GetStream(oid, byref(key), 0, byref(bufsize), byref(stream))   # STGM_READ
@@ -435,7 +436,7 @@ class MtpStore:
         import comtypes
         content = _device(self.dev['pnp']).Content()
         coll = cc.CreateObject(_ty.PortableDevicePropVariantCollection, clsctx=comtypes.CLSCTX_INPROC_SERVER,
-                               interface=_ty.IPortableDevicePropVariantCollection)
+                               interface=_api.IPortableDevicePropVariantCollection)
         keep = []
         for oid in oids:
             pv = _api.tag_inner_PROPVARIANT()
