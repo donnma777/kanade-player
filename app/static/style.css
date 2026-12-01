@@ -1112,3 +1112,5 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .dev-pl-n.full { color: #22c55e; }
 .dev-pl-n.part { color: var(--accent); }
 .dev-pl button.ghost { padding: 3px 10px; font-size: 12px; }
+/* ボタンの「▾」：記号のフォントで行が高くならないように */
+.toolbar .dd { display: inline-block; line-height: 1; font-size: .85em; vertical-align: 1px; }
