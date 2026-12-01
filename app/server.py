@@ -987,6 +987,38 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             raise ApiError(400, str(e))
 
+    @staticmethod
+    def suggest_album(body):
+        """アルバムの候補：選んだ曲（CD 1 枚分）の長さから目次を組み立てて GnuDB に聞く。曲ごとの曲名・番号もつける"""
+        import cdinfo
+        if not lib.get_setting('cd_gnudb', False) or not lib.get_setting('cd_gnudb_email', ''):
+            return {'candidates': [], 'off': True, 'errors': []}
+        ts = [t for t in (lib.get(int(i)) for i in body.get('ids') or []) if t]
+        if len(ts) < 2:
+            return {'candidates': [], 'errors': []}
+        if len({t.get('disc') or 1 for t in ts}) > 1:
+            return {'candidates': [], 'errors': ['GnuDB：CD 1 枚分ずつ選んでください（ディスク番号の違う曲が入っています）']}
+        ts.sort(key=lambda t: (t.get('track') or 999, t.get('file') or ''))
+        toc = cdinfo.toc_from_lengths([t.get('duration') or 0 for t in ts])
+        try:
+            cands = cdinfo.gnudb_lookup(toc, lib.get_setting('cd_gnudb_email', ''))
+        except Exception as e:
+            return {'candidates': [], 'errors': [f'GnuDB：{e}']}
+        n = len(ts)
+        out = []
+        for c in cands:
+            per = {}
+            for t, ct in zip(ts, c['tracks']):
+                f = {'title': ct['title'], 'track': str(ct['num']), 'tracktotal': str(n)}
+                if ct.get('artist'):
+                    f['artist'] = ct['artist']
+                per[t['id']] = {k: v for k, v in f.items() if v}
+            out.append({'source': 'gnudb', 'source_label': 'GnuDB（曲の長さで）', 'score': None,
+                        'fields': {'album': c['album'], 'albumartist': c['albumartist'], 'year': c['year'], 'genre': c['genre'],
+                                   'tracktotal': str(n)},
+                        'per_track': per, 'titles': [ct['title'] for ct in c['tracks']], 'thumb': None, 'cover_url': None})
+        return {'candidates': out, 'errors': []}
+
     def labels_api(self, body):
         """ラベル：ids に足す・外す（add/remove）、名前を変える（rename: [旧, 新]）・消す（delete: 名前）、
         ファイルにも書くか（to_file）、全部をファイルに書き出す（export）、一覧（list）"""
@@ -1830,6 +1862,8 @@ class Handler(BaseHTTPRequestHandler):
             ids = [int(i) for i in body.get('ids') or []]
             lib.set_user(ids, clean)
             return self._json({'tracks': [lib.get(i) for i in ids]})
+        if path == '/api/suggest/album':
+            return self._json(self.suggest_album(body))
         if path == '/api/discogs':
             # タグの候補に Discogs も使う：各自のトークン（https://www.discogs.com/settings/developers）
             if 'token' in body:

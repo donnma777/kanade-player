@@ -3,6 +3,7 @@
   （GnuDB の決まりで、問い合わせのたびに連絡のつくアドレスを送るため）。https://gnudb.org/howtognudb.php
 - 名前で探す：アルバム名・アーティストで iTunes と MusicBrainz を探し、曲数が CD と同じものを、曲の長さが近い順に
 候補の形は ripper.lookup と同じ（by に 'gnudb'・'itunes'・'musicbrainz' を入れる）。"""
+import os
 import re
 import urllib.parse
 import urllib.request
@@ -11,7 +12,7 @@ import suggest
 
 APP = 'KanadeMusicPlayer'   # GnuDB の決まり：短い・ありふれた名前は使わない
 from version import VERSION
-GNUDB = 'https://gnudb.gnudb.org/~cddb/cddb.cgi'
+GNUDB = os.environ.get('KANADE_GNUDB_URL', 'https://gnudb.gnudb.org/~cddb/cddb.cgi')   # 確かめのときは偽のサーバー
 EMAIL_RE = re.compile(r'^[^@\s+]+@[^@\s+]+\.[^@\s+]+$')
 
 
@@ -88,6 +89,16 @@ def gnudb_lookup(toc, email, limit=5):
                     'disc': 1, 'disctotal': 1, 'tracks': [t for t in tracks if any(a['num'] == t['num'] for a in audio)],
                     'cover_front': False, 'cover_url': '', 'thumb': '', 'by': 'gnudb'})
     return out
+
+
+def toc_from_lengths(seconds):
+    """取り込んだ曲の長さ（秒）から CD の目次を組み立てる（1 秒 = 75 フレーム。CD から取り込んだ FLAC・WAV ならほぼ同じになる）"""
+    tracks, lba = [], 0
+    for i, s in enumerate(seconds):
+        n = max(1, round((s or 0) * 75))
+        tracks.append({'num': i + 1, 'lba': lba, 'audio': True, 'sectors': n})
+        lba += n
+    return {'tracks': tracks, 'leadout': lba}
 
 
 # ---------- 名前で探す（iTunes・MusicBrainz） ----------

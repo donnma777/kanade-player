@@ -4642,7 +4642,7 @@ function renderTagPanelWith(tsBase, info, extra) {
       <div class="tag-form">${fields}</div>
     </section>
     <section class="tt" data-tsec="sugg" ${tab === 'sugg' ? '' : 'hidden'}>
-      <div class="sugg-top"><button id="suggBtn" class="primary">候補を探す</button><span class="muted">ネットとファイル名から探します${multi ? '。1曲目で探して、アルバムの情報だけ使います' : ''}。「全部試す」か、▼で項目ごとに選べます（別の候補と組み合わせられます）</span></div>
+      <div class="sugg-top"><button id="suggBtn" class="primary">候補を探す</button><span class="muted">ネットとファイル名から探します${multi ? '。1曲目で探して、アルバムの情報だけ使います（GnuDB をオンにしていれば、選んだ曲の長さで CD 1 枚分を探して、曲ごとの曲名・番号も入れられます）' : ''}。「全部試す」か、▼で項目ごとに選べます（別の候補と組み合わせられます）</span></div>
       <div id="trialSum" hidden></div>
       <div id="sugg"></div>
     </section>
@@ -4908,6 +4908,9 @@ async function saveTags() {
   // 1) タグ 2) アルバムのジャケット 3) この曲だけのジャケット（アルバムのあとに上書き）
   const calls = [];
   if (Object.keys(fields).length) calls.push({ ids: T.ids, fields });
+  // 候補の「曲ごとの曲名・番号」（GnuDB）：曲ごとに違う値なので 1 曲ずつ
+  const per = T.trial?.perTrack?.map;
+  if (per) for (const id of T.ids) if (per[id] && Object.keys(per[id]).length) calls.push({ ids: [id], fields: per[id] });
   if (T.alb) {
     if (!T.albEmbed && !T.albFolder) { toast('アルバムのジャケットの保存先（曲に埋め込む・フォルダに置く）を選んでください', true); return; }
     calls.push({ ids: T.albumIds, fields: {}, ...(T.albEmbed ? { cover: T.alb } : {}), ...(T.albFolder ? { folder_cover: T.alb } : {}) });
@@ -4940,6 +4943,7 @@ async function saveTags() {
       replaceTracks([...changed.values()]);
     });
     T.dirty.clear(); T.alb = T.trk = null;
+    if (T.trial) T.trial.perTrack = null;
     if (errors.length) toast('保存できなかったものがあります:\n' + errors.join('\n'), true);
     else toast(`${changed.size}曲を保存しました${renamed ? `（管理フォルダの ${renamed}曲は、ファイル名とフォルダもタグに合わせました）` : ''}`);
     // アルバム名が変わると選び直しになるので、曲の id で選び直す
@@ -4976,11 +4980,14 @@ async function loadSuggestions(track) {
   const ids = T.ids;
   trialClear();
   box.innerHTML = '<div class="muted">探しています…</div>';
-  let r;
-  try { r = await api(`/api/suggest/${track.id}`); } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
+  let r, ra = null;
+  try {
+    [r, ra] = await Promise.all([api(`/api/suggest/${track.id}`), T.multi ? api('/api/suggest/album', { ids }).catch(() => null) : null]);
+  } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
   if (!T || T.ids !== ids) return;
   const q = r.query;
-  S.candHead = `<div class="muted sugg-q">「${esc([q.artist, q.title].filter(Boolean).join(' '))}」で探しました${r.errors.map(x => `<br>⚠ ${esc(x)}`).join('')}</div>`;
+  if (ra) { r.candidates = [...ra.candidates, ...r.candidates]; r.errors = [...ra.errors, ...r.errors]; }
+  S.candHead = `<div class="muted sugg-q">「${esc([q.artist, q.title].filter(Boolean).join(' '))}」で探しました${ra?.candidates.length ? `・GnuDB は選んだ ${ids.length}曲の長さで探しました` : ''}${r.errors.map(x => `<br>⚠ ${esc(x)}`).join('')}${ra?.off ? '<br><span class="muted">設定の「ライブラリ」→「CD の取り込み」で GnuDB をオンにすると、CD 1 枚分の曲の長さで GnuDB も探せます（曲名もまとめて入ります）</span>' : ''}</div>`;
   if (!r.candidates.length) { box.innerHTML = S.candHead + '<div class="muted">見つかりませんでした。曲名を入れてからもう一度探すと見つかることがあります。</div>'; return; }
   S.cands = r.candidates;
   S.candOpen = -1;
@@ -4998,6 +5005,8 @@ async function loadSuggestions(track) {
       trialRefresh();
       return;
     }
+    const pt = e.target.closest('[data-pertrack]');
+    if (pt) { const i = +pt.dataset.pertrack; const tr = trialOf(); tr.perTrack = tr.perTrack?.ci === i ? null : { ci: i, map: S.cands[i].per_track }; trialRefresh(); return; }
     const all = e.target.closest('[data-all]');
     if (all) { trialAll(+all.dataset.all); return; }
     const head = e.target.closest('.cand-head');
@@ -5059,6 +5068,7 @@ function trialUnputCover() {
 }
 function trialClear() {
   if (!T || !T.trial) return;
+  T.trial.perTrack = null;
   Object.keys(T.trial.prev).forEach(trialUnput);
   trialUnputCover();
   T.trial = null;
@@ -5066,9 +5076,10 @@ function trialClear() {
 }
 // 候補をまるごと試す（ほかの候補から入れていた分は戻してから）
 function trialAll(ci) {
-  if (T.trial) { Object.keys(T.trial.prev).forEach(trialUnput); trialUnputCover(); }
+  if (T.trial) { Object.keys(T.trial.prev).forEach(trialUnput); trialUnputCover(); T.trial.perTrack = null; }
   const c = S.cands[ci];
   candKeys(c).forEach(k => trialPut(k, c.fields[k], ci));
+  if (c.per_track) trialOf().perTrack = { ci, map: c.per_track };
   if (c.cover_url) trialPutCover(ci);
   S.candOpen = ci;
   trialRefresh();
@@ -5092,13 +5103,14 @@ function trialRefresh() {
   if (sum) {
     const rows = Object.entries(tr.put).map(([k, p]) => `<tr><th>${esc(TAG_NAMES[k] || k)}</th><td><div class="old${tr.prev[k].value ? '' : ' empty'}">${esc(tr.prev[k].value) || '（空）'}</div><div class="new">→ ${esc(p.v)}</div><div class="from">${esc(candName(p.ci))}</div></td><td><button class="x" data-undo="${k}" title="この項目だけ元に戻す">×</button></td></tr>`).join('');
     const cv = tr.cover ? `<tr><th>ジャケット</th><td><div class="cvs">${tr.cover.saved.html && /<img/.test(tr.cover.saved.html) ? tr.cover.saved.html : '<span class="muted">なし</span>'}<span>→</span><img src="${esc(S.cands[tr.cover.ci].thumb || S.cands[tr.cover.ci].cover_url)}" alt=""></div><div class="from">${esc(candName(tr.cover.ci))}</div></td><td><button class="x" data-undo="cover" title="ジャケットだけ元に戻す">×</button></td></tr>` : '';
-    sum.hidden = !(rows || cv);
-    sum.innerHTML = `<div class="trial-title"><b>試し中</b><button class="ghost" data-undo="all">全部元に戻す</button></div><table>${rows}${cv}</table><div class="muted trial-note">まだファイルは変わっていません。下の「保存」で書き込みます</div>`;
+    const pt = tr.perTrack ? `<tr><th>曲ごと</th><td><div class="new">→ 曲名・番号を ${Object.keys(tr.perTrack.map).length}曲に</div><div class="from">${esc(candName(tr.perTrack.ci))}</div></td><td><button class="x" data-undo="pertrack" title="曲ごとの値だけ元に戻す">×</button></td></tr>` : '';
+    sum.hidden = !(rows || cv || pt);
+    sum.innerHTML = `<div class="trial-title"><b>試し中</b><button class="ghost" data-undo="all">全部元に戻す</button></div><table>${rows}${cv}${pt}</table><div class="muted trial-note">まだファイルは変わっていません。下の「保存」で書き込みます</div>`;
     sum.onclick = e => {
       const u = e.target.closest('[data-undo]')?.dataset.undo;
       if (!u) return;
       if (u === 'all') { trialClear(); return; }
-      if (u === 'cover') trialUnputCover(); else trialUnput(u);
+      if (u === 'cover') trialUnputCover(); else if (u === 'pertrack') tr.perTrack = null; else trialUnput(u);
       trialRefresh();
     };
   }
@@ -5109,12 +5121,13 @@ function renderCands() {
   const box = $('#sugg');
   const tr = (T && T.trial) || { put: {}, cover: null };
   box.innerHTML = S.candHead + S.cands.map((c, i) => {
+    const ptOn = tr.perTrack?.ci === i;
     const f = c.fields;
     const no = f.track ? `${f.disc && f.disctotal > 1 ? f.disc + '-' : ''}${f.track}${f.tracktotal ? '/' + f.tracktotal : ''}` : '';
     const [t1, t2, t3] = T.multi
       ? [f.album || '（アルバム名なし）', f.albumartist || f.artist || '', [f.year, f.tracktotal && `全${f.tracktotal}曲`, f.genre].filter(Boolean).join(' · ')]
       : [f.title || '（曲名なし）', f.artist || '', [f.album, f.year, no && '#' + no, f.genre].filter(Boolean).join(' · ')];
-    const used = Object.values(tr.put).filter(p => p.ci === i).length + (tr.cover && tr.cover.ci === i ? 1 : 0);
+    const used = Object.values(tr.put).filter(p => p.ci === i).length + (tr.cover && tr.cover.ci === i ? 1 : 0) + (ptOn ? 1 : 0);
     const open = S.candOpen === i;
     let detail = '';
     if (open) {
@@ -5124,7 +5137,8 @@ function renderCands() {
       }).join('');
       const cvOn = tr.cover && tr.cover.ci === i;
       const cv = c.cover_url ? `<tr class="${cvOn ? 'on' : ''}"><th>ジャケット</th><td><img src="${esc(c.thumb || c.cover_url)}" alt=""></td><td><button data-pick="${i}:cover" class="${cvOn ? 'on' : ''}">${cvOn ? '✓ 使用中' : '使う'}</button></td></tr>` : '';
-      detail = `<div class="cand-detail"><table>${rows}${cv}</table></div>`;
+      const ptRow = c.per_track ? `<tr class="${ptOn ? 'on' : ''}"><th>曲ごとの曲名・番号</th><td class="cand-titles">${(c.titles || []).map((x, j) => `${j + 1}. ${esc(x)}`).join('<br>')}</td><td><button data-pertrack="${i}" class="${ptOn ? 'on' : ''}">${ptOn ? '✓ 使用中' : '使う'}</button></td></tr>` : '';
+      detail = `<div class="cand-detail"><table>${rows}${ptRow}${cv}</table></div>`;
     }
     return `<div class="cand${used ? ' using' : ''}${open ? ' open' : ''}" data-ci="${i}">
       <div class="cand-head" title="押すと項目ごとに選べます">
@@ -5135,7 +5149,7 @@ function renderCands() {
         <div class="m">${esc(t3)}</div>${used ? `<div class="usedn">✓ ${used}項目を使用中</div>` : ''}
       </div>
       <div class="side2">
-        <span class="src">${esc(c.source_label)}${c.source === 'local' ? '' : ` <span class="score${c.score >= 75 ? ' hi' : ''}" title="曲名・アーティスト・長さの近さ">${c.score}%</span>`}</span>
+        <span class="src">${esc(c.source_label)}${c.source === 'local' || c.score == null ? '' : ` <span class="score${c.score >= 75 ? ' hi' : ''}" title="曲名・アーティスト・長さの近さ">${c.score}%</span>`}</span>
         <button data-all="${i}" title="この候補をまるごと試す（ほかの候補から入れた分は戻します）">全部試す</button>
         <span class="chev">${open ? '▲' : '▼ 項目ごと'}</span>
       </div></div>${detail}</div>`;

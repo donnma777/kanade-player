@@ -1127,3 +1127,6 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .lbl-row { display: flex; align-items: center; gap: 10px; }
 .lbl-row .muted { min-width: 50px; }
 .lbl-row button { padding: 2px 8px; font-size: 12px; }
+
+/* 候補：曲ごとの曲名（GnuDB） */
+.cand-detail .cand-titles { font-size: 12px; line-height: 1.5; max-height: 160px; overflow: auto; }
