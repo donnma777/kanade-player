@@ -1228,6 +1228,7 @@ async function setSel(next) {
   if (same) return;
   if (!(await confirmDiscard())) return;
   S.sel = next;
+  S.panelIds = null;   // 一覧で選び直したら、キューなどから開いた曲ではなく選んだ曲
   drawRows();
   afterSelect();
 }
@@ -1566,6 +1567,7 @@ async function setSelAlb(next) {
   if (same) return;
   if (!(await confirmDiscard())) return;
   S.selAlb = next;
+  S.panelIds = null;
   paintAlbumSel();
   afterSelect();
 }
@@ -2483,7 +2485,7 @@ document.addEventListener('mousedown', e => { if (!e.target.closest('#menu')) hi
 window.addEventListener('blur', hideMenu);
 document.addEventListener('scroll', hideMenu, true);
 
-function trackMenu(ids, { inPlaylist = false, noTags = false, top = null, editTags = null } = {}) {
+function trackMenu(ids, { inPlaylist = false, noTags = false, top = null, editTags = null, info = null } = {}) {
   return [
     ...(top || [
       { label: '再生', fn: () => playQueue(ids, 0) },
@@ -2499,7 +2501,7 @@ function trackMenu(ids, { inPlaylist = false, noTags = false, top = null, editTa
     ...filterMenu(ids),
     { sep: true },
     { label: 'ファイルの操作', sub: [
-      { label: '基本情報を見る', fn: () => openPanel('tags', false), disabled: !ids.length },
+      { label: '基本情報を見る', fn: info || (() => openPanel('tags', false)), disabled: !ids.length },
       ...(noTags ? [] : [{ label: ids.length > 1 ? `タグを編集（${ids.length}曲）` : 'タグを編集', fn: editTags || (() => openPanel('tags')) }]),
       { label: ids.length > 1 ? `ファイルをコピー（${ids.length}曲）` : 'ファイルをコピー', fn: () => copyFiles(ids), disabled: !ids.length },
       { label: ids.length > 1 ? `共有…（${ids.length}曲）` : '共有…', fn: () => shareFiles(ids), disabled: !ids.length || !S.app },
@@ -2542,11 +2544,20 @@ async function trashFromMenu(ids) {
 
 function goToMenu(ids) {
   const t = ids.length === 1 && S.byId.get(ids[0]);
-  if (!t) return [];
-  const artist = aArtist(t);
+  if (!t || t.isVideo) return [];
+  const short = x => (x.length > 20 ? x.slice(0, 19) + '…' : x);
+  const aa = GROUPERS.artist(t), ta = GROUPERS.tartist(t), al = GROUPERS.alias(t);
+  const open = (type, value) => navigate('group', { type, value });
+  // 曲のアーティストとアルバムアーティストが違うとき（コンピレーション・ゲストの曲など）は両方。名義を登録している人は「名義を開く」も
+  const artistItems = ta && normStr(ta) !== normStr(aa)
+    ? [{ label: `アーティストを開く（${short(ta)}）`, fn: () => open('tartist', ta) },
+       { label: `アルバムアーティストを開く（${short(aa)}）`, fn: () => open('artist', aa), disabled: !aa }]
+    : [{ label: 'アーティストを開く', fn: () => open('artist', aa), disabled: !aa }];
+  const hasAlias = !!(aliasGroupOf(t.artist) || aliasGroupOf(aArtist(t)));
   return [
     { label: 'アルバムを開く', fn: () => navigate('album', albumKey(t)), disabled: !t.album },
-    { label: 'アーティストを開く', fn: () => navigate('group', { type: 'artist', value: artist }), disabled: !artist },
+    ...artistItems,
+    ...(hasAlias && al ? [{ label: `名義を開く（${short(al)}）`, fn: () => open('alias', al) }] : []),
     { label: '曲の一覧で表示', fn: () => revealInSongs(t.id) },
     { sep: true },
   ];
@@ -4847,14 +4858,17 @@ function renderQueueInto(el) {
     e.preventDefault();
     const i = +it.dataset.i, id = S.queue[i];
     const remove = () => { S.queue.splice(i, 1); if (i < S.qi) S.qi--; refresh(); };
+    const info = () => openPanel('tags', false, [id]);
     showMenu(e.clientX, e.clientY, trackMenu([id], {
       top: [
         { label: i === S.qi ? '最初から再生' : 'ここから再生', fn: () => { S.qi = i; playCurrent(true); } },
         { label: 'キューから外す', fn: remove, disabled: i === S.qi },
         ...(i > S.qi + 1 ? [{ label: '次に再生する', fn: () => { S.queue.splice(i, 1); S.queue.splice(S.qi + 1, 0, id); refresh(); } }] : []),
+        ...(S.byId.get(id) && !S.byId.get(id).isVideo ? [{ label: '基本情報を見る', fn: info }] : []),
       ],
-      // タグの編集は、その曲を選んでから開く
-      editTags: async () => { S.sel = new Set([id]); await openPanel('tags'); },
+      // タグの編集・基本情報は、その曲を選んでから開く（一覧で選んでいる曲ではなく）
+      editTags: () => openPanel('tags', true, [id]),
+      info,
     }));
   };
   // 再生中の曲が変わったときだけ、そこまでスクロールする（曲を外したときなどは、見ていた場所のまま）
@@ -4872,9 +4886,11 @@ function renderQueueInto(el) {
 // ---------- 右のパネル ----------
 
 // 右のパネル：キュー、またはタグの編集（別々に開く。タグは「タグを編集」からだけ）
-async function openPanel(name, edit = name === 'tags') {
+// ids：一覧で選んでいる曲ではなく、この曲を開く（キューの右クリックなど）
+async function openPanel(name, edit = name === 'tags', ids = null) {
   if (S.panel === 'tags' && name !== 'tags' && !(await confirmDiscard())) return;
   S.panel = name;
+  S.panelIds = name === 'tags' && ids ? ids.slice() : null;
   // 「タグを編集」で開いたときだけ、すぐ書き換えられる。ほかは見るだけ
   S.tagEdit = name === 'tags' && edit;
   if (name === 'tags' && !edit) S.tagTab = 'basic';
@@ -4933,7 +4949,7 @@ let tagSeq = 0;
 
 async function renderTagPanel() {
   const body = $('#panelBody');
-  const ts = selectedIds().map(id => S.byId.get(id)).filter(Boolean);
+  const ts = (S.panelIds || selectedIds()).map(id => S.byId.get(id)).filter(Boolean);
   if (!ts.length) {
     T = null;
     body.innerHTML = '<div class="empty-msg">曲かアルバムを選ぶとタグを編集できます。<br>Ctrl・Shift で何曲もまとめて選べます。</div>';
