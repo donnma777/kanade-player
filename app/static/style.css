@@ -1079,3 +1079,7 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .dev-extra { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; }
 .dev-others summary { cursor: pointer; color: var(--muted); }
 .dev-others ul { max-height: 160px; overflow: auto; font-size: 12px; color: var(--muted); margin: 4px 0; }
+
+/* デバイスに入っている印（曲の一覧の列・アルバムのカード） */
+.c-dev { text-align: center; font-size: 12px; }
+.card .dev-mark { position: absolute; right: 6px; top: 6px; background: #000b; color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 9px; }

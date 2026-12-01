@@ -337,6 +337,8 @@ const COLUMNS = [
   { k: 'jacket', label: 'アルバム', menu: 'アルバム（まとめて・ジャケットつき）', w: '132px', sort: (a, b) => byAlbumOrder(a, b) },
   // 1 行ずつの小さいジャケット（初めは出さない）
   { k: 'thumb', label: '', menu: 'ジャケット（1曲ずつ）', w: '26px', sort: byNum(t => (t.has_cover || t.folder_cover ? 0 : 1)) },
+  // つないでいる機械（USB メモリなど）に入っている曲（機械をつないでいるあいだだけ出す）
+  { k: 'dev', label: '💾', menu: 'デバイスに入っている（つないでいるとき）', w: '30px', val: t => (DEV.onDev.has(t.id) ? '💾' : ''), sort: byNum(t => (DEV.onDev.has(t.id) ? 0 : 1)) },
   { k: 'hr', label: 'HR', w: '30px', val: t => (isHiRes(t) ? 'HR' : ''), sort: (a, b) => isHiRes(b) - isHiRes(a) || qualityNum(b) - qualityNum(a) },
   { k: 'no', label: '#', w: '44px', num: true, sort: (a, b) => (a.track || 0) - (b.track || 0) },
   { k: 'title', label: 'タイトル', w: 'minmax(160px, 3fr)', fixed: true, val: tTitle, miss: t => !t.title, sort: byStr(sortTitle) },
@@ -398,6 +400,7 @@ function columnMenu(x, y) {
     ...COLUMNS.filter(c => !c.fixed).map(c => ({
       label: `${shownCols.includes(c.k) ? '✓' : '　'} ${c.menu || (c.label === '#' ? '番号（#）' : c.label)}`,
       fn: () => {
+        if (c.k === 'dev') localStorage.setItem('mp.cols.devAuto', 'manual');
         if (shownCols.includes(c.k)) { saveCols(shownCols.filter(k => k !== c.k)); return; }
         // 足すときは、COLUMNS の並びで手前にある列のうしろへ（入れ替えた順番はそのまま）
         const order = COLUMNS.map(x => x.k);
@@ -844,6 +847,7 @@ function drawRows() {
       if (k === 'rating') return `<span class="c-rating stars">${starsHtml(t.rating)}</span>`;
       if (k === 'jacket') return '<span class="c-jacket"></span>';
       if (k === 'thumb') { const a = trackArt(t) || albumArt([t]); return `<span class="c-thumb">${a ? `<img loading="lazy" src="${a}" alt="" draggable="false">` : ''}</span>`; }
+      if (k === 'dev') return `<span class="c-dev">${DEV.onDev.has(t.id) ? `<b title="${esc(DEV.onDev.get(t.id).join('・'))}に入っています">💾</b>` : ''}</span>`;
       if (k === 'hr') return `<span class="c-hr">${isHiRes(t) ? `<b class="hr" title="ハイレゾ（${esc(qualityText(t))}）">HR</b>` : ''}</span>`;
       const miss = c.miss && c.miss(t);
       const v = miss ? '（なし）' : String(c.val(t) ?? '');
@@ -1199,7 +1203,7 @@ function showGrid(c, tracks, sortBy = 'artist', sortable = false, openArg = a =>
   c.insertAdjacentHTML('beforeend', `<div class="grid${seps ? ' has-sep' : ''}" style="--cover:${$('#zoom').value}px">${albums.map((a, i) => `${sepHtml(a)}
     <div class="card" data-i="${i}" draggable="true" title="${esc(a.album || '（アルバムなし）')}\n${esc(a.artist || '不明なアーティスト')}">
       <div class="art">${a.art ? `<img loading="lazy" src="${a.art}" alt="" draggable="false">` : '♪'}
-        <span class="cnt">${a.tracks.length}曲</span><span class="now-mark" title="再生中">♪</span><button class="pbtn" title="再生">▶</button></div>
+        <span class="cnt">${a.tracks.length}曲</span><span class="now-mark" title="再生中">♪</span><button class="pbtn" title="再生">▶</button>${devBadge(a.tracks)}</div>
       <div class="name">${a.tracks.some(isHiRes) ? '<b class="hr" title="ハイレゾの曲があります">HR</b>' : ''}${esc(a.album || '（アルバムなし）')}</div>
       <div class="sub">${esc(a.artist || '不明なアーティスト')}</div>
     </div>`).join('')}</div>`);
@@ -5990,7 +5994,7 @@ async function pollJob() {
     : `${j.label}が終わりました（${j.done}件・${fmtSize(j.bytes)}${r.removed ? `・外した ${r.removed}件` : ''}）`;
   toast(msg + (j.error_count ? `\nできなかったもの ${j.error_count}件:\n${j.errors.slice(0, 6).join('\n')}` : ''), !!j.error_count);
   if (S.view === 'organize') { await loadOrganize(); render(); }
-  if (j.kind === 'device') { DEV.contents = {}; await pollDevices(); if (S.view === 'device') render(); }
+  if (j.kind === 'device') { DEV.contents = {}; await pollDevices(); await refreshOnDev(); if (S.view === 'device') render(); }
   if (j.kind === 'cd' || j.kind === 'convert' || j.kind === 'import') { S.wasScanning = true; setTimeout(pollStatus, 500); if (S.view === 'cd') render(); }
 }
 
@@ -6013,6 +6017,7 @@ async function pollDevices() {
     const old = new Map(DEV.list.map(d => [d.id, d]));
     DEV.list = r.devices.map(d => (old.has(d.id) ? Object.assign(old.get(d.id), { ...d, conf: old.get(d.id).conf }) : d));
     renderDevNav();
+    if (changed) refreshOnDev();
     if (changed && S.view === 'device') render();
   } catch { /* サーバーが止まっているなど */ }
   devTimer = setTimeout(pollDevices, document.hidden ? 15000 : 4000);
@@ -6034,6 +6039,30 @@ $('#devNav').ondrop = async e => {
   endDrag();
   devSend(DEV.list.find(x => x.id === b.dataset.dev), ids);
 };
+// ---------- ミュージックの一覧に「機械に入っている」印 ----------
+DEV.onDev = new Map();   // 曲の番号 → [入っている機械の名前]
+function devBadge(ts) {
+  if (!DEV.onDev.size) return '';
+  const n = ts.filter(t => DEV.onDev.has(t.id)).length;
+  if (!n) return '';
+  return `<span class="dev-mark" title="デバイスに ${n} / ${ts.length}曲 入っています">💾${n < ts.length ? ` ${n}/${ts.length}` : ''}</span>`;
+}
+async function refreshOnDev() {
+  const m = new Map();
+  for (const d of DEV.list) {
+    const ct = await loadDevContents(d, true);
+    for (const x of ct.tracks) if (x.id != null) { if (!m.has(x.id)) m.set(x.id, []); m.get(x.id).push(devName(d)); }
+  }
+  DEV.onDev = m;
+  // 曲の一覧の「💾」列：機械をつないでいるあいだだけ出す（自分で出し入れしたら、そのまま）
+  const auto = localStorage.getItem('mp.cols.devAuto');
+  if (auto !== 'manual') {
+    if (DEV.list.length && !shownCols.includes('dev')) { localStorage.setItem('mp.cols.devAuto', '1'); saveCols([...shownCols.slice(0, (shownCols.indexOf('title') + 1) || 1), 'dev', ...shownCols.slice((shownCols.indexOf('title') + 1) || 1)]); return; }
+    if (!DEV.list.length && shownCols.includes('dev') && auto === '1') { saveCols(shownCols.filter(k => k !== 'dev')); return; }
+  }
+  if (['songs', 'albums', 'album', 'group', 'folder', 'playlist', 'recent', 'top'].includes(S.view)) render();
+}
+
 // ---------- 機械の画面：曲・アルバム・アーティスト（機械の中身）と転送設定 ----------
 const DEV_TABS = [['songs', '曲'], ['albums', 'アルバム'], ['artists', 'アーティスト'], ['settings', '転送設定']];
 DEV.tab = localStorage.getItem('mp.devTab') || 'albums';
@@ -6136,7 +6165,7 @@ async function devRemove(ids) {
   try {
     const r = await api(`/api/devices/${d.id}/remove`, { ids });
     toast(`${r.removed}曲を消しました` + (r.errors.length ? '\n' + r.errors.slice(0, 3).join('\n') : ''), !!r.errors.length);
-    await loadDevContents(d, true); await pollDevices(); render();
+    await loadDevContents(d, true); await pollDevices(); await refreshOnDev(); render();
   } catch (e) { toast(e.message, true); }
 }
 // 入れるものを曲の一覧に（自動のプレイリストも、今の中身で）
