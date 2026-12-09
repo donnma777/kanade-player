@@ -472,6 +472,22 @@
   <p class="muted">エクスプローラーから曲やフォルダをこのアプリに<b>ドロップ</b>すると、曲とミュージックビデオをそれぞれここへ<b>コピー</b>して取り込みます（元のファイルはそのまま）。</p>
   <div id="managedBox"></div>
 
+  <h3>読み込むフォルダ</h3>
+  <p class="muted">中のフォルダも全部読みます。いくつでも足せます。</p>
+  <div class="folder-box" data-list="folders"></div>
+
+  <h3>除外するフォルダ</h3>
+  <p class="muted">このフォルダとその中は読みません。</p>
+  <div class="folder-box" data-list="exclude_dirs"></div>
+
+  <h3>除外する名前</h3>
+  <p class="muted">ファイル名かフォルダ名がこれに当てはまると読みません。1行に1つ。<code>*</code> は何文字でも、大文字・小文字は区別しません。<br>例：<code>*.wav</code>（WAV を全部）、<code>*ライブ*</code>（名前に「ライブ」）、<code>Podcasts</code>（このフォルダ名）</p>
+  <textarea id="patternInput" rows="3" placeholder="*.wav"></textarea>
+  <div class="row end">
+    <button id="btnRescan" class="ghost">読み直す</button>
+    <button id="btnSettingsSave" class="primary">保存して読み込む</button>
+  </div>
+
   <h3>CD の取り込み</h3>
   <p class="muted">CD の取り込みの画面で最初に選ばれている値です（画面で変えたものは、その CD のあいだだけ）。</p>
   <div id="cdDefaults" class="cd-defaults"></div>
@@ -492,22 +508,7 @@
   <div class="row"><input id="fpcalcPath" placeholder="fpcalc.exe の場所（例：C:\Tools\Chromaprint\fpcalc.exe）" style="flex:1"><button id="acoustidSave" class="primary">保存</button><button id="acoustidClear" class="ghost">設定を外す</button></div>
   <p id="acoustidState" class="muted"></p>
 
-  <h3>読み込むフォルダ</h3>
-  <p class="muted">中のフォルダも全部読みます。いくつでも足せます。</p>
-  <div class="folder-box" data-list="folders"></div>
-
-  <h3>除外するフォルダ</h3>
-  <p class="muted">このフォルダとその中は読みません。</p>
-  <div class="folder-box" data-list="exclude_dirs"></div>
-
-  <h3>除外する名前</h3>
-  <p class="muted">ファイル名かフォルダ名がこれに当てはまると読みません。1行に1つ。<code>*</code> は何文字でも、大文字・小文字は区別しません。<br>例：<code>*.wav</code>（WAV を全部）、<code>*ライブ*</code>（名前に「ライブ」）、<code>Podcasts</code>（このフォルダ名）</p>
-  <textarea id="patternInput" rows="3" placeholder="*.wav"></textarea>
-  <div class="row end">
-    <button id="btnRescan" class="ghost">読み直す</button>
-    <button id="btnSettingsSave" class="primary">保存して読み込む</button>
-    <button class="ghost" data-close>閉じる</button>
-  </div>
+  <div class="row end"><button class="ghost" data-close>閉じる</button></div>
   </section>
 </dialog>
 
