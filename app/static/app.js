@@ -612,7 +612,7 @@ function render() {
     else if (v === 'rating-list') showRatingList(c);
   }
   $('#zoomBox').hidden = S.mode !== 'grid' || albView() === 'list';
-  $('#albView').hidden = S.mode !== 'grid' && S.mode !== 'groups';
+  $('#albView').hidden = S.mode !== 'grid' && S.mode !== 'groups' && S.view !== 'videos';
   $$('#albView [data-av]').forEach(b => b.classList.toggle('on', b.dataset.av === curView()));
   updateAlbSortBtn();
   updateToolbar();
@@ -1394,7 +1394,7 @@ function albSortMenu(x, y) {
       fn: () => set('sep', !st.sep), disabled: !sepUseful(st.by) },
     ...(cs.extra ? [{ sep: true }, ...cs.extra.map(x => ({ label: x.label, fn: () => set('show', x.k) }))] : []),
     // アルバムの並び：ジャケットを並べる／1 行ずつ（下の ▦／☰ と同じ）
-    ...(S.mode === 'grid' || S.mode === 'groups' ? [{ sep: true },
+    ...(S.mode === 'grid' || S.mode === 'groups' || S.view === 'videos' ? [{ sep: true },
       { label: `${curView() === 'grid' ? '●' : '　'} ${S.mode === 'groups' ? 'ならべて表示' : 'ジャケットを並べる'}`, fn: () => setCurView('grid') },
       { label: `${curView() === 'list' ? '●' : '　'} 1 行ずつ（一覧）`, fn: () => setCurView('list') }] : []),
   ]);
@@ -1619,8 +1619,10 @@ function grpListCells(g, cols) {
   return `<span class="gm">${GRP_OPT.filter(o => cols.includes(o[0])).map(([k, , , num]) => `<span class="${num ? 'num' : ''}">${listCell(k, g.tracks, { albums: g.albums?.size })}</span>`).join('')}</span>`;
 }
 // 下の ▦／☰・並べ替えのメニュー：今の画面がアルバムの並びならアルバムの、アーティストなどの並びならそちらの表示を変える
-const curView = () => (S.mode === 'groups' ? (grpView() === 'list' ? 'list' : 'grid') : albView());
+const mvView = () => (localStorage.getItem('mp.mvView') === 'list' ? 'list' : 'grid');
+const curView = () => (S.view === 'videos' ? mvView() : S.mode === 'groups' ? (grpView() === 'list' ? 'list' : 'grid') : albView());
 function setCurView(v) {
+  if (S.view === 'videos') { localStorage.setItem('mp.mvView', v); render(); return; }
   if (S.mode === 'groups') { localStorage.setItem('mp.grpView', v === 'list' ? 'list' : 'tile'); render(); }
   else setAlbView(v);
 }
@@ -1634,6 +1636,24 @@ const ALB_DEF = ['artist', 'year', 'genre', 'tracks', 'time', 'fmt', 'size'];
 const GRP_OPT = [['albums', 'アルバム', '70px', 1], ['tracks', '曲数', '64px', 1], ['time', '時間', '76px', 1], ['years', '年', '100px'],
   ['genre', 'ジャンル', 'minmax(70px, 1fr)'], ['size', '大きさ', '80px', 1], ['added', '追加日', '96px', 1], ['plays', '再生回数', '64px', 1]];
 const GRP_DEF = ['albums', 'tracks', 'time', 'years', 'size'];
+const MV_OPT = [['artist', 'アーティスト', 'minmax(110px, 2fr)'], ['song', '結び付いた曲', 'minmax(120px, 2fr)'], ['album', 'アルバム', 'minmax(110px, 2fr)'],
+  ['year', '年', '52px'], ['fmt', '形式', '60px'], ['size', '大きさ', '80px', 1], ['added', '追加日', '96px', 1], ['folder', 'フォルダ', 'minmax(120px, 2fr)']];
+const MV_DEF = ['artist', 'song', 'fmt', 'size', 'added'];
+const mvCols = () => listCols('mp.mvCols', MV_OPT, MV_DEF);
+function mvCell(k, v) {
+  const t = S.byId.get(v.track_id);
+  switch (k) {
+    case 'artist': return esc(vArtist(v) || '');
+    case 'song': return t ? `<a href="#" data-song="${t.id}" title="この曲を曲の一覧で表示">${esc(tTitle(t))}</a>` : '';
+    case 'album': return esc(t?.album || v.tags?.album || '');
+    case 'year': return esc(String(v.tags?.year || t?.year || '').slice(0, 4));
+    case 'fmt': return esc((v.format || '').toUpperCase());
+    case 'size': return fmtSize(v.size);
+    case 'added': return fmtDate(v.mtime);
+    case 'folder': return esc(basename(v.folder));
+    default: return '';
+  }
+}
 function listCols(key, opt, def) {
   let v; try { v = JSON.parse(localStorage.getItem(key) || 'null'); } catch { v = null; }
   const ok = new Set(opt.map(o => o[0]));
@@ -8411,7 +8431,12 @@ function showVideos(c) {
   const seps = VSORT.sep && sepUseful(VSORT.by) && list.length >= 12;
   let lastSec = null;
   const playing = S.queue[S.qi];
-  c.innerHTML = `<div class="vgrid">${list.map((v, i) => {
+  const asList = mvView() === 'list';
+  const mc = asList ? mvCols() : [];
+  const mhc = (k, l, num) => { const can = !!VSORT_LABEL[k], on = can && VSORT.by === k;
+    return `<span data-vsort="${k}" class="${can ? 'can' : ''}${on ? ' on' : ''}${num ? ' num' : ''}">${l}${on ? (VSORT.rev ? ' ▼' : ' ▲') : ''}</span>`; };
+  const mhead = asList ? `<div class="vlist-head">${mhc('thumb', '')}${mhc('name', '名前')}${MV_OPT.filter(o => mc.includes(o[0])).map(([k, l, , num]) => mhc(k === 'song' ? 'song' : k, l, num)).join('')}<button class="ghost cols-btn" data-cols title="出す列を選ぶ（見出しの右クリックでも）">⋯</button></div>` : '';
+  c.innerHTML = `<div class="vgrid${asList ? ' as-list' : ''}"${asList ? ` style="--vcols:${colTemplate(['72px', 'minmax(180px, 3fr)'], MV_OPT, mc)}"` : ''}>${mhead}${list.map((v, i) => {
     const t = S.byId.get(v.track_id);
     let head = '';
     if (seps) { const s = vSection(v, VSORT.by); if (s !== lastSec) { lastSec = s; head = `<div class="gsep">${esc(s)}</div>`; } }
@@ -8424,8 +8449,21 @@ function showVideos(c) {
       </div>
       <div class="vmeta"><div class="name">${esc(vLabel(v))}</div>
         <div class="sub">${esc(vArtist(v) || basename(v.folder))}<span class="vsize">${fmtSize(v.size)}</span></div></div>
+      ${asList ? `<div class="vm">${MV_OPT.filter(o => mc.includes(o[0])).map(([k, , , num]) => `<span class="${num ? 'num' : ''}">${mvCell(k, v)}</span>`).join('')}</div>` : ''}
     </div>`;
   }).join('')}</div>`;  const grid = c.firstElementChild;
+  // 一覧：見出しで並べ替え・右クリック／⋯で列を選ぶ・結び付いた曲の名前を押すと曲の一覧へ
+  const vh = grid.querySelector('.vlist-head');
+  vh?.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); listColsMenu(e.clientX, e.clientY, 'mp.mvCols', MV_OPT, MV_DEF); });
+  vh?.querySelector('[data-cols]')?.addEventListener('click', e => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); listColsMenu(r.left - 120, r.bottom + 4, 'mp.mvCols', MV_OPT, MV_DEF); });
+  vh?.addEventListener('click', e => {
+    e.stopPropagation();
+    const k = e.target.closest('[data-vsort].can')?.dataset.vsort;
+    if (!k) return;
+    if (VSORT.by === k) VSORT.rev = !VSORT.rev; else { VSORT.by = k; VSORT.rev = false; }
+    localStorage.setItem('mp.vsort', JSON.stringify(VSORT));
+    render();
+  });
   // 見えたところだけ動画の頭を読む（サムネイル代わり）
   const io = new IntersectionObserver(es => es.forEach(e => {
     if (e.isIntersecting) { const vd = e.target; if (!vd.src) { vd.preload = 'metadata'; vd.src = vd.dataset.src; } io.unobserve(vd); }
@@ -8437,8 +8475,8 @@ function showVideos(c) {
   grid.onclick = e => {
     const card = e.target.closest('.vcard');
     if (!card) return;
-    const song = e.target.closest('.vsong[data-song]');
-    if (song) { revealInSongs(+song.dataset.song); return; }
+    const song = e.target.closest('.vsong[data-song], .vm [data-song]');
+    if (song) { e.preventDefault(); revealInSongs(+song.dataset.song); return; }
     playQueue(S.vlist.map(x => 'v:' + x.id), +card.dataset.i);
   };
   grid.oncontextmenu = e => {

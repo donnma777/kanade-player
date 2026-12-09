@@ -1345,3 +1345,29 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .alist-head .cols-btn, .glist-head .cols-btn { position: absolute; right: 4px; top: 4px; padding: 0 8px; font-size: 13px; }
 .grid.as-list .card, .glist.as-list .gitem { padding-right: 34px; }
 .grid.as-list.no-sub .card .sub { display: none; }
+
+/* MV の一覧（1 行ずつ） */
+.vcard .vm { display: none; }
+.vgrid.as-list { display: block; padding: 0 24px 24px; }
+.vgrid.as-list .vlist-head { display: grid; grid-template-columns: var(--vcols); gap: 12px; position: sticky; top: 0; z-index: 4; background: var(--bg);
+  padding: 8px 34px 6px 8px; margin: 0 -8px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); position: sticky; }
+.vgrid.as-list .vlist-head .can { cursor: pointer; }
+.vgrid.as-list .vlist-head .can:hover, .vgrid.as-list .vlist-head .on { color: var(--text); }
+.vgrid.as-list .vlist-head .num { text-align: right; }
+.vgrid.as-list .vlist-head .cols-btn { position: absolute; right: 4px; top: 4px; padding: 0 8px; font-size: 13px; }
+.vgrid.as-list .vcard { display: grid; grid-template-columns: var(--vcols); gap: 12px; align-items: center; max-width: none; margin: 0 -8px; padding: 3px 34px 3px 8px; border-radius: 6px; }
+.vgrid.as-list .vcard:hover { background: var(--bg3); }
+.vgrid.as-list .vcard:hover .vthumb { transform: none; box-shadow: none; }
+.vgrid.as-list .vthumb { width: 72px; border-radius: 4px; box-shadow: none; }
+.vgrid.as-list .vthumb .vsong, .vgrid.as-list .vthumb .vbadge, .vgrid.as-list .vthumb .vdev { display: none; }
+.vgrid.as-list .vthumb .vplay { font-size: 12px; }
+.vgrid.as-list .vmeta { padding: 0; min-width: 0; }
+.vgrid.as-list .vmeta .sub { display: none; }
+.vgrid.as-list .vcard .name { -webkit-line-clamp: 1; font-size: 13px; }
+.vgrid.as-list .vcard.vplaying .name { color: var(--accent); }
+.vgrid.as-list .vm { display: contents; font-size: 13px; color: var(--muted); }
+.vgrid.as-list .vm > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vgrid.as-list .vm .num { text-align: right; font-variant-numeric: tabular-nums; }
+.vgrid.as-list .vm a { color: inherit; }
+.vgrid.as-list .vm a:hover { color: var(--accent); }
+.vgrid.as-list .gsep { margin: 4px -24px 0; top: 31px; }
