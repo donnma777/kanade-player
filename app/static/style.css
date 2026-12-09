@@ -1338,3 +1338,10 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .glist.as-list .gsep { margin: 4px -20px 0; top: 31px; }
 .g-toggle + .glist.as-list .glist-head { top: 46px; }
 .g-toggle + .glist.as-list .gsep { top: 77px; }
+
+/* 一覧の列を選ぶ ⋯（見出しの右端） */
+.alist-head, .glist-head { position: relative; padding-right: 34px !important; }
+.alist-head .num, .glist-head .num { text-align: right; }
+.alist-head .cols-btn, .glist-head .cols-btn { position: absolute; right: 4px; top: 4px; padding: 0 8px; font-size: 13px; }
+.grid.as-list .card, .glist.as-list .gitem { padding-right: 34px; }
+.grid.as-list.no-sub .card .sub { display: none; }

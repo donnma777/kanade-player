@@ -1549,18 +1549,25 @@ function showGrid(c, tracks, sortBy = 'artist', sortable = false, openArg = a =>
   };
   // 一覧（1 行ずつ。エクスプローラーの「詳細」）のときは、同じカードを行に並べる（選ぶ・右クリック・ドラッグはそのまま）
   const asList = albView() === 'list';
-  const head = asList ? `<div class="alist-head">${ALB_COLS.map(([k, l]) => `<span data-asort="${k}" class="${sortable && ALBSORT_FN[k] ? 'can' : ''}${sortable && ALBSORT.by === k ? ' on' : ''}">${l}${sortable && ALBSORT.by === k ? (ALBSORT.rev ? ' ▼' : ' ▲') : ''}</span>`).join('')}</div>` : '';
-  c.insertAdjacentHTML('beforeend', `<div class="grid${seps ? ' has-sep' : ''}${asList ? ' as-list' : ''}" style="--cover:${$('#zoom').value}px">${head}${albums.map((a, i) => `${sepHtml(a)}
+  const acols = asList ? albCols() : [];
+  const asort = k => (k === 'name' ? 'album' : k);   // 見出しのキー → 並べ替えのキー
+  const hcell = (k, l, num) => { const sk = asort(k), can = sortable && ALBSORT_FN[sk], on = can && ALBSORT.by === sk;
+    return `<span data-asort="${sk}" class="${can ? 'can' : ''}${on ? ' on' : ''}${num ? ' num' : ''}">${l}${on ? (ALBSORT.rev ? ' ▼' : ' ▲') : ''}</span>`; };
+  const head = asList ? `<div class="alist-head">${hcell('art', '')}${hcell('name', 'アルバム')}${ALB_OPT.filter(o => acols.includes(o[0])).map(([k, l, , num]) => hcell(k, l, num)).join('')}<button class="ghost cols-btn" data-cols title="出す列を選ぶ（見出しの右クリックでも）">⋯</button></div>` : '';
+  c.insertAdjacentHTML('beforeend', `<div class="grid${seps ? ' has-sep' : ''}${asList ? ' as-list' : ''}${asList && !acols.includes('artist') ? ' no-sub' : ''}" style="--cover:${$('#zoom').value}px;${asList ? `--alcols:${colTemplate(['44px', 'minmax(160px, 3fr)'], ALB_OPT, acols)}` : ''}">${head}${albums.map((a, i) => `${sepHtml(a)}
     <div class="card" data-i="${i}" draggable="true" title="${esc(a.album || '（アルバムなし）')}\n${esc(a.artist || '不明なアーティスト')}">
       <div class="art">${a.art ? `<img loading="lazy" src="${a.art}" alt="" draggable="false">` : '♪'}
         <span class="cnt">${a.tracks.length}曲</span><span class="now-mark" title="再生中">♪</span><button class="pbtn" title="再生">▶</button>${devBadge(a.tracks)}</div>
       <div class="name">${a.tracks.some(isHiRes) ? '<b class="hr" title="ハイレゾの曲があります">HR</b>' : ''}${esc(a.album || '（アルバムなし）')}</div>
       <div class="sub">${esc(a.artist || '不明なアーティスト')}</div>
-      ${asList ? albListCells(a) : ''}
+      ${asList ? albListCells(a, acols) : ''}
     </div>`).join('')}</div>`);
   const grid = c.lastElementChild;
   // 見出しを押して並べ替え（アルバムのタブだけ。同じ列をもう一度押すと逆順）
-  grid.querySelector('.alist-head')?.addEventListener('click', e => {
+  const ah = grid.querySelector('.alist-head');
+  ah?.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); listColsMenu(e.clientX, e.clientY, 'mp.albCols', ALB_OPT, ALB_DEF); });
+  ah?.querySelector('[data-cols]')?.addEventListener('click', e => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); listColsMenu(r.left - 120, r.bottom + 4, 'mp.albCols', ALB_OPT, ALB_DEF); });
+  ah?.addEventListener('click', e => {
     const k = e.target.closest('[data-asort].can')?.dataset.asort;
     if (!k) return;
     if (ALBSORT.by === k) ALBSORT.rev = !ALBSORT.rev; else { ALBSORT.by = k; ALBSORT.rev = false; }
@@ -1608,12 +1615,8 @@ function showGrid(c, tracks, sortBy = 'artist', sortable = false, openArg = a =>
 
 // アーティスト・ジャンル・年・フォルダの表示：tile（今まで）／list（1 行ずつ）。アルバムとは別に覚える
 const grpView = () => (localStorage.getItem('mp.grpView') === 'list' ? 'list' : 'tile');
-function grpListCells(g) {
-  const ts = g.tracks;
-  const ys = ts.map(t => parseInt(t.year, 10)).filter(y => y > 0);
-  const yr = ys.length ? (Math.min(...ys) === Math.max(...ys) ? `${Math.min(...ys)}` : `${Math.min(...ys)}〜${Math.max(...ys)}`) : '';
-  return `<span class="gm"><span class="num">${g.albums?.size ?? new Set(ts.map(albumKey)).size}</span><span class="num">${ts.length}</span>
-    <span class="num">${fmt(sum(ts, t => t.duration))}</span><span>${yr}</span><span class="num">${fmtSize(sum(ts, t => t.size))}</span></span>`;
+function grpListCells(g, cols) {
+  return `<span class="gm">${GRP_OPT.filter(o => cols.includes(o[0])).map(([k, , , num]) => `<span class="${num ? 'num' : ''}">${listCell(k, g.tracks, { albums: g.albums?.size })}</span>`).join('')}</span>`;
 }
 // 下の ▦／☰・並べ替えのメニュー：今の画面がアルバムの並びならアルバムの、アーティストなどの並びならそちらの表示を変える
 const curView = () => (S.mode === 'groups' ? (grpView() === 'list' ? 'list' : 'grid') : albView());
@@ -1623,17 +1626,62 @@ function setCurView(v) {
 }
 // アルバムの表示：grid（ジャケットを並べる）／list（1 行ずつ）
 const albView = () => (localStorage.getItem('mp.albView') === 'list' ? 'list' : 'grid');
-const ALB_COLS = [['art', ''], ['album', 'アルバム'], ['artist', 'アーティスト'], ['year', '年'], ['genre', 'ジャンル'], ['tracks', '曲数'], ['time', '時間'], ['fmt', '形式'], ['size', '大きさ']];
-function albListCells(a) {
-  const ts = a.tracks;
-  const years = ts.map(t => parseInt(t.year, 10)).filter(y => y > 0);
-  const genres = new Map();
-  for (const t of ts) if (t.genre) genres.set(t.genre, (genres.get(t.genre) || 0) + 1);
-  const genre = [...genres].sort((x, y) => y[1] - x[1])[0]?.[0] || '';
-  const fmts = [...new Set(ts.map(t => (t.format || '').toUpperCase()).filter(Boolean))];
-  return `<div class="alm"><span>${years.length ? Math.min(...years) : ''}</span><span>${esc(genre)}</span><span class="num">${ts.length}</span>
-    <span class="num">${fmt(sum(ts, t => t.duration))}</span><span>${fmts.slice(0, 2).join('・')}${fmts.length > 2 ? '…' : ''}${ts.some(isHiRes) ? ' <b class="hr">HR</b>' : ''}</span>
-    <span class="num">${fmtSize(sum(ts, t => t.size))}</span></div>`;
+// 一覧（1 行ずつ）の列。[キー, 見出し, 幅, 数字か]。ジャケットと名前はいつも出す
+const ALB_OPT = [['artist', 'アーティスト', 'minmax(110px, 2fr)'], ['year', '年', '52px'], ['genre', 'ジャンル', 'minmax(70px, 1fr)'],
+  ['tracks', '曲数', '48px', 1], ['time', '時間', '70px', 1], ['fmt', '形式', '92px'], ['size', '大きさ', '76px', 1],
+  ['added', '追加日', '96px', 1], ['plays', '再生回数', '64px', 1]];
+const ALB_DEF = ['artist', 'year', 'genre', 'tracks', 'time', 'fmt', 'size'];
+const GRP_OPT = [['albums', 'アルバム', '70px', 1], ['tracks', '曲数', '64px', 1], ['time', '時間', '76px', 1], ['years', '年', '100px'],
+  ['genre', 'ジャンル', 'minmax(70px, 1fr)'], ['size', '大きさ', '80px', 1], ['added', '追加日', '96px', 1], ['plays', '再生回数', '64px', 1]];
+const GRP_DEF = ['albums', 'tracks', 'time', 'years', 'size'];
+function listCols(key, opt, def) {
+  let v; try { v = JSON.parse(localStorage.getItem(key) || 'null'); } catch { v = null; }
+  const ok = new Set(opt.map(o => o[0]));
+  return (Array.isArray(v) ? v : def).filter(k => ok.has(k));
+}
+const albCols = () => listCols('mp.albCols', ALB_OPT, ALB_DEF);
+const grpCols = () => listCols('mp.grpCols', GRP_OPT, GRP_DEF);
+// 見出しの右クリック・⋯：出す列を選ぶ
+function listColsMenu(x, y, key, opt, def) {
+  const cur = listCols(key, opt, def);
+  const save = v => { localStorage.setItem(key, JSON.stringify(opt.map(o => o[0]).filter(k => v.includes(k)))); render(); };
+  showMenu(x, y, [
+    ...opt.map(([k, l]) => ({ label: `${cur.includes(k) ? '✓' : '　'} ${l}`, fn: () => save(cur.includes(k) ? cur.filter(c => c !== k) : [...cur, k]) })),
+    { sep: true },
+    { label: 'はじめに戻す', fn: () => { localStorage.removeItem(key); render(); } },
+  ]);
+}
+const colTemplate = (fixed, opt, cols) => [...fixed, ...opt.filter(o => cols.includes(o[0])).map(o => o[2])].join(' ');
+const yearsText = ts => {
+  const ys = ts.map(t => parseInt(t.year, 10)).filter(y => y > 0);
+  return ys.length ? (Math.min(...ys) === Math.max(...ys) ? `${Math.min(...ys)}` : `${Math.min(...ys)}〜${Math.max(...ys)}`) : '';
+};
+const topGenre = ts => {
+  const m = new Map();
+  for (const t of ts) if (t.genre) m.set(t.genre, (m.get(t.genre) || 0) + 1);
+  return [...m].sort((x, y) => y[1] - x[1])[0]?.[0] || '';
+};
+// 1 つの列の中身（アルバム・アーティストなどで共通）
+function listCell(k, ts, extra = {}) {
+  switch (k) {
+    case 'year': { const ys = ts.map(t => parseInt(t.year, 10)).filter(y => y > 0); return ys.length ? String(Math.min(...ys)) : ''; }
+    case 'years': return yearsText(ts);
+    case 'genre': return esc(topGenre(ts));
+    case 'tracks': return String(ts.length);
+    case 'albums': return String(extra.albums ?? new Set(ts.map(albumKey)).size);
+    case 'time': return fmt(sum(ts, t => t.duration));
+    case 'size': return fmtSize(sum(ts, t => t.size));
+    case 'added': return fmtDate(Math.max(0, ...ts.map(t => t.added || 0)));
+    case 'plays': return String(sum(ts, t => t.play_count) || '');
+    case 'fmt': {
+      const fs = [...new Set(ts.map(t => (t.format || '').toUpperCase()).filter(Boolean))];
+      return `${fs.slice(0, 2).join('・')}${fs.length > 2 ? '…' : ''}${ts.some(isHiRes) ? ' <b class="hr">HR</b>' : ''}`;
+    }
+    default: return '';
+  }
+}
+function albListCells(a, cols) {
+  return `<div class="alm">${ALB_OPT.filter(o => cols.includes(o[0]) && o[0] !== 'artist').map(([k, , , num]) => `<span class="${num ? 'num' : ''}">${listCell(k, a.tracks)}</span>`).join('')}</div>`;
 }
 function setAlbView(v) {
   localStorage.setItem('mp.albView', v);
@@ -1775,21 +1823,23 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
   const asList = grpView() === 'list';
   const sortable = !onPick && !!GSORT_LABEL[S.view];
   const nameKey = S.view === 'years' ? 'year' : 'name';
-  const gcols = [['art', ''], [nameKey, GROUP_NAMES[type] || '名前'], ['albums', 'アルバム'], ['tracks', '曲数'], ['time', '時間'], ['years', '年'], ['size', '大きさ']];
-  const ghead = asList ? `<div class="glist-head">${gcols.map(([k, l]) => {
-    const can = sortable && GSORT_LABEL[S.view][k], on = can && st.by === k;
-    return `<span data-gsort="${k}" class="${can ? 'can' : ''}${on ? ' on' : ''}">${l}${on ? (st.rev ? ' ▼' : ' ▲') : ''}</span>`;
-  }).join('')}</div>` : '';
-  c.innerHTML = toggle + `<div class="glist${seps ? ' has-sep' : ''}${asList ? ' as-list' : ''}">${ghead}${list.map((g, i) => {
+  const gc = asList ? grpCols() : [];
+  const ghc = (k, l, num) => { const can = sortable && GSORT_LABEL[S.view][k], on = can && st.by === k;
+    return `<span data-gsort="${k}" class="${can ? 'can' : ''}${on ? ' on' : ''}${num ? ' num' : ''}">${l}${on ? (st.rev ? ' ▼' : ' ▲') : ''}</span>`; };
+  const ghead = asList ? `<div class="glist-head">${ghc('art', '')}${ghc(nameKey, GROUP_NAMES[type] || '名前')}${GRP_OPT.filter(o => gc.includes(o[0])).map(([k, l, , num]) => ghc(k, l, num)).join('')}<button class="ghost cols-btn" data-cols title="出す列を選ぶ（見出しの右クリックでも）">⋯</button></div>` : '';
+  c.innerHTML = toggle + `<div class="glist${seps ? ' has-sep' : ''}${asList ? ' as-list' : ''}"${asList ? ` style="--gcols:${colTemplate(['40px', 'minmax(180px, 3fr)'], GRP_OPT, gc)}"` : ''}>${ghead}${list.map((g, i) => {
     const name = g.name;
     const sub = type === 'folder' ? (seps ? '' : dirname(g.value)) : `アルバム ${g.albums.size}枚 · ${g.tracks.length}曲`;
     return `${sepHtml(g)}<button class="gitem" data-i="${i}" title="${esc(type === 'folder' ? g.value : name)}">
       <span class="gthumb">${g.art ? `<img loading="lazy" src="${g.art}" alt="">` : '♪'}</span>
-      <span class="gtext"><b>${esc(name)}<span class="now-mark">♪</span></b><small>${esc(sub)}${type === 'folder' ? `${sub ? ' · ' : ''}${g.tracks.length}曲` : ''}</small></span>${asList ? grpListCells(g) : ''}</button>`;
+      <span class="gtext"><b>${esc(name)}<span class="now-mark">♪</span></b><small>${esc(sub)}${type === 'folder' ? `${sub ? ' · ' : ''}${g.tracks.length}曲` : ''}</small></span>${asList ? grpListCells(g, gc) : ''}</button>`;
   }).join('')}</div>`;
   bindToggle();
   const el = $('.glist', c);
-  el.querySelector('.glist-head')?.addEventListener('click', e => {
+  const gh = el.querySelector('.glist-head');
+  gh?.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); listColsMenu(e.clientX, e.clientY, 'mp.grpCols', GRP_OPT, GRP_DEF); });
+  gh?.querySelector('[data-cols]')?.addEventListener('click', e => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); listColsMenu(r.left - 120, r.bottom + 4, 'mp.grpCols', GRP_OPT, GRP_DEF); });
+  gh?.addEventListener('click', e => {
     const k = e.target.closest('[data-gsort].can')?.dataset.gsort;
     if (!k) return;
     e.stopPropagation();
