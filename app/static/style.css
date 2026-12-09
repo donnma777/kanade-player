@@ -1409,3 +1409,27 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
   .top h1 { display: none; }
   .vtabs { margin-left: 0; }
 }
+
+/* 狭いウィンドウ：左のメニューは引き出し式 */
+@media (max-width: 1100px) {
+  .app, .app.no-side { grid-template-columns: 0 1fr 0; }
+  .side { position: fixed; left: 0; top: 0; bottom: 84px; width: 240px; z-index: 31; transform: translateX(-105%); transition: transform .18s ease; box-shadow: 8px 0 24px #0008; }
+  .app.no-side .side { display: flex; }
+  .app.side-open .side { transform: none; }
+}
+/* 真ん中の画面が狭いとき：タブを 1 つのボタン（今のタブ ▾）に */
+.vtab-menu { display: none; flex: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 7px; font-size: 13px; white-space: nowrap; }
+@container main (max-width: 560px) {
+  .vtabs { display: none; }
+  .vtabs:not([hidden]) + .vtab-menu { display: inline-flex; }
+}
+/* 760〜1100px：右のパネルは横に並べる（重ねない）。真ん中が狭くなるぶん、タブは「今のタブ ▾」にまとまる */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .app, .app.no-side { grid-template-columns: 0 1fr auto; }
+  .panel:not([hidden]) { position: static; box-shadow: none; max-width: none; }
+}
+/* とても狭いとき：再生バーの左（今の曲）はジャケットの分だけ確保して、ボタンと重ねない */
+@media (max-width: 640px) {
+  .player { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 0 8px; }
+  .player .now { max-width: 64px; }
+}

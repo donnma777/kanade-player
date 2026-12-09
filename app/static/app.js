@@ -612,6 +612,7 @@ function render() {
     else if (v === 'rating-list') showRatingList(c);
   }
   $('#zoomBox').hidden = S.mode !== 'grid' || albView() === 'list';
+  $('#vtabMenu').textContent = `${$('#vtabs button.on')?.textContent || 'ミュージック'} ▾`;
   $('#albView').hidden = S.mode !== 'grid' && S.mode !== 'groups' && S.view !== 'videos';
   $$('#albView [data-av]').forEach(b => b.classList.toggle('on', b.dataset.av === curView()));
   updateAlbSortBtn();
@@ -9045,7 +9046,18 @@ $$('.fold-head').forEach(h => {
     applySide();
   });
 });
-const toggleSide = () => { SIDE.hidden = !SIDE.hidden; applySide(); };
+// 狭いウィンドウ（1100px 以下）：左のメニューは引き出し式（上に重ねて出す）。項目を押すか外を押すと閉じる
+const narrowMQ = matchMedia('(max-width: 1100px)');
+const setDrawer = open => $('.app').classList.toggle('side-open', !!open);
+const toggleSide = () => {
+  if (narrowMQ.matches) { setDrawer(!$('.app').classList.contains('side-open')); return; }
+  SIDE.hidden = !SIDE.hidden; applySide();
+};
+narrowMQ.addEventListener('change', () => setDrawer(false));
+document.addEventListener('mousedown', e => { if ($('.app').classList.contains('side-open') && !e.target.closest('.side, #btnSide, .menu')) setDrawer(false); });
+$('.side').addEventListener('click', e => {
+  if (narrowMQ.matches && e.target.closest('button[data-nav], button[data-tab], #plNav button, #labelNav button, #ratingNav button, #devNav button, #nowplayingNav button, #listeningNav button')) setTimeout(() => setDrawer(false), 80);
+});
 $('#btnSide').onclick = toggleSide;
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleSide(); }
@@ -9063,6 +9075,11 @@ $('#nav').onclick = async e => {
 };
 $('#nowplayingNav').onclick = () => navigate('nowplaying');
 $('#listeningNav').onclick = () => navigate('listening');
+// 真ん中の画面が狭いとき：タブを「今のタブ ▾」の 1 つにまとめる
+$('#vtabMenu').onclick = e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  showMenu(r.left, r.bottom + 4, [...$$('#vtabs button[data-tab]')].map(b => ({ label: `${b.classList.contains('on') ? '●' : '　'} ${b.textContent}`, fn: () => navigate(b.dataset.tab) })));
+};
 $('#vtabs').onclick = e => {
   const b = e.target.closest('button[data-tab]');
   if (!b) return;

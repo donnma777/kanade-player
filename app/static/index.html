@@ -62,6 +62,7 @@
         <button data-tab="folders">フォルダ</button>
         <button data-tab="videos" class="mv-tab" title="ミュージックビデオ">MV</button>
       </div>
+      <button id="vtabMenu" class="ghost vtab-menu" title="表示を切り替える（曲・アルバム・アーティストなど）">曲 ▾</button>
       <div class="search-box"><div id="searchTip" class="search-tip" hidden><b>書き方の例</b><span><code>夜 -ライブ</code> ライブを除く（頭に <code>-</code>）</span><span><code>artist:名前</code> <code>album:名前</code> 列を指定</span><span><code>year:2010-2015</code> <code>rating:4</code> 範囲・評価</span><span><code>hr</code> ハイレゾだけ　<code>a OR b</code> どちらか</span><span class="muted">右のボタンで「詳細検索」・くわしくは「?」</span></div><input id="search" type="search" placeholder="検索（-言葉 で除外）" title="曲名・アーティストなど。artist:… album:… year:… も使える（右のボタンで詳細検索）"><button id="btnAdvSearch" class="ghost" title="詳細検索（条件を選んで絞り込む）"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button></div>
       <button id="btnAi" class="ghost hdr-icon ai-btn" hidden title="AI からのタグの変更案（承認するまで保存されません）">AI<span class="badge" id="aiCount"></span></button>
       <button id="btnSettings" class="ghost hdr-icon" title="設定・整理（片付け・重複かも・表記ゆれ・タグが足りない曲・ファイル名の整理・バックアップ・再生・ライブラリのフォルダ・操作・AI 連携）">
