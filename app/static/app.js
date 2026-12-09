@@ -7083,7 +7083,7 @@ function showOrganize(c) {
 
 function orgCsvImport(body) {
   S.mode = 'org';
-  body.innerHTML = '<div class="org-pad"><p class="org-lead">まず「ライブラリを書き出す」で今のタグを CSV に保存し、Excel などで直してから読み込みます。変更内容を確認してから、選んだ曲だけファイルへ保存します。評価・再生回数など Kanade 内の記録は読み込みません。</p><div class="org-group csv-import-panel"><h4>CSV からタグを上書き</h4><p class="muted">Kanade ID 列は消さずに残してください。空欄は初期状態では無視します。</p><label class="check"><input id="csvClearEmpty" type="checkbox"> CSV の空欄で既存タグを消す</label><div class="row"><button id="exportLibraryForImport">ライブラリを書き出す</button><input id="importLibraryCsv" type="file" accept=".csv,text/csv"></div><div id="importLibraryPreview"></div></div></div>';
+  body.innerHTML = '<div class="org-pad"><p class="org-lead">まず「ライブラリを書き出す」で今のタグを CSV に保存し、Excel などで直してから読み込みます。変更内容を確認してから、選んだ曲だけファイルへ保存します。<b>ラベル</b>の列も読みます（「 / 」区切り）。評価・再生回数は読み込みません。</p><div class="org-group csv-import-panel"><h4>CSV からタグを上書き</h4><p class="muted">Kanade ID 列は消さずに残してください。空欄は初期状態では無視します。</p><label class="check"><input id="csvClearEmpty" type="checkbox"> CSV の空欄で既存タグを消す</label><div class="row"><button id="exportLibraryForImport">ライブラリを書き出す</button><input id="importLibraryCsv" type="file" accept=".csv,text/csv"></div><div id="importLibraryPreview"></div></div></div>';
   $('#exportLibraryForImport').onclick = exportLibraryCsv;
   renderLibraryCsvImport();
 }
@@ -7323,7 +7323,8 @@ function prepareCsvImport(text, filename) {
   const idCol = col(['Kanade ID', 'id']), pathCol = col(['ファイルパス', 'path']);
   if (idCol < 0 && pathCol < 0) throw new Error('Kanade の書き出し CSV ではありません（ID またはファイルパス列が必要です）');
   const fieldCols = CSV_TAG_COLUMNS.map(([key, aliases]) => [key, col(aliases)]).filter(([, i]) => i >= 0);
-  if (!fieldCols.length) throw new Error('更新できるタグ列が見つかりません');
+  const labelCol = col(['ラベル', 'labels', 'label']);
+  if (!fieldCols.length && labelCol < 0) throw new Error('更新できるタグ列が見つかりません');
   const byPath = new Map(S.tracks.map(t => [normStr(t.path).replace(/\//g, '\\'), t]));
   const seen = new Set(), updates = [];
   let unmatched = 0, duplicate = 0;
@@ -7341,7 +7342,21 @@ function prepareCsvImport(text, filename) {
       const before = track[key] == null ? '' : String(track[key]).trim();
       if (value !== before) { fields[key] = value; changes.push({ key, before, value }); }
     }
-    if (changes.length) updates.push({ id: track.id, title: tTitle(track), path: track.path, fields, changes });
+    // ラベル：「 / 」区切り（、・，・／ も）。順番は気にしない
+    let labels = null;
+    if (labelCol >= 0) {
+      const raw = String(cells[labelCol] ?? '').trim();
+      if (raw || $('#csvClearEmpty').checked) {
+        const after = [...new Set(raw.split(/\s*[/／、,，]\s*/).map(x => x.trim()).filter(Boolean))];
+        const before = track.labels || [];
+        const add = after.filter(x => !before.includes(x)), remove = before.filter(x => !after.includes(x));
+        if (add.length || remove.length) {
+          labels = { add, remove };
+          changes.push({ key: 'labels', before: before.join(' / '), value: after.join(' / ') });
+        }
+      }
+    }
+    if (changes.length) updates.push({ id: track.id, title: tTitle(track), path: track.path, fields, labels, changes });
   }
   CSV_IMPORT = { filename, raw: text, updates, unmatched, duplicate, page: 0, selected: new Set() };
 }
@@ -7366,7 +7381,7 @@ function renderLibraryCsvImport() {
   const selected = state.selected.size;
   box.innerHTML = '<div class="csv-import-head"><b>' + esc(state.filename) + '</b><span>' + state.updates.length.toLocaleString() + ' 曲に変更あり · 選択 ' + selected.toLocaleString() + ' 曲 · 一致しない行 ' + state.unmatched + ' · 重複行 ' + state.duplicate + '</span></div>' +
     '<div class="row csv-import-actions"><button data-ci-act="all">このページを選ぶ</button><button data-ci-act="none">選択を解除</button><span class="sp"></span><button data-ci-act="prev" ' + (state.page ? '' : 'disabled') + '>前へ</button><span>' + (state.page + 1) + ' / ' + pages + '</span><button data-ci-act="next" ' + (state.page + 1 < pages ? '' : 'disabled') + '>次へ</button><button class="primary" data-ci-act="apply" ' + (selected ? '' : 'disabled') + '>選択した ' + selected + ' 曲を反映</button></div>' +
-    '<div class="csv-import-rows">' + (shown.length ? shown.map(item => '<label class="org-row"><input type="checkbox" data-ci-id="' + item.id + '" ' + (state.selected.has(item.id) ? 'checked' : '') + '><span class="main-col">' + esc(item.title) + '<small>' + esc(item.changes.map(c => (CSV_TAG_COLUMNS.find(x => x[0] === c.key)?.[1][0] || c.key) + ': 「' + (c.before || '（空）') + '」→「' + (c.value || '（空）') + '」').join(' · ')) + '</small></span></label>').join('') : '<p class="muted">変更するタグはありません。</p>') + '</div>';
+    '<div class="csv-import-rows">' + (shown.length ? shown.map(item => '<label class="org-row"><input type="checkbox" data-ci-id="' + item.id + '" ' + (state.selected.has(item.id) ? 'checked' : '') + '><span class="main-col">' + esc(item.title) + '<small>' + esc(item.changes.map(c => (c.key === 'labels' ? 'ラベル' : CSV_TAG_COLUMNS.find(x => x[0] === c.key)?.[1][0] || c.key) + ': 「' + (c.before || '（空）') + '」→「' + (c.value || '（空）') + '」').join(' · ')) + '</small></span></label>').join('') : '<p class="muted">変更するタグはありません。</p>') + '</div>';
   box.onchange = e => {
     const input = e.target.closest('[data-ci-id]'); if (!input) return;
     const id = +input.dataset.ciId;
@@ -7383,16 +7398,29 @@ function renderLibraryCsvImport() {
     else if (act === 'apply') {
       const items = state.updates.filter(x => state.selected.has(x.id));
       const warning = $('#csvClearEmpty').checked ? '\nCSV の空欄もタグを消します。' : '';
-      if (!items.length || !await ask(items.length + ' 曲のタグをファイルに書き込みます。' + warning + '\n処理前のバックアップがあることを確認してください。', 'タグを反映')) return;
+      const tagItems = items.filter(x => Object.keys(x.fields).length), labelItems = items.filter(x => x.labels);
+      const what = [tagItems.length ? tagItems.length + ' 曲のタグをファイルに書き込みます。' : '', labelItems.length ? labelItems.length + ' 曲のラベルを変えます。' : ''].join('');
+      if (!items.length || !await ask(what + warning + '\n処理前のバックアップがあることを確認してください。', 'タグを反映')) return;
       const ids = items.map(x => x.id), errors = [];
       await withAudioReleased(ids, async () => {
-        for (let i = 0; i < items.length; i += 50) {
-          const batch = items.slice(i, i + 50);
+        // ラベル：同じ足し方・外し方の曲はまとめて1回で
+        const groups = new Map();
+        for (const x of labelItems) {
+          const k = JSON.stringify([x.labels.add.slice().sort(), x.labels.remove.slice().sort()]);
+          if (!groups.has(k)) groups.set(k, { ...x.labels, ids: [] });
+          groups.get(k).ids.push(x.id);
+        }
+        for (const g of groups.values()) {
+          const r = await editLabels(g.ids, { add: g.add, remove: g.remove });
+          if (!r) errors.push('ラベルを変えられませんでした');
+        }
+        for (let i = 0; i < tagItems.length; i += 50) {
+          const batch = tagItems.slice(i, i + 50);
           try {
             const r = await api('/api/tags/import', { items: batch.map(x => ({ id: x.id, title: x.title, fields: x.fields })) });
             replaceTracks(r.tracks || []); errors.push(...(r.errors || []));
           } catch (err) { errors.push(err.message); }
-          toast('タグを書き込み中… ' + Math.min(i + batch.length, items.length) + ' / ' + items.length);
+          toast('タグを書き込み中… ' + Math.min(i + batch.length, tagItems.length) + ' / ' + tagItems.length);
         }
       });
       if ($('#settings').open) render();
