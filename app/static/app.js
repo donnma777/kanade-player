@@ -438,6 +438,7 @@ async function loadTracks() {
   const [j, p, settings] = await Promise.all([api('/api/tracks'), api('/api/playlists'), api('/api/settings')]);
   S.tracks = j.tracks;
   S.aliasGroups = toAliasGroups(settings.artist_aliases);
+  S.aliasMarks = settings.alias_marks || { ignored: [], dismissed: [] };
   S.byId = new Map(S.tracks.map(t => [t.id, t]));
   S.pls = p.playlists;
   const cur = S.queue[S.qi];
@@ -6596,6 +6597,45 @@ function putAliasGroup(g, old = null) {
   return out;
 }
 // ライブラリにある名前（アーティスト・作曲者・作詞者）
+// 名義の整理の印（ignored：「登録しない」名前、dismissed：「違う」と言った候補）
+async function saveAliasMarks(kind, add = [], remove = []) {
+  try { S.aliasMarks = (await api('/api/alias-marks', { kind, add, remove })).marks; render(); return true; }
+  catch (e) { toast(e.message, true); return false; }
+}
+// まとめられそうな名前：書き方が少しだけ違う（全角・半角、大文字・小文字、空白・記号、カタカナ・ひらがな）
+const aliasFold = s => normKey(s).replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+function aliasCandidates(counts, ignored) {
+  const groupOf = new Map();
+  S.aliasGroups.forEach((g, i) => groupNames(g).forEach(n => groupOf.set(normStr(n), i)));
+  const dismissed = new Set(S.aliasMarks?.dismissed || []);
+  const byKey = new Map();
+  for (const [n, k] of counts) {
+    if (ignored.has(normStr(n))) continue;
+    const key = aliasFold(n);
+    if (!key) continue;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push([n, k]);
+  }
+  const out = [];
+  for (const list of byKey.values()) {
+    // 大文字・小文字（と全角・半角）だけの違いは、もう同じ名前として扱っている
+    const uniq = [...new Map(list.map(x => [normStr(x[0]), x])).values()];
+    if (uniq.length < 2) continue;
+    const gi = [...new Set(uniq.map(([n]) => groupOf.get(normStr(n))).filter(i => i != null))];
+    if (gi.length > 1) continue;   // 別々のまとまりに入っている名前どうしは、人が決める
+    const loose = uniq.filter(([n]) => !groupOf.has(normStr(n)));
+    if (!loose.length) continue;
+    const sig = uniq.map(([n]) => normStr(n)).sort().join('\u0001');
+    if (dismissed.has(sig)) continue;
+    const junk = n => n.length - normKey(n).length;   // 曲の数が同じなら、空白・記号の少ない名前を代表に
+    uniq.sort((a, b) => b[1] - a[1] || junk(a[0]) - junk(b[0]) || collator.compare(a[0], b[0]));
+    const g = gi.length ? S.aliasGroups[gi[0]] : null;
+    out.push({ sig, names: uniq, group: g, songs: uniq.reduce((n, x) => n + x[1], 0),
+      add: g ? { display: [...g.display], name: g.name, aliases: loose.map(x => x[0]), units: [] }
+        : { display: [], name: uniq[0][0], aliases: uniq.slice(1).map(x => x[0]), units: [] } });
+  }
+  return out.sort((a, b) => b.songs - a.songs || collator.compare(a.names[0][0], b.names[0][0]));
+}
 function libraryNames() {
   const all = new Map();
   S.tracks.forEach(t => new Set([t.artist, t.albumartist, t.composer, t.lyricist].filter(Boolean)).forEach(x => all.set(x, (all.get(x) || 0) + 1)));
@@ -6819,7 +6859,19 @@ function orgAliases(body) {
     .sort((a, b) => collator.compare(a.g.display[0] || a.g.name || a.g.aliases[0], b.g.display[0] || b.g.name || b.g.aliases[0]));
   // 未分類：ライブラリにあって、どのまとまりにも入っていない名前（曲の多い順）
   const inGroup = new Set(S.aliasGroups.flatMap(g => [...groupNames(g), ...g.units]).map(normStr));
-  const loose = [...counts.entries()].filter(([n]) => !inGroup.has(normStr(n)));
+  const ignored = new Set((S.aliasMarks?.ignored || []).map(normStr));
+  const loose = [...counts.entries()].filter(([n]) => !inGroup.has(normStr(n)) && !ignored.has(normStr(n)));
+  const ignoredHit = (S.aliasMarks?.ignored || []).filter(n => !inGroup.has(normStr(n)) && hit([n])).map(n => [n, counts.get(n) || 0])
+    .sort((a, b) => collator.compare(a[0], b[0]));
+  const cands = view === 'groups' || view === 'ignored' ? [] : aliasCandidates(counts, ignored).filter(c => hit(c.names.map(x => x[0])));
+  const CAND_LIMIT = 50;
+  const candBox = cands.length ? `<div class="al-cands"><div class="row"><h4 class="al-h">まとめられそうな名前（${cands.length}）</h4>
+      <span class="muted small">書き方が少しだけ違う名前です（全角・半角、空白・記号、カタカナ・ひらがな）。タグは書き換えません。</span><span class="sp"></span>
+      <button class="ghost small" id="alCandAll">表示中を全部まとめる</button></div>
+    ${cands.slice(0, ORG.aliasCandMore ? Infinity : CAND_LIMIT).map((c, i) => `<div class="al-cand"><span class="main-col">${c.names.map(([n, k]) => `<span class="al">${esc(n)} <small class="muted">${k}</small></span>`).join(' ')}
+      ${c.group ? `<small class="muted">→「${esc(c.group.display[0] || c.group.name || c.group.aliases[0])}」の名義に足す</small>` : `<small class="muted">→「${esc(c.add.name)}」でまとめる</small>`}</span>
+      <button class="small" data-cand-ok="${i}">まとめる</button><button class="ghost small" data-cand-no="${i}" title="この候補はもう出さない">違う</button></div>`).join('')}
+    ${cands.length > CAND_LIMIT && !ORG.aliasCandMore ? `<div class="row"><button class="ghost" id="alCandMore">残り ${cands.length - CAND_LIMIT}件も出す</button></div>` : ''}</div>` : '';
   const looseHit = loose.filter(([n]) => hit([n])).sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
   const LIMIT = 300;
   const chips = (arr, cls) => arr.map(n => `<span class="${cls}">${esc(n)}</span>`).join('');
@@ -6829,11 +6881,17 @@ function orgAliases(body) {
         <td>${chips(g.display, 'disp')}</td><td>${esc(g.name)}</td><td>${chips(g.aliases, 'al')}</td><td>${chips(g.units, 'al unit')}</td><td class="muted">${songs(g)}</td>
         <td><button class="ghost small" data-al-edit="${i}">編集</button></td></tr>`).join('')}</tbody></table>`
     : `<div class="empty-msg">${S.aliasGroups.length ? '当てはまる名義はありません。' : 'まだ登録していません。'}</div>`;
-  const looseTable = looseHit.length ? `<table class="al-table loose"><thead><tr><th>名前（まだどこにも入っていない）</th><th>曲</th><th></th></tr></thead><tbody>${looseHit.slice(0, ORG.aliasMore ? Infinity : LIMIT).map(([n, k]) => `<tr>
-        <td><a href="#" data-al-open="${esc(n)}">${esc(n)}</a></td><td class="muted">${k}</td>
-        <td><button class="ghost small" data-al-new="${esc(n)}">登録</button>${groupOpts ? `<button class="ghost small" data-al-joinbtn="${esc(n)}" title="今あるまとまりに、名義か参加として足す">足す…</button>` : ''}</td></tr>`).join('')}</tbody></table>
+  const looseTable = looseHit.length ? `<div class="row al-loose-acts"><span class="muted small">名義が 1 つだけの人は「登録しない」にすると、未分類から外れます（「登録しない」の一覧から戻せます）。</span><span class="sp"></span>
+      <button class="ghost small" id="alCheckAll">表示中を全部チェック</button><button class="small" id="alIgnoreChecked">チェックしたものを登録しない</button></div>
+    <table class="al-table loose"><thead><tr><th></th><th>名前（まだどこにも入っていない）</th><th>曲</th><th></th></tr></thead><tbody>${looseHit.slice(0, ORG.aliasMore ? Infinity : LIMIT).map(([n, k]) => `<tr>
+        <td><input type="checkbox" data-al-chk="${esc(n)}"></td><td><a href="#" data-al-open="${esc(n)}">${esc(n)}</a></td><td class="muted">${k}</td>
+        <td><button class="ghost small" data-al-new="${esc(n)}">登録</button>${groupOpts ? `<button class="ghost small" data-al-joinbtn="${esc(n)}" title="今あるまとまりに、名義か参加として足す">足す…</button>` : ''}<button class="ghost small" data-al-ignore="${esc(n)}" title="名義が 1 つだけの人など。未分類から外す">登録しない</button></td></tr>`).join('')}</tbody></table>
       ${looseHit.length > LIMIT && !ORG.aliasMore ? `<div class="row"><button class="ghost" id="alMore">残り ${looseHit.length - LIMIT}件も出す</button></div>` : ''}`
     : '<div class="empty-msg">未分類の名前はありません。</div>';
+  const ignoredTable = ignoredHit.length ? `<div class="row al-loose-acts"><span class="muted small">「登録しない」にした名前です。戻すと未分類に出ます。</span><span class="sp"></span><button class="ghost small" id="alUnignoreAll">表示中を全部戻す</button></div>
+    <table class="al-table loose"><thead><tr><th>名前</th><th>曲</th><th></th></tr></thead><tbody>${ignoredHit.map(([n, k]) => `<tr>
+      <td><a href="#" data-al-open="${esc(n)}">${esc(n)}</a></td><td class="muted">${k}</td><td><button class="ghost small" data-al-unignore="${esc(n)}">戻す</button></td></tr>`).join('')}</tbody></table>`
+    : '<div class="empty-msg">「登録しない」にした名前はありません。</div>';
   const tab = (k, l, n) => `<button data-al-view="${k}" class="${view === k ? 'on' : ''}">${l}${n != null ? `<span class="cnt">${n}</span>` : ''}</button>`;
   body.innerHTML = `<div class="org-pad">
     <p class="org-lead">同じ人の名義をまとめます。どの名義で検索しても全部の名義の曲が出て、アーティストの一覧では代表名にまとまります。<br>
@@ -6841,7 +6899,7 @@ function orgAliases(body) {
       アーティストの画面の「名義を登録」からも足せます。</p>
     <div class="org-actions"><button class="primary" id="alNew">名義を登録</button><button id="alBulkBtn">まとめて登録（JSON・表・CSV・Excel）</button><button id="alAi">AI に頼む（お願い文をコピー）</button>
       <span class="sp"></span><input id="alQ" placeholder="名前で絞り込む" value="${esc(ORG.aliasQ || '')}"></div>
-    <div class="seg al-view">${tab('groups', '登録済み', S.aliasGroups.length)}${tab('loose', '未分類', loose.length)}${tab('all', 'すべて', null)}</div>
+    <div class="seg al-view">${tab('groups', '登録済み', S.aliasGroups.length)}${tab('loose', '未分類', loose.length)}${tab('ignored', '登録しない', (S.aliasMarks?.ignored || []).length)}${tab('all', 'すべて', null)}</div>
     <div id="alBulk" class="al-bulk" ${ORG.aliasBulk ? '' : 'hidden'}>
       <p class="muted">JSON（<code>[{"display": ["donnma"], "name": "どんま", "aliases": ["DONNMA*"], "units": ["どんまーず"]}]</code>）、<code>名前 = 名義1, 名義2</code> の行、wiki などからコピーした表（1列目が名前）を貼れます。<br>
         AI に頼むときは「AI に頼む」でお願い文をコピーして AI に送り、返ってきた JSON をここに貼ってください。</p>
@@ -6852,11 +6910,33 @@ function orgAliases(body) {
       <div id="alPreview" class="muted"></div>
     </div>
     ${view !== 'loose' ? (view === 'all' ? '<h4 class="al-h">登録済み</h4>' : '') + groupTable : ''}
-    ${view !== 'groups' ? (view === 'all' ? '<h4 class="al-h">未分類</h4>' : '') + looseTable : ''}
+    ${view === 'loose' || view === 'all' ? candBox + (view === 'all' ? '<h4 class="al-h">未分類</h4>' : '') + looseTable : ''}
+    ${view === 'ignored' ? ignoredTable : ''}
   </div>`;
+  $('#alCandMore')?.addEventListener('click', () => { ORG.aliasCandMore = true; render(); });
+  const candShown = cands.slice(0, ORG.aliasCandMore ? Infinity : CAND_LIMIT);
+  $('#alCandAll')?.addEventListener('click', async () => {
+    if (!(await ask(`表示中の ${candShown.length}件の候補を、全部まとめますか？（タグは書き換えません）`, 'まとめる'))) return;
+    if (await saveAliases(mergeAliasGroups(candShown.map(c => c.add), false).groups)) toast(`${candShown.length}件をまとめました`);
+  });
+  $('#alCheckAll')?.addEventListener('click', () => $$('[data-al-chk]').forEach(c => { c.checked = true; }));
+  $('#alIgnoreChecked')?.addEventListener('click', async () => {
+    const names = $$('[data-al-chk]:checked').map(c => c.dataset.alChk);
+    if (!names.length) { toast('チェックしたものがありません'); return; }
+    if (await saveAliasMarks('ignored', names)) toast(`${names.length}件を「登録しない」にしました`);
+  });
+  $('#alUnignoreAll')?.addEventListener('click', async () => {
+    if (await saveAliasMarks('ignored', [], ignoredHit.map(x => x[0]))) toast(`${ignoredHit.length}件を未分類に戻しました`);
+  });
   body.querySelector('.al-view').onclick = e => { const b = e.target.closest('[data-al-view]'); if (b) { ORG.aliasView = b.dataset.alView; ORG.aliasMore = false; render(); } };
   $('#alMore')?.addEventListener('click', () => { ORG.aliasMore = true; render(); });
-  body.onclick = e => {
+  body.onclick = async e => {
+    const ok = e.target.closest('[data-cand-ok]'), no = e.target.closest('[data-cand-no]');
+    if (ok) { const c = candShown[+ok.dataset.candOk]; if (await saveAliases(mergeAliasGroups([c.add], false).groups)) toast(`「${c.names.map(x => x[0]).join('」「')}」をまとめました`); return; }
+    if (no) { await saveAliasMarks('dismissed', [candShown[+no.dataset.candNo].sig]); return; }
+    const ig = e.target.closest('[data-al-ignore]'), un = e.target.closest('[data-al-unignore]');
+    if (ig) { await saveAliasMarks('ignored', [ig.dataset.alIgnore]); return; }
+    if (un) { await saveAliasMarks('ignored', [], [un.dataset.alUnignore]); return; }
     const o = e.target.closest('[data-al-open]');
     if (o) { e.preventDefault(); navigate('group', { type: 'alias', value: o.dataset.alOpen }); return; }
     const nw = e.target.closest('[data-al-new]');

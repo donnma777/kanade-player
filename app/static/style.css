@@ -1445,3 +1445,11 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 /* ファイルを選ぶボタン（label の中に隠した input） */
 label.btn-file { display: inline-flex; align-items: center; cursor: pointer; padding: 5px 12px; border-radius: 6px; border: 1px solid transparent; }
 label.btn-file:hover { background: var(--bg3); }
+
+/* 名義：まとめられそうな名前・登録しない */
+.al-cands { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0 14px; }
+.al-cands .row { align-items: center; gap: 8px; }
+.al-cand { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--line); }
+.al-cand .main-col { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.al-loose-acts { align-items: center; gap: 8px; margin: 6px 0; }
+.al-cands h4.al-h { margin: 0; }

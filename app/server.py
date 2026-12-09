@@ -780,6 +780,11 @@ SEARCH_SITES = {
 }
 
 
+def alias_marks():
+    m = lib.get_setting('alias_marks') or {}
+    return {'ignored': list(m.get('ignored') or []), 'dismissed': list(m.get('dismissed') or [])}
+
+
 def alias_groups(raw):
     """名義のまとまりをそろえる。1 つのまとまり＝{display: 代表名（複数可）, name: 名前（本名など）, aliases: 名義,
     units: 参加しているユニット・合作の名前（片方向：その人で探すと出るが、ユニット名で探してもその人のほかの曲は出ない）}。
@@ -1232,7 +1237,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'folders': lib.folders(), **lib.excludes(),
                                'auto_folders': lib.get_setting('auto_rename_folders', []) or [],
                                'hidden_files': lib.get_setting('hidden_files', []),
-                               'artist_aliases': alias_groups(lib.get_setting('artist_aliases', []))})
+                               'artist_aliases': alias_groups(lib.get_setting('artist_aliases', [])),
+                               'alias_marks': alias_marks()})
         if path == '/api/hidden':
             return self._json({'tracks': lib.hidden_tracks()})
         if path == '/api/acoustid/status':
@@ -1591,6 +1597,24 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
                 raise ApiError(400, str(e))
             return self._json({'candidates': candidates})
+        if path == '/api/alias-marks':
+            # 名義の整理の印：ignored＝「登録しない」名前、dismissed＝「違う」と言った候補
+            kind = body.get('kind')
+            if kind not in ('ignored', 'dismissed'):
+                raise ApiError(400, '印の種類が正しくありません')
+            m = alias_marks()
+            cur = m[kind]
+            rm = {str(x) for x in body.get('remove') or []}
+            cur = [x for x in cur if x not in rm]
+            have = set(cur)
+            for x in body.get('add') or []:
+                x = str(x).strip()[:400]
+                if x and x not in have:
+                    cur.append(x)
+                    have.add(x)
+            m[kind] = cur[-50000:]
+            lib.set_setting('alias_marks', m)
+            return self._json({'marks': m})
         if path == '/api/artist-aliases':
             raw = body.get('groups', body.get('aliases'))
             if not isinstance(raw, (list, dict)):
