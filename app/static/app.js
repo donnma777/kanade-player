@@ -7083,7 +7083,8 @@ function showOrganize(c) {
 
 function orgCsvImport(body) {
   S.mode = 'org';
-  body.innerHTML = '<div class="org-pad"><p class="org-lead">書き出した CSV を編集して読み込みます。変更内容を確認してから、選んだ曲だけファイルへ保存します。評価・再生回数など Kanade 内の記録は読み込みません。</p><div class="org-group csv-import-panel"><h4>CSV からタグを上書き</h4><p class="muted">Kanade ID 列は消さずに残してください。空欄は初期状態では無視します。</p><label class="check"><input id="csvClearEmpty" type="checkbox"> CSV の空欄で既存タグを消す</label><div class="row"><input id="importLibraryCsv" type="file" accept=".csv,text/csv"></div><div id="importLibraryPreview"></div></div></div>';
+  body.innerHTML = '<div class="org-pad"><p class="org-lead">まず「ライブラリを書き出す」で今のタグを CSV に保存し、Excel などで直してから読み込みます。変更内容を確認してから、選んだ曲だけファイルへ保存します。評価・再生回数など Kanade 内の記録は読み込みません。</p><div class="org-group csv-import-panel"><h4>CSV からタグを上書き</h4><p class="muted">Kanade ID 列は消さずに残してください。空欄は初期状態では無視します。</p><label class="check"><input id="csvClearEmpty" type="checkbox"> CSV の空欄で既存タグを消す</label><div class="row"><button id="exportLibraryForImport">ライブラリを書き出す</button><input id="importLibraryCsv" type="file" accept=".csv,text/csv"></div><div id="importLibraryPreview"></div></div></div>';
+  $('#exportLibraryForImport').onclick = exportLibraryCsv;
   renderLibraryCsvImport();
 }
 
@@ -7234,7 +7235,10 @@ function orgYoutube(body) {
 }
 function renderLibraryExport() {
   $('#exportLibraryCount').textContent = S.tracks.length.toLocaleString() + ' 曲';
-  $('#exportLibraryCsv').onclick = () => {
+  $('#exportLibraryCsv').onclick = exportLibraryCsv;
+}
+function exportLibraryCsv() {
+  {
     const columns = [
       ['Kanade ID', 'id'],
       ['曲名', 'title'], ['アーティスト', 'artist'], ['アルバムアーティスト', 'albumartist'], ['アルバム', 'album'],
@@ -7258,7 +7262,7 @@ function renderLibraryExport() {
     downloadCsv('Kanade-ライブラリ.csv', '\uFEFF' + lines.join('\r\n'))
       .then(saved => { if (saved) toast(tracks.length.toLocaleString() + ' 曲を書き出しました'); })
       .catch(e => toast(e.message, true));
-  };
+  }
 }
 function renderAlbumExport() {
   const albumCount = groupAlbums(S.tracks).length;
