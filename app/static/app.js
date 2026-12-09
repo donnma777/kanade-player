@@ -6889,12 +6889,7 @@ function orgAliases(body) {
     ORG.aliasBulk = true; $('#alBulk').hidden = false;
   };
   $('#alExport').onclick = () => { $('#alText').value = JSON.stringify(S.aliasGroups, null, 2); $('#alReplace').checked = true; };
-  $('#alExportCsv').onclick = () => {
-    const rows = aliasRows();
-    downloadCsv('Kanade-アーティスト名義.csv', toCsv(rows))
-      .then(saved => { if (saved) toast((rows.length - 1) + '件の名義を書き出しました'); })
-      .catch(e => toast(e.message, true));
-  };
+  $('#alExportCsv').onclick = exportAliasesCsv;
   // CSV・Excel を読む：JSON にして下の欄に入れ、確かめる（Excel は「アーティスト名義」のシート）
   $('#alFile').onchange = async e => {
     const file = e.target.files?.[0]; e.target.value = '';
@@ -7346,6 +7341,14 @@ function renderPlaylistExport() {
   $('#exportPlaylistCount').textContent = S.pls.length.toLocaleString() + ' リスト';
   $('#exportPlaylistsCsv').onclick = exportPlaylistsCsv;
   $('#exportAllXlsx').onclick = exportAllXlsx;
+  $('#exportAliasCount').textContent = (S.aliasGroups || []).length.toLocaleString() + ' 件';
+  $('#exportAliasesCsv').onclick = exportAliasesCsv;
+}
+function exportAliasesCsv() {
+  const rows = aliasRows();
+  downloadCsv('Kanade-アーティスト名義.csv', toCsv(rows))
+    .then(saved => { if (saved) toast((rows.length - 1) + '件の名義を書き出しました'); })
+    .catch(e => toast(e.message, true));
 }
 function exportPlaylistsCsv() {
   downloadCsv('Kanade-プレイリスト一覧.csv', toCsv(playlistRows()))
