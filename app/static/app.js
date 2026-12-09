@@ -7285,6 +7285,11 @@ function videoRows() {
       return [v.id, g.title || v.name, g.artist || g.albumartist || '', g.album || '', g.year || '', g.genre || '', t ? tTitle(t) : '', t ? t.id : '',
         v.primary ? 'はい' : '', v.format, v.size, exportDate(v.mtime), v.path]; })];
 }
+function aliasRows() {
+  const j = v => (v || []).join(' / ');
+  const gs = (S.aliasGroups || []).slice().sort((a, b) => collator.compare(a.display?.[0] || a.name || '', b.display?.[0] || b.name || ''));
+  return [['代表名', '名前（本名など）', '名義', '参加しているユニット・合作'], ...gs.map(g => [j(g.display), g.name || '', j(g.aliases), j(g.units)])];
+}
 function labelRows() {
   const counts = new Map();
   for (const t of S.tracks) for (const l of t.labels || []) counts.set(l, (counts.get(l) || 0) + 1);
@@ -7319,7 +7324,7 @@ function exportPlaylistsCsv() {
 async function exportAllXlsx() {
   if (!S.videos?.length) await loadVideos();
   const sheets = [{ name: '曲', rows: libraryRows() }, { name: 'アルバム', rows: albumRows() }, { name: 'プレイリスト', rows: playlistRows() },
-    { name: 'ミュージックビデオ', rows: videoRows() }, { name: 'ラベル', rows: labelRows() }];
+    { name: 'ミュージックビデオ', rows: videoRows() }, { name: 'ラベル', rows: labelRows() }, { name: 'アーティスト名義', rows: aliasRows() }];
   toast('Excel を作っています…');
   try {
     const r = await api('/api/save-xlsx', { filename: 'Kanade-ライブラリ.xlsx', sheets });
@@ -7330,7 +7335,7 @@ async function exportAllXlsx() {
       a.download = 'Kanade-ライブラリ.xlsx'; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     } else if (r.cancelled) return;
-    toast(`Excel に書き出しました（曲 ${(sheets[0].rows.length - 1).toLocaleString()}・アルバム ${(sheets[1].rows.length - 1).toLocaleString()}・プレイリスト ${S.pls.length}・MV ${sheets[3].rows.length - 1}・ラベル ${sheets[4].rows.length - 1}）`);
+    toast(`Excel に書き出しました（曲 ${(sheets[0].rows.length - 1).toLocaleString()}・アルバム ${(sheets[1].rows.length - 1).toLocaleString()}・プレイリスト ${S.pls.length}・MV ${sheets[3].rows.length - 1}・ラベル ${sheets[4].rows.length - 1}・名義 ${sheets[5].rows.length - 1}）`);
   } catch (e) { toast(e.message, true); }
 }
 // 読み込み：CSV か Excel。Excel は names のシート（なければ最初のシート）→ 行の配列
