@@ -2999,7 +2999,7 @@ async function renderManaged(c = null) {
   box.innerHTML = `
     <div class="managed-sec">
       ${row('dir', '曲', c.dir, c.missing, '取り込み先をやめる（曲はそのまま）')}
-      <div class="muted small managed-sub">並べ方：<code>${esc(c.pattern.replaceAll('/', '\\'))}</code>（「整理」→「ファイル名の整理」で変えられます）</div>
+      <div class="muted small managed-sub">並べ方：<code>${esc(c.pattern.replaceAll('/', '\\'))}</code> <button class="ghost small" data-go-rename title="「整理」→「ファイル名の整理」を開く">並べ方を変える…</button></div>
       <label class="check managed-sub"><input type="checkbox" data-m="auto" ${c.auto ? 'checked' : ''} ${c.dir ? '' : 'disabled'}>
         タグを直したら、<b>ファイル名とフォルダもタグに合わせて付け直す</b></label>
     </div>
@@ -3085,7 +3085,7 @@ async function openImport(paths) {
     ${p.images.length ? `<p class="muted">フォルダのジャケット画像 ${p.images.length}枚も一緒にコピーします。</p>` : ''}
     ${p.skipped_count ? `<details><summary>取り込まないもの ${p.skipped_count}件</summary>${p.skipped.map(s => `<div class="import-row"><span class="main-col">${esc(s.from)}</span><span class="to muted">${esc(s.reason)}</span></div>`).join('')}</details>` : ''}
     ${p.errors.length ? `<details open><summary class="err-text">読めなかったもの ${p.errors.length}件</summary>${p.errors.map(s => `<div class="import-row"><span class="main-col">${esc(s.from)}</span><span class="to err-text">${esc(s.error)}</span></div>`).join('')}</details>` : ''}
-    ${p.count ? `<p class="muted small">曲の並べ方：<code>${esc(p.pattern.replaceAll('/', '\\'))}</code>（「整理」→「ファイル名の整理」で変えられます）。ミュージックビデオは元の名前のまま。</p>` : ''}`;
+    ${p.count ? `<p class="muted small">曲の並べ方：<code>${esc(p.pattern.replaceAll('/', '\\'))}</code> <button class="ghost small" data-go-rename title="取り込みをやめて「整理」→「ファイル名の整理」を開く">並べ方を変える…</button>　ミュージックビデオは元の名前のまま。</p>` : ''}`;
   go.disabled = !(p.count + p.videos) || lack;
   body.onclick = async e => {
     const b = e.target.closest('[data-need]');
@@ -6942,6 +6942,13 @@ async function renderOrgCards() {
     navigate('organize', b.dataset.org);
   };
 }
+// 「並べ方を変える…」のボタン（設定のライブラリ・取り込みの画面）：「整理」→「ファイル名の整理」を開く
+document.addEventListener('click', e => {
+  if (!e.target.closest('[data-go-rename]')) return;
+  for (const id of ['#settings', '#importDlg']) if ($(id)?.open) $(id).close();
+  ORG.tab = 'rename';
+  navigate('organize', 'rename');
+});
 const ORG_TABS = [
   ['cleanup', '片付け'], ['dupes', '重複かも'], ['variants', '表記ゆれ'],
   ['nocover', 'ジャケットなし'], ['untagged', 'タグが足りない'], ['ai', 'AI の変更案'], ['hidden', '非表示中'], ['aliases', 'アーティスト名義'], ['csvimport', 'CSV からタグを反映'], ['playlistimport', 'プレイリストを読み込む'], ['rename', 'ファイル名の整理'], ['backup', 'バックアップ'],
