@@ -382,7 +382,7 @@ def apply_moves(items, auto=False):
     元に戻すための記録（organize_undo）を残す。auto（管理フォルダの自動の付け直し）のときは、
     手で整理した記録を消さないように、前の記録も auto のときだけ書き足す。→ (動かした id, できなかったもの)"""
     moved, failed = {}, []
-    log = {'at': time.time(), 'moves': [], 'images': [], 'auto': auto}
+    log = {'at': time.time(), 'moves': [], 'images': [], 'videos': [], 'auto': auto}
     dests = {}  # 元のフォルダ → 行き先のフォルダ
     for it in items:
         try:
@@ -419,6 +419,7 @@ def apply_moves(items, auto=False):
                 return list(moved), failed   # 手で整理した記録を残す（自動のぶんは戻せない）
             log['moves'] = (old['moves'] + log['moves'])[-2000:]
             log['images'] = old['images'] + log['images']
+            log['videos'] = old.get('videos') or []
         lib.set_setting('organize_undo', log)
     return list(moved), failed
 
@@ -452,10 +453,11 @@ def managed_conf():
     return c
 
 
-def video_target(path, tg, vdir, c=None):
-    """動画の行き先（タグと並べ方から）。曲名のタグがない・「元の名前のまま」なら None"""
+def video_target(path, tg, vdir, c=None, pattern=None):
+    """動画の行き先（タグと並べ方から）。曲名のタグがない・「元の名前のまま」なら None。
+    vdir：置く場所の元（管理フォルダ、または読み込むフォルダ）。pattern：VIDEO_PRESETS の名前（なければ設定のもの）"""
     c = c or managed_conf()
-    pattern = VIDEO_PRESETS.get(c.get('video_pattern'), '')
+    pattern = VIDEO_PRESETS.get(pattern or c.get('video_pattern'), '')
     if not pattern or not (tg or {}).get('title'):
         return None
     t = {'path': path, **{k: tg.get(k) or '' for k in ('title', 'artist', 'albumartist', 'album', 'year', 'genre')}}
@@ -463,38 +465,6 @@ def video_target(path, tg, vdir, c=None):
         t['artist'] = t['albumartist']
     opts = {'disc': 'never', 'replace': name_rule()[1].get('replace', 'fullwidth')}
     return os.path.join(vdir, *organize.render(pattern, t, opts)) + os.path.splitext(path)[1]
-
-
-def video_rename(v):
-    """MV の自動の付け直し（タグを保存したあと。動画の管理フォルダの中だけ）。→ 新しい場所か None"""
-    c = managed_conf()
-    vdir = c['video_dir']
-    if not c['video_auto'] or not vdir or c.get('missing_video'):
-        return None
-    if not os.path.normcase(os.path.abspath(v['path'])).startswith(os.path.normcase(os.path.abspath(vdir)).rstrip('\\/') + os.sep):
-        return None
-    import videos
-    dst = video_target(v['path'], videos.read_tags(v['path']), vdir, c)
-    if not dst or os.path.normcase(dst) == os.path.normcase(v['path']):
-        return None
-    base, ext = os.path.splitext(dst)
-    n = 2
-    while os.path.exists(dst):
-        dst, n = f'{base} ({n}){ext}', n + 1
-    if len(dst) > organize.MAX_PATH:
-        raise ApiError(400, '場所の文字数が長すぎます')
-    organize.move(v['path'], dst)
-    # 手で決めた曲との結び付けは、動画の id（場所から作る）が変わるので付け替える
-    links = dict(lib.get_setting('video_links') or {})
-    if v['id'] in links:
-        links[videos.vid(dst)] = links.pop(v['id'])
-        lib.set_setting('video_links', links)
-    prim = dict(lib.get_setting('video_primary') or {})
-    if v['id'] in prim.values():
-        lib.set_setting('video_primary', {k: (videos.vid(dst) if x == v['id'] else x) for k, x in prim.items()})
-    lib._trash_empty_parents(os.path.dirname(v['path']))
-    videos.forget()
-    return dst
 
 
 def name_rule():
@@ -508,6 +478,119 @@ def in_managed(path, c=None):
     if not c['dir'] or c.get('missing'):
         return False
     return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(os.path.abspath(c['dir'])).rstrip('\\/') + os.sep)
+
+
+def _under(path, root):
+    return bool(root) and os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(os.path.abspath(root)).rstrip('\\/') + os.sep)
+
+
+def relink_video(old_id, new_id):
+    """動画の id（場所から作る）が変わったとき、手で決めた曲との結び付け・いちばんの MV を付け替える"""
+    links = dict(lib.get_setting('video_links') or {})
+    if old_id in links:
+        links[new_id] = links.pop(old_id)
+        lib.set_setting('video_links', links)
+    prim = dict(lib.get_setting('video_primary') or {})
+    if old_id in prim.values():
+        lib.set_setting('video_primary', {k: (new_id if x == old_id else x) for k, x in prim.items()})
+
+
+def move_video(src, dst):
+    """動画を動かして、結び付けを付け替え、空になったフォルダを片付ける"""
+    import videos
+    organize.move(src, dst)
+    relink_video(videos.vid(src), videos.vid(dst))
+    lib._trash_empty_parents(os.path.dirname(src))
+
+
+def free_name(dst, taken=None):
+    """同じ名前のファイルがあれば「名前 (2)」にする"""
+    base, ext = os.path.splitext(dst)
+    n = 2
+    while os.path.exists(dst) or (taken is not None and os.path.normcase(dst) in taken):
+        dst, n = f'{base} ({n}){ext}', n + 1
+    return dst
+
+
+def log_video_moves(moves, auto):
+    """動画の移動も「元に戻す」の記録（organize_undo）に入れる。auto のときは、手で整理した記録を消さない"""
+    if not moves:
+        return
+    old = lib.get_setting('organize_undo')
+    if auto and old:
+        if not old.get('auto'):
+            return
+        old = {**old, 'videos': (old.get('videos') or []) + moves}
+        lib.set_setting('organize_undo', old)
+        return
+    lib.set_setting('organize_undo', {'at': time.time(), 'moves': [], 'images': [], 'videos': moves, 'auto': auto})
+
+
+def video_auto_root(path, c=None):
+    """タグを直したとき、この動画を付け直すなら置く場所の元。付け直さないなら None。
+    動画の管理フォルダ（設定でオンのとき）か、「タグを直したら付け直す」を選んだ読み込むフォルダ"""
+    c = c or managed_conf()
+    vdir = c['video_dir']
+    if vdir and not c.get('missing_video') and _under(path, vdir):
+        return vdir if c['video_auto'] else None
+    if in_managed(path, c):
+        return None   # 曲の管理フォルダの中は、そちらの設定に従う
+    root = organize.find_root(path, lib.folders())
+    return root if root and os.path.normcase(root) in auto_folders() else None
+
+
+def video_rename(v):
+    """MV の自動の付け直し（タグを保存したあと）。→ 新しい場所か None"""
+    c = managed_conf()
+    root = video_auto_root(v['path'], c)
+    if not root:
+        return None
+    import videos
+    dst = video_target(v['path'], videos.read_tags(v['path']), root, c)
+    if not dst or os.path.normcase(dst) == os.path.normcase(v['path']):
+        return None
+    dst = free_name(dst)
+    if len(dst) > organize.MAX_PATH:
+        raise ApiError(400, '場所の文字数が長すぎます')
+    move_video(v['path'], dst)
+    log_video_moves([{'from': v['path'], 'to': dst}], auto=True)
+    videos.forget()
+    return dst
+
+
+def video_plan(ids, pattern):
+    """「ファイル名の整理」の MV 版。→ (動かすもの [{id, from, to}], 作れなかったもの, 曲名のタグがなくて飛ばす数)"""
+    import videos
+    if pattern not in VIDEO_PRESETS or not VIDEO_PRESETS[pattern]:
+        raise ApiError(400, '並べ方を選んでください')
+    c = managed_conf()
+    roots = lib.folders()
+    want = set(ids) if ids is not None else None
+    items, errors, skipped, taken = [], [], 0, set()
+    for v in videos.find(lib, 0):
+        if want is not None and v['id'] not in want:
+            continue
+        root = organize.find_root(v['path'], roots)
+        if not root:
+            continue
+        if not v.get('taggable'):
+            skipped += 1
+            continue
+        dst = video_target(v['path'], v.get('tags') or {}, root, c, pattern)
+        if not dst:
+            skipped += 1
+            continue
+        if os.path.normcase(dst) == os.path.normcase(v['path']):
+            continue
+        dst = free_name(dst, taken)
+        if os.path.normcase(dst) == os.path.normcase(v['path']):
+            continue
+        if len(dst) > organize.MAX_PATH:
+            errors.append({'id': v['id'], 'from': v['path'], 'error': '場所の文字数が長すぎます'})
+            continue
+        taken.add(os.path.normcase(dst))
+        items.append({'id': v['id'], 'from': v['path'], 'to': dst})
+    return items, errors, skipped
 
 
 def auto_folders():
@@ -1179,7 +1262,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'presets': organize.PRESETS,
                                'pattern': lib.get_setting('organize_pattern', organize.PRESETS['artist_album']),
                                'opts': saved or detected, 'detected': detected, 'saved': bool(saved),
-                               'undo': {'at': undo['at'], 'count': len(undo['moves'])} if undo else None,
+                               'undo': {'at': undo['at'], 'count': len(undo['moves']) + len(undo.get('videos') or []),
+                                        'videos': len(undo.get('videos') or [])} if undo else None,
+                               'video_pattern': managed_conf().get('video_pattern') or 'artist_title',
                                'copy_dest': lib.get_setting('organize_copy_dest', '')})
         if path == '/api/backup':
             return self._json({'dest': lib.get_setting('backup_dest', ''), 'mirror': lib.get_setting('backup_mirror', False),
@@ -2097,6 +2182,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.organize(body, apply=path.endswith('apply'))
         if path == '/api/organize/undo':
             return self.organize_undo()
+        if path in ('/api/organize/video-preview', '/api/organize/video-apply'):
+            return self.organize_videos(body, path.endswith('apply'))
         if path in ('/api/organize/copy-preview', '/api/organize/copy'):
             return self.organize_copy(body, start=path.endswith('/copy'))
         if path in ('/api/backup/preview', '/api/backup/run'):
@@ -2187,6 +2274,28 @@ class Handler(BaseHTTPRequestHandler):
         failed = [f'{os.path.basename(e["from"])}: {e["error"]}' for e in errors] + failed
         return self._json({'tracks': [lib.get(i) for i in moved], 'errors': failed})
 
+    def organize_videos(self, body, apply):
+        """「ファイル名の整理」の MV 版。読み込むフォルダの中で、タグに合わせて名前と場所を変える"""
+        import videos
+        if lib.status['scanning'] or jobs.state['running']:
+            raise ApiError(409, '読み込み・コピーが終わってからにしてください')
+        ids = body.get('ids')
+        items, errors, skipped = video_plan([str(i) for i in ids] if ids is not None else None, str(body.get('pattern') or ''))
+        if not apply:
+            return self._json({'items': items, 'errors': errors, 'skipped': skipped})
+        moved, failed = [], [f'{os.path.basename(e["from"])}: {e["error"]}' for e in errors]
+        for it in items:
+            try:
+                move_video(it['from'], it['to'])
+                moved.append({'from': it['from'], 'to': it['to']})
+            except PermissionError:
+                failed.append(f'{os.path.basename(it["from"])}: ほかのソフトが使っています（再生中なら止めてから）')
+            except Exception as e:
+                failed.append(f'{os.path.basename(it["from"])}: {e}')
+        log_video_moves(moved, auto=False)
+        videos.forget()
+        return self._json({'moved': len(moved), 'errors': failed})
+
     def organize_undo(self):
         """前回の整理をそっくり戻す。そのあとでまた動いたファイルには触らない"""
         log = lib.get_setting('organize_undo')
@@ -2207,6 +2316,23 @@ class Handler(BaseHTTPRequestHandler):
                 dirs.update({os.path.dirname(it['to']), os.path.dirname(it['from'])})
             except Exception as e:
                 failed.append(f'{os.path.basename(it["to"])}: {e}')
+        nvid = 0
+        for it in reversed(log.get('videos') or []):
+            if not os.path.isfile(it['to']):
+                failed.append(f'{os.path.basename(it["to"])}: 整理のあとで動いたので戻しません')
+                continue
+            if os.path.exists(it['from']):
+                failed.append(f'{os.path.basename(it["from"])}: 元の場所に同じ名前のファイルがあるので戻しません')
+                continue
+            try:
+                move_video(it['to'], it['from'])
+                nvid += 1
+                dirs.update({os.path.dirname(it['to']), os.path.dirname(it['from'])})
+            except Exception as e:
+                failed.append(f'{os.path.basename(it["to"])}: {e}')
+        if log.get('videos'):
+            import videos
+            videos.forget()
         for im in log['images']:
             try:
                 if os.path.exists(im['to']) and not os.path.exists(im['from']):
@@ -2219,7 +2345,7 @@ class Handler(BaseHTTPRequestHandler):
         for d in sorted(dirs, key=len, reverse=True):
             lib._trash_empty_parents(d)
         lib.set_setting('organize_undo', None)
-        return self._json({'tracks': [lib.get(i) for i in back], 'errors': failed})
+        return self._json({'tracks': [lib.get(i) for i in back], 'videos': nvid, 'errors': failed})
 
     def organize_copy(self, body, start):
         """別のフォルダへコピーしながら整理する。元のファイルには触らない"""

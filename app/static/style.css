@@ -1438,3 +1438,6 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .folder-list li .fl-path { flex: 1; min-width: 0; }
 .folder-list li .fl-auto { flex: none; margin: 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .folder-list li .fl-auto:has(input:checked) { color: var(--text); }
+
+/* ファイル名の整理：曲／ミュージックビデオの切り替え */
+.org-pad .rn-kind { margin-bottom: 10px; }

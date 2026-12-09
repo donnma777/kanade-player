@@ -6539,7 +6539,7 @@ function renderFolderBox(box) {
   const list = SET[key];
   box.innerHTML = `
     <ul class="folder-list">${list.length
-      ? list.map((f, i) => `<li><span class="fl-path">${esc(f)}</span>${key === 'folders' ? `<label class="check fl-auto" title="この中の曲のタグを直したら、「ファイル名の整理」の並べ方でファイル名とフォルダも付け直す"><input type="checkbox" data-auto="${i}" ${isAutoFolder(f) ? 'checked' : ''}> タグを直したら付け直す</label>` : ''}<button class="ghost" data-rm="${i}" title="外す">✕</button></li>`).join('')
+      ? list.map((f, i) => `<li><span class="fl-path">${esc(f)}</span>${key === 'folders' ? `<label class="check fl-auto" title="この中の曲・ミュージックビデオのタグを直したら、「ファイル名の整理」の並べ方でファイル名とフォルダも付け直す"><input type="checkbox" data-auto="${i}" ${isAutoFolder(f) ? 'checked' : ''}> タグを直したら付け直す</label>` : ''}<button class="ghost" data-rm="${i}" title="外す">✕</button></li>`).join('')
       : `<li class="none">${key === 'folders' ? 'まだフォルダがありません' : 'なし'}</li>`}</ul>
     <div class="row">
       <button data-pick>フォルダを選ぶ…</button>
@@ -6555,7 +6555,7 @@ function renderFolderBox(box) {
     const cb = e.target.closest('[data-auto]');
     if (!cb) return;
     const f = list[+cb.dataset.auto];
-    if (cb.checked && !(await ask(`「${f.replace(/[\\/]+$/, '').split(/[\\/]/).pop()}」フォルダの中の曲は、タグを直すとファイル名とフォルダも自動で付け直します（並べ方は「整理」→「ファイル名の整理」のもの）。\n\nほかのソフト（MediaGo・iTunes・同期ソフトなど）でも使っているフォルダには付けないでください。ファイルの場所が変わると、そちらのプレイリストなどが切れます。`, '付け直す'))) { cb.checked = false; return; }
+    if (cb.checked && !(await ask(`「${f.replace(/[\\/]+$/, '').split(/[\\/]/).pop()}」フォルダの中の曲とミュージックビデオは、タグを直すとファイル名とフォルダも自動で付け直します（曲の並べ方は「整理」→「ファイル名の整理」、MV は取り込み先の設定の並べ方）。\n\nほかのソフト（MediaGo・iTunes・同期ソフトなど）でも使っているフォルダには付けないでください。ファイルの場所が変わると、そちらのプレイリストなどが切れます。`, '付け直す'))) { cb.checked = false; return; }
     SET.auto = SET.auto.filter(a => ncase(a) !== ncase(f));
     if (cb.checked) SET.auto.push(f);
     // すでに保存されているフォルダなら、すぐ覚える（読み直しはしない）。足したばかりのフォルダは「保存して読み込む」で
@@ -7044,6 +7044,7 @@ async function loadOrganize() {
     ORG.autoClean = c.auto_clean;
     ORG.presets = o.presets;
     ORG.pattern = ORG.pattern || o.pattern;
+    ORG.mvPattern = ORG.mvPattern || o.video_pattern;
     ORG.opts = ORG.opts || o.opts;
     ORG.detected = o.detected;
     ORG.optsSaved = o.saved;
@@ -7641,7 +7642,92 @@ function orgUntagged(body) {
   renderList(body, S.tracks.filter(t => isUntagged(t) && matches(t)).sort(byAlbumOrder).map(t => t.id), { emptyText: 'タグが足りない曲はありません。' });
 }
 
+// 「ファイル名の整理」の上の切り替え：曲／ミュージックビデオ
+const rnKindSeg = () => `<div class="seg rn-kind"><button data-rnk="track" class="${ORG.rnKind !== 'mv' ? 'on' : ''}">曲</button><button data-rnk="mv" class="${ORG.rnKind === 'mv' ? 'on' : ''}">ミュージックビデオ</button></div>`;
+function bindRnKind() {
+  $('.rn-kind').onclick = e => {
+    const b = e.target.closest('[data-rnk]');
+    if (!b || (ORG.rnKind || 'track') === b.dataset.rnk) return;
+    ORG.rnKind = b.dataset.rnk;
+    render();
+  };
+}
+const rnUndoBox = () => ORG.undo ? `<div class="undo-box">前回の整理（${new Date(ORG.undo.at * 1000).toLocaleString('ja-JP')}・${ORG.undo.count}件${ORG.undo.videos ? `（うち MV ${ORG.undo.videos}件）` : ''}）<span class="sp"></span><button id="rnUndo">元に戻す</button></div>` : '';
+function bindRnUndo() {
+  if (!$('#rnUndo')) return;
+  $('#rnUndo').onclick = async () => {
+    if (!(await ask(`前回の整理（${ORG.undo.count}件）を元に戻しますか？ ファイルを前の名前・場所へ戻します。`, '元に戻す'))) return;
+    let nv = 0;
+    await withAudioReleased(S.tracks.map(t => t.id), async () => {
+      try {
+        const r = await api('/api/organize/undo', {});
+        replaceTracks(r.tracks);
+        nv = r.videos || 0;
+        toast(`${r.tracks.length + nv}件を元に戻しました` + (r.errors.length ? `\n戻さなかったもの:\n${r.errors.slice(0, 8).join('\n')}` : ''), !!r.errors.length);
+      } catch (e) { toast(e.message, true); }
+    });
+    if (nv) await loadVideos(true);
+    ORG.rename = null; ORG.mvRename = null;
+    await loadOrganize();
+    render();
+  };
+}
+const MV_PATS = [['artist_title', 'アーティスト \\ 曲名'], ['artist_dash_title', 'アーティスト - 曲名'], ['title', '曲名']];
+function orgRenameMv(body) {
+  S.mode = 'org';
+  const R = ORG.mvRename;
+  const pat = MV_PATS.some(([k]) => k === ORG.mvPattern) ? ORG.mvPattern : 'artist_title';
+  const rel = p => {
+    const root = ORG.roots.find(r => p.toLowerCase().startsWith(r.toLowerCase().replace(/[\\/]$/, '') + '\\'));
+    return root ? p.slice(root.replace(/[\\/]$/, '').length + 1) : p;
+  };
+  body.innerHTML = `<div class="org-pad">${rnKindSeg()}
+    <p class="org-lead">ミュージックビデオのファイルの名前と入っているフォルダを、タグ（曲名・アーティスト）に合わせて直します。読み込むフォルダの中で動かすだけで、外には出しません。<br>
+    曲との結び付き（手で決めたもの・いちばんの MV）はそのまま付いていきます。<b>曲名のタグがない動画</b>と、タグを書けない形式（WebM・MKV など）は動かしません。</p>
+    <div class="pattern-box">
+      <select id="mvrPat">${MV_PATS.map(([k, l]) => `<option value="${k}" ${k === pat ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <button id="mvrPreview" class="primary">確かめる</button>
+    </div>
+    <div class="tokens">使えない文字の直し方は、曲の「ファイル名の整理」で最後に使ったものと同じです。</div>
+    ${rnUndoBox()}
+    <div id="mvrResult">${R ? '' : '<div class="empty-msg">「確かめる」を押すと、動かす前と後を一覧で見られます。まだ何も動きません。</div>'}</div></div>`;
+  bindRnKind(); bindRnUndo();
+  $('#mvrPat').onchange = e => { ORG.mvPattern = e.target.value; ORG.mvRename = null; render(); };
+  $('#mvrPreview').onclick = async () => {
+    try { ORG.mvRename = await api('/api/organize/video-preview', { pattern: pat }); render(); } catch (e) { toast(e.message, true); }
+  };
+  if (!R) return;
+  const box = $('#mvrResult');
+  box.innerHTML = `
+    <div class="org-actions">
+      <span class="muted">${R.items.length ? `${R.items.length}件を動かします` : '動かすものはありません（もう整っています）'}${R.skipped ? `・曲名のタグがない／タグを書けないので動かさない ${R.skipped}件` : ''}</span>
+      ${R.items.length ? `<button class="primary" id="mvrApply">チェックしたものを動かす</button><button class="ghost" id="mvrAll">全部チェック</button><button class="ghost" id="mvrNone">チェックを外す</button>` : ''}
+    </div>
+    ${R.errors.length ? `<div class="org-group"><h4>作れなかったもの（${R.errors.length}）</h4>${R.errors.map(e => `<div class="org-row"><span class="main-col">${esc(rel(e.from))}<small>${esc(e.error)}</small></span></div>`).join('')}</div>` : ''}
+    ${R.items.length ? `<div class="org-group">${R.items.map(it => `
+      <label class="org-row"><input type="checkbox" data-vid="${it.id}" checked>
+        <span class="main-col"><span class="old">${esc(rel(it.from))}</span><br><span class="arrow">→</span> ${esc(rel(it.to))}</span></label>`).join('')}</div>` : ''}`;
+  if (!R.items.length) return;
+  $('#mvrAll').onclick = () => $$('#mvrResult input[data-vid]').forEach(i => { i.checked = true; });
+  $('#mvrNone').onclick = () => $$('#mvrResult input[data-vid]').forEach(i => { i.checked = false; });
+  $('#mvrApply').onclick = async () => {
+    const ids = $$('#mvrResult input[data-vid]:checked').map(i => i.dataset.vid);
+    if (!ids.length) { toast('チェックしたものがありません'); return; }
+    if (!(await ask(`${ids.length}件のミュージックビデオの名前と場所を変えますか？（あとで「元に戻す」ができます）`, '動かす'))) return;
+    const btn = $('#mvrApply');
+    btn.disabled = true; btn.textContent = '動かしています…';
+    try {
+      const r = await api('/api/organize/video-apply', { pattern: pat, ids });
+      toast(`${r.moved}件を動かしました` + (r.errors.length ? `\nできなかったもの:\n${r.errors.slice(0, 8).join('\n')}` : ''), !!r.errors.length);
+    } catch (e) { toast(e.message, true); }
+    await loadVideos(true);
+    ORG.mvRename = null;
+    await loadOrganize();
+    render();
+  };
+}
 function orgRename(body) {
+  if (ORG.rnKind === 'mv') return orgRenameMv(body);
   S.mode = 'org';
   const presetName = Object.entries(ORG.presets).find(([, v]) => v === ORG.pattern)?.[0] || 'custom';
   const labels = { artist_album: 'アーティスト \\ アルバム \\ 01 曲名', artist_album_year: 'アーティスト \\ アルバム (年) \\ 01 曲名', artist_dash_album: 'アーティスト - アルバム \\ 01 曲名', custom: '自分で書く' };
@@ -7652,7 +7738,7 @@ function orgRename(body) {
       .find(r => p.toLowerCase().startsWith(r.toLowerCase().replace(/[\\/]$/, '') + '\\'));
     return root ? p.slice(root.replace(/[\\/]$/, '').length + 1) : p;
   };
-  body.innerHTML = `<div class="org-pad">
+  body.innerHTML = `<div class="org-pad">${rnKindSeg()}
     <p class="org-lead">タグに合わせて、ファイルの名前と入っているフォルダを直します。読み込むフォルダの中で動かすだけで、外には出しません。<br>
     動かしても<b>プレイリスト・再生回数はそのまま</b>です。曲がいなくなって空になったフォルダはごみ箱へ移します（画像などが残っていればそのまま）。</p>
     <div class="pattern-box">
@@ -7680,7 +7766,7 @@ function orgRename(body) {
         <span class="main-col"><b>別のフォルダへコピーしながら整理する</b><small>元のファイルには触りません。コピー先は、読み込むフォルダの外（別のドライブなど）にしてください。同じ大きさのファイルがもうあれば飛ばします。</small></span></label>
       <div class="org-row dest-row" ${copy ? '' : 'hidden'}>コピー先 <input id="rnDest" value="${esc(ORG.copyDest || '')}" placeholder="フォルダの場所"><button id="rnDestPick">選ぶ…</button></div>
     </div>
-    ${ORG.undo && !copy ? `<div class="undo-box">前回の整理（${new Date(ORG.undo.at * 1000).toLocaleString('ja-JP')}・${ORG.undo.count}件）<span class="sp"></span><button id="rnUndo">元に戻す</button></div>` : ''}
+    ${copy ? '' : rnUndoBox()}
     <div id="rnResult">${R ? '' : `<div class="empty-msg">「確かめる」を押すと、${copy ? 'コピーする前と後' : '動かす前と後'}を一覧で見られます。まだ何も${copy ? 'コピーしません' : '動きません'}。</div>`}</div></div>`;
   $$('input[name=rnMode]').forEach(r => {
     r.onchange = () => { ORG.copyMode = r.value === 'copy'; ORG.rename = null; render(); };
@@ -7692,21 +7778,7 @@ function orgRename(body) {
       if (r?.path) { ORG.copyDest = r.path; ORG.rename = null; render(); }
     };
   }
-  if ($('#rnUndo')) {
-    $('#rnUndo').onclick = async () => {
-      if (!(await ask(`前回の整理（${ORG.undo.count}件）を元に戻しますか？ ファイルを前の名前・場所へ戻します。`, '元に戻す'))) return;
-      await withAudioReleased(S.tracks.map(t => t.id), async () => {
-        try {
-          const r = await api('/api/organize/undo', {});
-          replaceTracks(r.tracks);
-          toast(`${r.tracks.length}件を元に戻しました` + (r.errors.length ? `\n戻さなかったもの:\n${r.errors.slice(0, 8).join('\n')}` : ''), !!r.errors.length);
-        } catch (e) { toast(e.message, true); }
-      });
-      ORG.rename = null;
-      await loadOrganize();
-      render();
-    };
-  }
+  bindRnKind(); bindRnUndo();
   $('#rnPreset').onchange = e => {
     if (e.target.value !== 'custom') $('#rnPattern').value = ORG.presets[e.target.value];
     ORG.pattern = $('#rnPattern').value;
