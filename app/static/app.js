@@ -612,8 +612,8 @@ function render() {
     else if (v === 'rating-list') showRatingList(c);
   }
   $('#zoomBox').hidden = S.mode !== 'grid' || albView() === 'list';
-  $('#albView').hidden = S.mode !== 'grid';
-  $$('#albView [data-av]').forEach(b => b.classList.toggle('on', b.dataset.av === albView()));
+  $('#albView').hidden = S.mode !== 'grid' && S.mode !== 'groups';
+  $$('#albView [data-av]').forEach(b => b.classList.toggle('on', b.dataset.av === curView()));
   updateAlbSortBtn();
   updateToolbar();
   updateStatus();
@@ -1394,9 +1394,9 @@ function albSortMenu(x, y) {
       fn: () => set('sep', !st.sep), disabled: !sepUseful(st.by) },
     ...(cs.extra ? [{ sep: true }, ...cs.extra.map(x => ({ label: x.label, fn: () => set('show', x.k) }))] : []),
     // アルバムの並び：ジャケットを並べる／1 行ずつ（下の ▦／☰ と同じ）
-    ...(S.mode === 'grid' ? [{ sep: true },
-      { label: `${albView() === 'grid' ? '●' : '　'} ジャケットを並べる`, fn: () => setAlbView('grid') },
-      { label: `${albView() === 'list' ? '●' : '　'} 1 行ずつ（一覧）`, fn: () => setAlbView('list') }] : []),
+    ...(S.mode === 'grid' || S.mode === 'groups' ? [{ sep: true },
+      { label: `${curView() === 'grid' ? '●' : '　'} ${S.mode === 'groups' ? 'ならべて表示' : 'ジャケットを並べる'}`, fn: () => setCurView('grid') },
+      { label: `${curView() === 'list' ? '●' : '　'} 1 行ずつ（一覧）`, fn: () => setCurView('list') }] : []),
   ]);
 }
 // アーティストなどの1件の、見出し・キーで飛ぶときの文字
@@ -1606,6 +1606,21 @@ function showGrid(c, tracks, sortBy = 'artist', sortable = false, openArg = a =>
   };
 }
 
+// アーティスト・ジャンル・年・フォルダの表示：tile（今まで）／list（1 行ずつ）。アルバムとは別に覚える
+const grpView = () => (localStorage.getItem('mp.grpView') === 'list' ? 'list' : 'tile');
+function grpListCells(g) {
+  const ts = g.tracks;
+  const ys = ts.map(t => parseInt(t.year, 10)).filter(y => y > 0);
+  const yr = ys.length ? (Math.min(...ys) === Math.max(...ys) ? `${Math.min(...ys)}` : `${Math.min(...ys)}〜${Math.max(...ys)}`) : '';
+  return `<span class="gm"><span class="num">${g.albums?.size ?? new Set(ts.map(albumKey)).size}</span><span class="num">${ts.length}</span>
+    <span class="num">${fmt(sum(ts, t => t.duration))}</span><span>${yr}</span><span class="num">${fmtSize(sum(ts, t => t.size))}</span></span>`;
+}
+// 下の ▦／☰・並べ替えのメニュー：今の画面がアルバムの並びならアルバムの、アーティストなどの並びならそちらの表示を変える
+const curView = () => (S.mode === 'groups' ? (grpView() === 'list' ? 'list' : 'grid') : albView());
+function setCurView(v) {
+  if (S.mode === 'groups') { localStorage.setItem('mp.grpView', v === 'list' ? 'list' : 'tile'); render(); }
+  else setAlbView(v);
+}
 // アルバムの表示：grid（ジャケットを並べる）／list（1 行ずつ）
 const albView = () => (localStorage.getItem('mp.albView') === 'list' ? 'list' : 'grid');
 const ALB_COLS = [['art', ''], ['album', 'アルバム'], ['artist', 'アーティスト'], ['year', '年'], ['genre', 'ジャンル'], ['tracks', '曲数'], ['time', '時間'], ['fmt', '形式'], ['size', '大きさ']];
@@ -1624,7 +1639,7 @@ function setAlbView(v) {
   localStorage.setItem('mp.albView', v);
   render();
 }
-$('#albView').onclick = e => { const b = e.target.closest('[data-av]'); if (b) setAlbView(b.dataset.av); };
+$('#albView').onclick = e => { const b = e.target.closest('[data-av]'); if (b) setCurView(b.dataset.av); };
 
 async function clickAlbum(i, e) {
   const key = S.gridAlbums[i].key;
@@ -1756,15 +1771,32 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
     lastSec = s;
     return `<div class="gsep">${esc(s)}</div>`;
   };
-  c.innerHTML = toggle + `<div class="glist${seps ? ' has-sep' : ''}">${list.map((g, i) => {
+  // 一覧（1 行ずつ）のときは列の見出し（タブの画面では押して並べ替え）
+  const asList = grpView() === 'list';
+  const sortable = !onPick && !!GSORT_LABEL[S.view];
+  const nameKey = S.view === 'years' ? 'year' : 'name';
+  const gcols = [['art', ''], [nameKey, GROUP_NAMES[type] || '名前'], ['albums', 'アルバム'], ['tracks', '曲数'], ['time', '時間'], ['years', '年'], ['size', '大きさ']];
+  const ghead = asList ? `<div class="glist-head">${gcols.map(([k, l]) => {
+    const can = sortable && GSORT_LABEL[S.view][k], on = can && st.by === k;
+    return `<span data-gsort="${k}" class="${can ? 'can' : ''}${on ? ' on' : ''}">${l}${on ? (st.rev ? ' ▼' : ' ▲') : ''}</span>`;
+  }).join('')}</div>` : '';
+  c.innerHTML = toggle + `<div class="glist${seps ? ' has-sep' : ''}${asList ? ' as-list' : ''}">${ghead}${list.map((g, i) => {
     const name = g.name;
     const sub = type === 'folder' ? (seps ? '' : dirname(g.value)) : `アルバム ${g.albums.size}枚 · ${g.tracks.length}曲`;
     return `${sepHtml(g)}<button class="gitem" data-i="${i}" title="${esc(type === 'folder' ? g.value : name)}">
       <span class="gthumb">${g.art ? `<img loading="lazy" src="${g.art}" alt="">` : '♪'}</span>
-      <span class="gtext"><b>${esc(name)}<span class="now-mark">♪</span></b><small>${esc(sub)}${type === 'folder' ? `${sub ? ' · ' : ''}${g.tracks.length}曲` : ''}</small></span></button>`;
+      <span class="gtext"><b>${esc(name)}<span class="now-mark">♪</span></b><small>${esc(sub)}${type === 'folder' ? `${sub ? ' · ' : ''}${g.tracks.length}曲` : ''}</small></span>${asList ? grpListCells(g) : ''}</button>`;
   }).join('')}</div>`;
   bindToggle();
   const el = $('.glist', c);
+  el.querySelector('.glist-head')?.addEventListener('click', e => {
+    const k = e.target.closest('[data-gsort].can')?.dataset.gsort;
+    if (!k) return;
+    e.stopPropagation();
+    if (st.by === k) st.rev = !st.rev; else { st.by = k; st.rev = false; }
+    localStorage.setItem('mp.gsort', JSON.stringify(GSORT));
+    render();
+  });
   el.onclick = e => {
     const b = e.target.closest('.gitem');
     if (!b) return;

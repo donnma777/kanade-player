@@ -1320,3 +1320,21 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .grid.as-list.has-sep .alist-head + .gsep { margin-top: 0; }
 .grid.as-list .gsep { top: 31px; }
 .grid.as-list .alist-head [data-asort="tracks"], .grid.as-list .alist-head [data-asort="time"], .grid.as-list .alist-head [data-asort="size"] { text-align: right; }
+
+/* アーティスト・ジャンル・年・フォルダの一覧（1 行ずつ） */
+.gitem .gm { display: none; }
+.glist.as-list { display: block; padding: 0 20px 24px; --gcols: 40px minmax(180px, 3fr) 70px 64px 76px 100px 80px; }
+.glist.as-list .glist-head { display: grid; grid-template-columns: var(--gcols); gap: 12px; position: sticky; top: 0; z-index: 3; background: var(--bg);
+  padding: 8px 8px 6px; margin: 0 -8px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.glist.as-list .glist-head .can { cursor: pointer; }
+.glist.as-list .glist-head .can:hover, .glist.as-list .glist-head .on { color: var(--text); }
+.glist.as-list .glist-head [data-gsort="albums"], .glist.as-list .glist-head [data-gsort="tracks"], .glist.as-list .glist-head [data-gsort="time"], .glist.as-list .glist-head [data-gsort="size"] { text-align: right; }
+.glist.as-list .gitem { display: grid; grid-template-columns: var(--gcols); gap: 12px; width: calc(100% + 16px); margin: 0 -8px; padding: 3px 8px; border-radius: 6px; }
+.glist.as-list .gitem .gthumb { width: 40px; height: 40px; }
+.glist.as-list .gitem .gtext small { display: none; }
+.glist.as-list .gitem .gm { display: contents; font-size: 13px; color: var(--muted); }
+.glist.as-list .gitem .gm > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.glist.as-list .gitem .gm .num { text-align: right; font-variant-numeric: tabular-nums; }
+.glist.as-list .gsep { margin: 4px -20px 0; top: 31px; }
+.g-toggle + .glist.as-list .glist-head { top: 46px; }
+.g-toggle + .glist.as-list .gsep { top: 77px; }
