@@ -157,11 +157,40 @@ def t_propose_tag_changes(a):
     return call('/api/ai/proposals', {'note': a.get('note') or '', 'changes': changes}, timeout=120)
 
 
+def t_list_artist_aliases(a):
+    """登録済みの名義と、まだどこにも入っていない名前（曲の多い順）"""
+    s = call('/api/settings')
+    groups = s.get('artist_aliases') or []
+    ignored = {norm(x) for x in (s.get('alias_marks') or {}).get('ignored') or []}
+    q = norm(a.get('query'))
+    limit = max(1, min(int(a.get('limit') or 200), 2000))
+    hit = lambda names: not q or any(q in norm(n) for n in names)
+    inside = {norm(n) for g in groups for n in [g.get('name'), *g.get('display', []), *g.get('aliases', []), *g.get('units', [])] if n}
+    counts = {}
+    for t in all_tracks():
+        for n in {t.get(k) for k in ('artist', 'albumartist', 'composer', 'lyricist') if t.get(k)}:
+            counts[n] = counts.get(n, 0) + 1
+    loose = sorted(((n, c) for n, c in counts.items() if norm(n) not in inside and norm(n) not in ignored and hit([n])),
+                   key=lambda x: (-x[1], x[0]))
+    out = {'groups': [g for g in groups if hit([g.get('name'), *g.get('display', []), *g.get('aliases', []), *g.get('units', [])])][:limit],
+           'groups_total': len(groups)}
+    if a.get('include_unregistered', True):
+        out['unregistered'] = [{'name': n, 'songs': c} for n, c in loose[:limit]]
+        out['unregistered_total'] = len(loose)
+    return out
+
+
+def t_propose_artist_aliases(a):
+    return call('/api/ai/alias-proposals', {'note': a.get('note') or '', 'groups': a.get('groups') or []}, timeout=60)
+
+
 def t_proposal_status(a):
     pid = int(a.get('id') or 0)
     for p in call('/api/ai/proposals')['proposals']:
         if p['id'] == pid:
-            return {'id': pid, 'status': p['status'], 'tracks': len(p['changes']), 'applied_ids': p.get('applied_ids', [])}
+            kind = p.get('kind') or 'tags'
+            return {'id': pid, 'kind': kind, 'status': p['status'], ('groups' if kind == 'aliases' else 'tracks'): len(p['changes']),
+                    'applied_ids': p.get('applied_ids', [])}
     raise AppError('その番号の変更案はありません')
 
 
@@ -223,7 +252,22 @@ TOOLS = {
         'changes': {'type': 'array', 'description': '[{id, fields: {項目: 新しい値}}]', 'items': {'type': 'object', 'properties': {
             'id': {'type': 'integer'}, 'fields': {'type': 'object', 'additionalProperties': {'type': 'string'}}}, 'required': ['id', 'fields']}},
         'note': {'type': 'string', 'description': 'ユーザーに見せる説明（何を・なぜ）'}}, ['changes']),
-    'proposal_status': (t_proposal_status, '届けた変更案が承認されたか（pending・applied・partial・rejected）。', {
+    'list_artist_aliases': (t_list_artist_aliases, 'アーティスト名義（同じ人の別名義のまとまり）の登録と、まだどこにも入っていない名前（ライブラリの曲の多い順。'
+                            'ユーザーが「登録しない」にした名前は除く）。名義の案を作る前に、今の登録をここで確かめる。', {
+        'query': {'type': 'string', 'description': '名前で絞り込む（部分一致）'},
+        'include_unregistered': {'type': 'boolean', 'description': 'まだ入っていない名前も返す（既定 true）'},
+        'limit': {'type': 'integer', 'description': 'それぞれの最大件数（既定 200、最大 2000）'}}, []),
+    'propose_artist_aliases': (t_propose_artist_aliases,
+                               'アーティスト名義の案をアプリへ届ける。すぐには登録されず、ユーザーが画面で承認したものだけ今の登録に混ぜる（同じ名前があるまとまりには足す）。'
+                               '1 つのまとまり＝1 人（または 1 組）。display：一覧に出す名前（ふつう 1 つ）、name：本名など、aliases：その人ひとりの別名義・表記ゆれ、'
+                               'units：その人が加わっているユニット・合作の名前。'
+                               'aliases にほかの人（共演者・ボーカル・相方）の名前を入れないこと。「A feat. B」「A & B」のようにその人の名前が書いてあるものは units にも入れない'
+                               '（検索で見つかるため）。大文字・小文字だけの違いは入れなくてよい。確かに知っていることだけを書き、note に根拠を短く書く。', {
+        'groups': {'type': 'array', 'description': '[{display, name, aliases, units}]', 'items': {'type': 'object', 'properties': {
+            'display': {'type': 'array', 'items': {'type': 'string'}}, 'name': {'type': 'string'},
+            'aliases': {'type': 'array', 'items': {'type': 'string'}}, 'units': {'type': 'array', 'items': {'type': 'string'}}}}},
+        'note': {'type': 'string', 'description': 'ユーザーに見せる説明（何を・なぜ）'}}, ['groups']),
+    'proposal_status': (t_proposal_status, '届けた変更案（タグ・名義）が承認されたか（pending・applied・partial・rejected）。', {
         'id': {'type': 'integer'}}, ['id']),
     'player': (t_player, '再生の操作（play・pause・toggle・next・prev・stop）。', {
         'action': {'type': 'string', 'enum': ['play', 'pause', 'toggle', 'next', 'prev', 'stop']}}, ['action']),

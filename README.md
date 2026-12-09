@@ -115,7 +115,9 @@ Windows の PC の中だけで動く音楽プレイヤー。タグ編集・タ�
 | get_tracks | タグを全部読む |
 | list_albums・list_playlists・now_playing | アルバム・プレイリスト・再生中の曲 |
 | propose_tag_changes | タグの変更案を出す（承認するまで保存されない） |
-| proposal_status | 変更案が承認されたか |
+| list_artist_aliases | アーティスト名義の登録と、まだどこにも入っていない名前（曲の多い順） |
+| propose_artist_aliases | 名義の案を出す（承認するまで登録されない。承認したものは今の登録に足す） |
+| proposal_status | 変更案（タグ・名義）が承認されたか |
 | player・play_tracks | 再生の操作・曲を再生／キューへ |
 | create_playlist | プレイリストを作る |
 

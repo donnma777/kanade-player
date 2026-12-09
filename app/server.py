@@ -306,6 +306,38 @@ def ai_propose(body):
             'message': 'アプリに変更案として届けました。ユーザーが画面で承認するまで、ファイルは書き換わりません。'}
 
 
+def ai_propose_aliases(body):
+    """AI からの名義の案。すぐには登録せず、画面でユーザーが承認したものだけ登録する（今の登録に混ぜる）"""
+    note = str(body.get('note') or '').strip()[:1000]
+    raw = body.get('groups')
+    if not isinstance(raw, list) or not raw:
+        raise ApiError(400, 'groups（[{display, name, aliases, units}]）を入れてください')
+    if len(raw) > 2000:
+        raise ApiError(400, '一度に出せる名義の案は 2000 件までです')
+    incoming = alias_groups(raw)
+    existing = alias_groups(lib.get_setting('artist_aliases', []))
+    ident = lambda g: {x.casefold() for x in [g['name'], *g['display'], *g['aliases']] if x}
+    out, skipped = [], len(raw) - len(incoming)
+    for g in incoming:
+        hit = next((e for e in existing if ident(e) & ident(g)), None)
+        if hit:
+            known = ident(hit) | {u.casefold() for u in hit['units']}
+            if not [x for x in [g['name'], *g['display'], *g['aliases'], *g['units']] if x and x.casefold() not in known]:
+                skipped += 1   # 今の登録と同じ
+                continue
+        out.append({'id': len(out) + 1, 'group': g, 'current': hit})
+    if not out:
+        return {'id': None, 'count': 0, 'skipped': skipped, 'message': '今の登録と同じか、名前が 1 つだけなので、名義の案はありません'}
+    with AI_LOCK:
+        items = ai_load()
+        pid = (max([p['id'] for p in items] or [0]) + 1)
+        items.append({'id': pid, 'at': time.time(), 'note': note, 'status': 'pending', 'kind': 'aliases', 'changes': out})
+        ai_save(items)
+    EVENTS.publish('proposal', {'id': pid, 'count': len(out)}, to='main')
+    return {'id': pid, 'count': len(out), 'skipped': skipped,
+            'message': 'アプリに名義の案として届けました。ユーザーが画面で承認するまで、登録は変わりません。'}
+
+
 def ai_resolve(pid, body):
     status = body.get('status')
     if status not in ('applied', 'rejected', 'partial'):
@@ -2034,6 +2066,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(mcp_setup.status())
         if path == '/api/ai/proposals':
             return self._json(ai_propose(body))
+        if path == '/api/ai/alias-proposals':
+            return self._json(ai_propose_aliases(body))
         m = re.fullmatch(r'/api/ai/proposals/(\d+)/resolve', path)
         if m:
             return self._json(ai_resolve(int(m.group(1)), body))

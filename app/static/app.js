@@ -3137,6 +3137,7 @@ ${local ? '- 認証: なし（この URL は同じ PC の中からしかつな�
 
 ■ 使うときの決まり
 - タグは直接書き換えられません。propose_tag_changes で「変更案」を出すと、私がアプリの画面で見て承認したものだけ保存されます。変える前に get_tracks で今の値を確かめ、自信のない値は入れないでください。
+- アーティスト名義（同じ人の別名義）は、list_artist_aliases で今の登録とまだ入っていない名前を見て、propose_artist_aliases で案を出せます。これも私が承認したものだけ登録されます。
 - ファイルの削除・移動・整理はできませんし、しないでください。
 - 再生（player・play_tracks）は、私が頼んだときだけ使ってください。${local ? '' : '\n- トークンは、ほかの場所に書き写したり、人に見せたりしないでください。'}`;
 }
@@ -3245,7 +3246,7 @@ function aiPendingCount() { return sum((S.aiProps || []).filter(p => p.status ==
 // 整理の「AI の変更案」：ダイアログと同じ一覧をここにも出す
 function orgAi(body) {
   S.mode = 'org';
-  body.innerHTML = `<div class="org-pad"><p class="org-lead">AI（Claude など）が MCP から送ってきたタグの変更案です。チェックした曲だけ、ファイルのタグに保存します。AI につなぐのは設定の「AI 連携」から。</p>
+  body.innerHTML = `<div class="org-pad"><p class="org-lead">AI（Claude など）が MCP から送ってきたタグの変更案と名義の案です。チェックしたものだけ、タグはファイルに保存し、名義は今の登録に足します（緑の名前が新しく入るもの）。AI につなぐのは設定の「AI 連携」から。</p>
     <div class="org-actions"><label class="check"><input type="checkbox" id="orgAiDone" ${S.aiShowDone ? 'checked' : ''}> 済んだものも見る</label></div>
     <div id="orgAiList" class="ai-list"></div></div>`;
   $('#orgAiDone').onchange = e => { S.aiShowDone = e.target.checked; $('#aiShowDone').checked = S.aiShowDone; renderAiList(); };
@@ -3258,16 +3259,26 @@ function renderAiList() {
   const list = S.aiProps.filter(p => showDone || p.status === 'pending');
   const short = v => (v.length > 120 ? v.slice(0, 120) + '…' : v);
   const ST = { pending: '確認待ち', applied: '保存済み', partial: '一部を保存', rejected: '却下' };
+  const chips = (arr, cls) => (arr || []).map(n => `<span class="${cls}">${esc(n)}</span>`).join(' ');
+  const aliasRow = (p, c) => { const g = c.group, cur = c.current;
+    const isNew = n => !cur || ![cur.name, ...cur.display, ...cur.aliases, ...cur.units].some(x => x && x.toLowerCase() === n.toLowerCase());
+    const mark = (arr, cls) => (arr || []).map(n => `<span class="${cls}${isNew(n) ? ' add' : ''}">${esc(n)}</span>`).join(' ');
+    return `<tr class="${p.applied_ids?.includes(c.id) ? 'done' : ''}">
+      <td class="ck">${p.status === 'pending' ? `<input type="checkbox" data-id="${c.id}" checked>` : ''}</td>
+      <td class="tt"><b>${esc(g.display[0] || g.name || g.aliases[0] || '')}</b><br><span class="muted">${cur ? `今のまとまり「${esc(cur.display[0] || cur.name || cur.aliases[0])}」に足す` : '新しく登録'}</span></td>
+      <td>${g.display.length ? `<div class="ai-d"><span class="k">代表名</span>${mark(g.display, 'disp')}</div>` : ''}${g.name ? `<div class="ai-d"><span class="k">名前</span>${mark([g.name], 'al')}</div>` : ''}
+        ${g.aliases.length ? `<div class="ai-d"><span class="k">名義</span>${mark(g.aliases, 'al')}</div>` : ''}${g.units.length ? `<div class="ai-d"><span class="k">参加</span>${mark(g.units, 'al unit')}</div>` : ''}
+        ${cur ? `<div class="ai-d muted small">今：${chips([...cur.display, cur.name, ...cur.aliases].filter(Boolean), 'al')}</div>` : ''}</td></tr>`; };
   const html = list.length ? list.map(p => `<div class="ai-prop" data-p="${p.id}">
-    <div class="ai-head"><b>#${p.id}</b><span class="muted">${fmtDate(p.at, true)} · ${p.changes.length}曲 · ${ST[p.status] || p.status}</span>
+    <div class="ai-head"><b>#${p.id}</b><span class="muted">${fmtDate(p.at, true)} · ${p.kind === 'aliases' ? `名義 ${p.changes.length}件` : `${p.changes.length}曲`} · ${ST[p.status] || p.status}</span>
       ${p.status === 'pending' ? `<span style="flex:1"></span><label class="check"><input type="checkbox" data-all checked> 全部</label>` : ''}</div>
     ${p.note ? `<div class="ai-note">${esc(p.note)}</div>` : ''}
-    <table class="ai-tbl">${p.changes.map(c => `<tr class="${p.applied_ids?.includes(c.id) ? 'done' : ''}">
+    <table class="ai-tbl">${p.kind === 'aliases' ? p.changes.map(c => aliasRow(p, c)).join('') : p.changes.map(c => `<tr class="${p.applied_ids?.includes(c.id) ? 'done' : ''}">
       <td class="ck">${p.status === 'pending' ? `<input type="checkbox" data-id="${c.id}" checked>` : ''}</td>
       <td class="tt"><b>${esc(c.title || '')}</b><br><span class="muted">${esc([c.artist, c.album].filter(Boolean).join(' — '))}</span></td>
       <td>${Object.entries(c.diff).map(([k, d]) => `<div class="ai-d"><span class="k">${esc(AI_FIELD_LABEL[k] || k)}</span>
         ${d.from ? `<span class="from">${esc(short(d.from))}</span>` : '<i>（空）</i>'} → ${d.to ? `<span class="to">${esc(short(d.to))}</span>` : '<i>（消す）</i>'}</div>`).join('')}</td></tr>`).join('')}</table>
-    ${p.status === 'pending' ? `<div class="row end"><button class="ghost" data-act="reject">却下</button><button class="primary" data-act="apply">チェックした曲を保存</button></div>` : ''}
+    ${p.status === 'pending' ? `<div class="row end"><button class="ghost" data-act="reject">却下</button><button class="primary" data-act="apply">${p.kind === 'aliases' ? 'チェックした名義を登録' : 'チェックした曲を保存'}</button></div>` : ''}
   </div>`).join('') : `<div class="empty-msg">${showDone ? 'まだ変更案はありません。' : '確認待ちの変更案はありません。'}</div>`;
   for (const el of [$('#aiList'), $('#orgAiList')]) if (el) el.innerHTML = html;   // ダイアログと整理の両方へ
 }
@@ -3287,7 +3298,17 @@ const aiOnClick = async e => {
   const p = S.aiProps.find(x => x.id === pid);
   if (b.dataset.act === 'reject') {
     await api(`/api/ai/proposals/${pid}/resolve`, { status: 'rejected' });
-    toast('変更案を却下しました（ファイルはそのままです）');
+    toast(p?.kind === 'aliases' ? '名義の案を却下しました（登録はそのままです）' : '変更案を却下しました（ファイルはそのままです）');
+    return loadAiProposals();
+  }
+  if (p?.kind === 'aliases') {
+    const ids = [...box.querySelectorAll('[data-id]:checked')].map(c => +c.dataset.id);
+    if (!ids.length) { toast('登録する名義にチェックを入れてください', true); return; }
+    const sel = p.changes.filter(c => ids.includes(c.id));
+    if (await saveAliases(mergeAliasGroups(sel.map(c => c.group), false).groups)) {
+      await api(`/api/ai/proposals/${pid}/resolve`, { status: ids.length === p.changes.length ? 'applied' : 'partial', applied_ids: ids });
+      toast(`${ids.length}件の名義を登録しました`);
+    }
     return loadAiProposals();
   }
   const ids = [...box.querySelectorAll('[data-id]:checked')].map(c => +c.dataset.id).filter(id => S.byId.has(id));

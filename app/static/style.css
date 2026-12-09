@@ -1453,3 +1453,7 @@ label.btn-file:hover { background: var(--bg3); }
 .al-cand .main-col { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .al-loose-acts { align-items: center; gap: 8px; margin: 6px 0; }
 .al-cands h4.al-h { margin: 0; }
+/* AI の名義の案 */
+.ai-tbl span.disp, .ai-tbl span.al { display: inline-block; padding: 1px 8px; margin: 1px 4px 1px 0; border-radius: 10px; background: var(--bg3); }
+.ai-tbl span.disp { font-weight: 600; }
+.ai-tbl span.add { background: rgba(80, 200, 120, .22); color: var(--text); }
