@@ -1776,13 +1776,20 @@ function zoomHint(k) {
 
 // ---------- アーティスト・ジャンル・年・フォルダ ----------
 
+// アーティストのタブの上の切り替えに、それぞれを出すか（設定の「表示」→「アーティストのタブ」）
+function artistTabVis() {
+  const on = k => localStorage.getItem(k) !== '0';
+  return { album: on('mp.showAlbumArtist'), track: on('mp.showTrackArtist'), alias: on('mp.showAlias'), composer: on('mp.showComposer'), lyricist: on('mp.showLyricist') };
+}
+
 function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・onPick：プレイリストの中で使うとき
   S.mode = 'groups';
   // アーティスト：アルバムアーティストで分けるか、曲のアーティストで分けるか（上の切り替え。覚えておく）
   const artistTab = type === 'artist';
   // 作曲者・作詞者は設定で出さないこともできる（出さないものを選んでいたらアルバムアーティストに戻す）
-  const showC = localStorage.getItem('mp.showComposer') !== '0', showL = localStorage.getItem('mp.showLyricist') !== '0', showA = localStorage.getItem('mp.showAlias') !== '0';
-  if (artistTab) type = { track: 'tartist', alias: showA ? 'alias' : null, composer: showC ? 'composer' : null, lyricist: showL ? 'lyricist' : null }[localStorage.getItem('mp.artistBy')] || 'artist';
+  // アルバムアーティスト・曲のアーティストも出さないことができる（出さないものを選んでいたら、出ているうちの最初に戻す）
+  const ABV = artistTabVis(), showAA = ABV.album, showT = ABV.track, showC = ABV.composer, showL = ABV.lyricist, showA = ABV.alias;
+  if (artistTab) { const av = { album: showAA && 'artist', track: showT && 'tartist', alias: showA && 'alias', composer: showC && 'composer', lyricist: showL && 'lyricist' }; type = av[localStorage.getItem('mp.artistBy')] || Object.values(av).find(Boolean) || 'artist'; }
   $('#viewTitle').textContent = 'ミュージック';
   const m = new Map();
   for (const t of tracksIn || S.tracks) {
@@ -1819,7 +1826,7 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
     S.groupRoot = parts.length ? parts[0].slice(0, n).join('\\') : '';
   }
   c.oncontextmenu =e => { if (!e.target.closest('.gitem')) { e.preventDefault(); albSortMenu(e.clientX, e.clientY); } };
-  const toggle = artistTab ? `<div class="g-toggle"><div class="seg"><button data-ab="album" class="${type === 'artist' ? 'on' : ''}" title="アルバムのアーティストで分ける（コンピレーションは「Various Artists」などにまとまる）">アルバムアーティスト</button><button data-ab="track" class="${type === 'tartist' ? 'on' : ''}" title="曲ごとのアーティストで分ける（コンピレーション・ゲストの曲もそのアーティストに入る）">曲のアーティスト</button>${showA ? `<button data-ab="alias" class="${type === 'alias' ? 'on' : ''}" title="登録したアーティスト名義でまとめる（整理の「アーティスト名義」で登録）">名義ごと</button>` : ''}${showC ? `<button data-ab="composer" class="${type === 'composer' ? 'on' : ''}" title="作曲者のタグで分ける">作曲者</button>` : ''}${showL ? `<button data-ab="lyricist" class="${type === 'lyricist' ? 'on' : ''}" title="作詞者のタグで分ける">作詞者</button>` : ''}</div><span class="muted">${list.length}人</span></div>` : '';
+  const toggle = artistTab ? `<div class="g-toggle"><div class="seg">${showAA ? `<button data-ab="album" class="${type === 'artist' ? 'on' : ''}" title="アルバムのアーティストで分ける（コンピレーションは「Various Artists」などにまとまる）">アルバムアーティスト</button>` : ''}${showT ? `<button data-ab="track" class="${type === 'tartist' ? 'on' : ''}" title="曲ごとのアーティストで分ける（コンピレーション・ゲストの曲もそのアーティストに入る）">曲のアーティスト</button>` : ''}${showA ? `<button data-ab="alias" class="${type === 'alias' ? 'on' : ''}" title="登録したアーティスト名義でまとめる（整理の「アーティスト名義」で登録）">名義ごと</button>` : ''}${showC ? `<button data-ab="composer" class="${type === 'composer' ? 'on' : ''}" title="作曲者のタグで分ける">作曲者</button>` : ''}${showL ? `<button data-ab="lyricist" class="${type === 'lyricist' ? 'on' : ''}" title="作詞者のタグで分ける">作詞者</button>` : ''}</div><span class="muted">${list.length}人</span></div>` : '';
   const bindToggle = () => {
     const tg = $('.g-toggle', c);
     if (tg) tg.onclick = e => {
@@ -6503,7 +6510,7 @@ function showSettingsTab(tab) {
   if (tab === 'ops' || tab === 'view') { $('#mouseSide').value = PB.mouseSide || 'nav'; $('#tagQuickEditLock').checked = !!PB.tagQuickEditLock; }
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
   if (tab === 'ops' || tab === 'view') { renderAutoStart(); renderNavOpts(); renderPort(); }
-  if (tab === 'ops' || tab === 'view') { $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
+  if (tab === 'ops' || tab === 'view') { $('#showAlbumArtist').checked = localStorage.getItem('mp.showAlbumArtist') !== '0'; $('#showTrackArtist').checked = localStorage.getItem('mp.showTrackArtist') !== '0'; $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
 }
@@ -9463,9 +9470,19 @@ $('#autoStart').onchange = async e => {
 $('#autoStartMin').onchange = async e => {
   try { renderAutoStart(await api('/api/autostart', { minimized: e.target.checked })); } catch (er) { toast(er.message, true); }
 };
-$('#showAlias').onchange = e => { localStorage.setItem('mp.showAlias', e.target.checked ? '1' : '0'); if (S.view === 'artists') render(); };
-$('#showComposer').onchange = e => { localStorage.setItem('mp.showComposer', e.target.checked ? '1' : '0'); if (S.view === 'artists') render(); };
-$('#showLyricist').onchange = e => { localStorage.setItem('mp.showLyricist', e.target.checked ? '1' : '0'); if (S.view === 'artists') render(); };
+// アーティストのタブの上の切り替えに出すもの（全部は外せない。1つは残す）
+for (const [id, key] of [['showAlbumArtist', 'mp.showAlbumArtist'], ['showTrackArtist', 'mp.showTrackArtist'], ['showAlias', 'mp.showAlias'], ['showComposer', 'mp.showComposer'], ['showLyricist', 'mp.showLyricist']]) {
+  $('#' + id).onchange = e => {
+    const prev = localStorage.getItem(key);
+    localStorage.setItem(key, e.target.checked ? '1' : '0');
+    if (!Object.values(artistTabVis()).some(Boolean)) {
+      if (prev === null) localStorage.removeItem(key); else localStorage.setItem(key, prev);
+      e.target.checked = true; toast('どれか1つは出しておいてください');
+      return;
+    }
+    if (S.view === 'artists') render();
+  };
+}
 $('#showBack').onchange = e => { localStorage.setItem('mp.showBack', e.target.checked ? '1' : '0'); updateChrome(); };
 $('#btnOpenBrowser').onclick = () => api('/api/open-browser', {}).catch(e => toast(e.message, true));
 // 「ブラウザで開く」のリンク：アプリの中ではいつものブラウザで開く（ブラウザで見ているときは、そのまま新しいタブ）
