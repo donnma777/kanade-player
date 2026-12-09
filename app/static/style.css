@@ -1441,3 +1441,7 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 
 /* ファイル名の整理：曲／ミュージックビデオの切り替え */
 .org-pad .rn-kind { margin-bottom: 10px; }
+
+/* ファイルを選ぶボタン（label の中に隠した input） */
+label.btn-file { display: inline-flex; align-items: center; cursor: pointer; padding: 5px 12px; border-radius: 6px; border: 1px solid transparent; }
+label.btn-file:hover { background: var(--bg3); }

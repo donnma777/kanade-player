@@ -6727,6 +6727,19 @@ function parseAliasBulk(text) {
   }
   return out;
 }
+// CSV・Excel の表（1 行目が見出し）→ まとまり。見出しは書き出しと同じ（代表名・名前（本名など）・名義・参加…）
+function aliasGroupsFromRows(records) {
+  if (records.length < 2) throw new Error('名義の行がありません');
+  const headers = records[0].map(normKey);
+  const col = aliases => headers.findIndex(h => aliases.some(a => h === normKey(a)));
+  const c = { display: col(['代表名', 'display']), name: col(['名前（本名など）', '名前', '本名', 'name']),
+    aliases: col(['名義', '別名義', 'aliases']), units: col(['参加しているユニット・合作', '参加（ユニット・合作）', '参加', 'ユニット', 'units']) };
+  if (c.name < 0 && c.display < 0) throw new Error('「代表名」か「名前（本名など）」の列が見つかりません（Kanade で書き出した表を直して使ってください）');
+  const list = v => String(v ?? '').split(/\s*[,、，/／]\s*/).map(x => x.trim()).filter(Boolean);
+  return records.slice(1).map(r => ({ display: c.display >= 0 ? list(r[c.display]) : [], name: c.name >= 0 ? String(r[c.name] ?? '').trim() : '',
+    aliases: c.aliases >= 0 ? list(r[c.aliases]) : [], units: c.units >= 0 ? list(r[c.units]) : [] }))
+    .filter(g => g.display.length || g.name || g.aliases.length);
+}
 // 入ってきたまとまりを、今の登録に足す（同じ名前があるまとまりには混ぜる）。replace なら置き換える
 function mergeAliasGroups(incoming, replace) {
   let groups = replace ? [] : S.aliasGroups.map(g => ({ display: [...g.display], name: g.name, aliases: [...g.aliases], units: [...g.units] }));
@@ -6826,7 +6839,7 @@ function orgAliases(body) {
     <p class="org-lead">同じ人の名義をまとめます。どの名義で検索しても全部の名義の曲が出て、アーティストの一覧では代表名にまとまります。<br>
       参加（ユニット・合作）は片方向です。その人の名前で探すとユニットの曲も出ますが、ユニット名で探しても、その人のほかの曲は出ません。タグは書き換えません。<br>
       アーティストの画面の「名義を登録」からも足せます。</p>
-    <div class="org-actions"><button class="primary" id="alNew">名義を登録</button><button id="alBulkBtn">まとめて登録（JSON・表）</button><button id="alAi">AI に頼む（お願い文をコピー）</button>
+    <div class="org-actions"><button class="primary" id="alNew">名義を登録</button><button id="alBulkBtn">まとめて登録（JSON・表・CSV・Excel）</button><button id="alAi">AI に頼む（お願い文をコピー）</button>
       <span class="sp"></span><input id="alQ" placeholder="名前で絞り込む" value="${esc(ORG.aliasQ || '')}"></div>
     <div class="seg al-view">${tab('groups', '登録済み', S.aliasGroups.length)}${tab('loose', '未分類', loose.length)}${tab('all', 'すべて', null)}</div>
     <div id="alBulk" class="al-bulk" ${ORG.aliasBulk ? '' : 'hidden'}>
@@ -6834,6 +6847,7 @@ function orgAliases(body) {
         AI に頼むときは「AI に頼む」でお願い文をコピーして AI に送り、返ってきた JSON をここに貼ってください。</p>
       <textarea id="alText" rows="8" spellcheck="false" placeholder='[{"display": ["donnma"], "name": "どんま", "aliases": ["DONNMA*"], "units": ["どんまーず"]}]'></textarea>
       <div class="row"><label class="check"><input type="checkbox" id="alReplace"> 今の登録を全部置き換える</label><span class="sp"></span>
+        <button id="alExportCsv" class="ghost" title="Excel・スプレッドシートで直して、「CSV・Excel を読む」で戻せます">CSV で書き出す</button><label class="ghost btn-file">CSV・Excel を読む<input type="file" id="alFile" accept=".csv,.xlsx,text/csv" hidden></label>
         <button id="alExport" class="ghost">今の登録を JSON で書き出す</button><button id="alCheck">確かめる</button><button class="primary" id="alApply" disabled>登録する</button></div>
       <div id="alPreview" class="muted"></div>
     </div>
@@ -6875,6 +6889,24 @@ function orgAliases(body) {
     ORG.aliasBulk = true; $('#alBulk').hidden = false;
   };
   $('#alExport').onclick = () => { $('#alText').value = JSON.stringify(S.aliasGroups, null, 2); $('#alReplace').checked = true; };
+  $('#alExportCsv').onclick = () => {
+    const rows = aliasRows();
+    downloadCsv('Kanade-アーティスト名義.csv', toCsv(rows))
+      .then(saved => { if (saved) toast((rows.length - 1) + '件の名義を書き出しました'); })
+      .catch(e => toast(e.message, true));
+  };
+  // CSV・Excel を読む：JSON にして下の欄に入れ、確かめる（Excel は「アーティスト名義」のシート）
+  $('#alFile').onchange = async e => {
+    const file = e.target.files?.[0]; e.target.value = '';
+    if (!file) return;
+    try {
+      if (file.size > 25 * 1024 * 1024) throw new Error('ファイルは 25 MB 以下のものを選んでください');
+      const groups = aliasGroupsFromRows(await readTableFile(file, ['アーティスト名義']));
+      $('#alText').value = JSON.stringify(groups, null, 2);
+      check();
+      if (pending && !$('#alReplace').checked) $('#alPreview').textContent += '（表で消した名義も消すなら「今の登録を全部置き換える」にチェック）';
+    } catch (err) { $('#alPreview').textContent = err.message; }
+  };
   let pending = null;
   const check = () => {
     pending = null; $('#alApply').disabled = true;
