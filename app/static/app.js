@@ -6500,10 +6500,10 @@ function showSettingsTab(tab) {
   if (tab === 'lib') renderDiscogs();
   if (tab === 'lib') renderAcoustid();
   if (tab === 'play') renderPlaybackSettings();
-  if (tab === 'ops') { $('#mouseSide').value = PB.mouseSide || 'nav'; $('#tagQuickEditLock').checked = !!PB.tagQuickEditLock; }
+  if (tab === 'ops' || tab === 'view') { $('#mouseSide').value = PB.mouseSide || 'nav'; $('#tagQuickEditLock').checked = !!PB.tagQuickEditLock; }
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
-  if (tab === 'ops') { renderAutoStart(); renderNavOpts(); renderPort(); }
-  if (tab === 'ops') { $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
+  if (tab === 'ops' || tab === 'view') { renderAutoStart(); renderNavOpts(); renderPort(); }
+  if (tab === 'ops' || tab === 'view') { $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
 }

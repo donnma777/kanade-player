@@ -227,7 +227,7 @@
 <dialog id="settings">
   <div class="set-head">
     <h2>設定</h2>
-    <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="tools">便利機能</button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="ops">操作</button><button data-st="ai">AI 連携<span class="cnt" id="aiTabCnt"></span></button><button data-st="about">このアプリについて</button></div>
+    <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="tools">便利機能</button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="view">表示</button><button data-st="ops">操作</button><button data-st="ai">AI 連携<span class="cnt" id="aiTabCnt"></span></button><button data-st="about">このアプリについて</button></div>
     <a class="set-browser" href="/" target="_blank" data-open-browser title="いつものブラウザ（Chrome・Edge など）で同じ画面を開く">ブラウザで開く ↗</a>
     <button class="ghost set-close" data-close title="閉じる（Esc）">✕ 閉じる</button>
   </div>
@@ -388,14 +388,10 @@
     <p class="muted">Python、pywebview（Microsoft Edge WebView2）、mutagen、Pillow、NumPy、soundfile（libsndfile）、pyatv、zeroconf ほか。それぞれのライセンスに従って使っています。</p>
   </section>
 
-  <section data-sec="ops" hidden>
+  <section data-sec="view" hidden>
     <h3>画面の色</h3>
     <div class="row" style="margin-top:0"><select id="themeSel"><option value="dark">ダーク</option><option value="light">ライト</option><option value="system">Windows の設定に合わせる</option></select></div>
     <p class="muted">大きいジャケットの画面・動画・ミニプレイヤーは、見やすさのためいつも暗い色です。</p>
-
-    <h3>タグ編集</h3>
-    <label class="check"><input type="checkbox" id="tagQuickEditLock"> ★とラベルの直接編集をロックする</label>
-    <p class="muted">オフならタグ画面で★とラベルをすぐ変更できます。オンにすると「編集する」を押すまで変更できません。</p>
 
     <h3>左のメニュー</h3>
     <label class="check"><input type="checkbox" id="musicNavGrouped"> ミュージックの項目を「ミュージック」の中にまとめる</label>
@@ -404,6 +400,21 @@
     <div class="nav-opts" id="navOpts"></div>
     <div id="plHiddenBox"></div>
 
+    <h3>アーティストのタブ</h3>
+    <p class="muted">上の切り替えに出すもの（アルバムアーティストと曲のアーティストはいつも出ます）。</p>
+    <label class="check"><input type="checkbox" id="showAlias"> 名義ごと（登録したアーティスト名義でまとめる）</label>
+    <label class="check"><input type="checkbox" id="showComposer"> 作曲者</label>
+    <label class="check"><input type="checkbox" id="showLyricist"> 作詞者</label>
+
+    <h3>上の「←」（戻る）ボタン</h3>
+    <label class="check"><input type="checkbox" id="showBack"> 出す（出さなくても、マウスの横のボタン・Alt+←・Backspace で戻れます）</label>
+  </section>
+
+  <section data-sec="ops" hidden>
+    <h3>タグ編集</h3>
+    <label class="check"><input type="checkbox" id="tagQuickEditLock"> ★とラベルの直接編集をロックする</label>
+    <p class="muted">オフならタグ画面で★とラベルをすぐ変更できます。オンにすると「編集する」を押すまで変更できません。</p>
+
     <h3>起動</h3>
     <label class="check"><input type="checkbox" id="autoStart"> Windows にサインインしたら Kanade を開く</label>
     <label class="check" style="margin-left:24px"><input type="checkbox" id="autoStartMin"> そのときは最小化して開く（タスクバーに置いておく）</label>
@@ -411,18 +422,9 @@
     <p class="muted" style="font-size:11px">ほかのソフトが 8765 を使っているときに変えます。次に Kanade を開いたときから使います。画面の設定（色・タブなど）は引き継ぎます。</p>
     <p class="muted" id="autoStartNote" style="font-size:11px">Windows の「設定 → アプリ → スタートアップ」にも「Kanade」と出ます。そちらで止めてもかまいません。</p>
 
-    <h3>アーティストのタブ</h3>
-    <p class="muted">上の切り替えに出すもの（アルバムアーティストと曲のアーティストはいつも出ます）。</p>
-    <label class="check"><input type="checkbox" id="showAlias"> 名義ごと（登録したアーティスト名義でまとめる）</label>
-    <label class="check"><input type="checkbox" id="showComposer"> 作曲者</label>
-    <label class="check"><input type="checkbox" id="showLyricist"> 作詞者</label>
-
     <h3>ブラウザで開く</h3>
     <p class="muted">同じ画面を、いつものブラウザ（Chrome・Edge など）でも開けます。このアプリを開いているあいだ、この PC の中からだけ使えます。</p>
     <div class="row" style="margin-top:0"><a id="appUrl" href="/" target="_blank" data-open-browser></a><button id="btnOpenBrowser">ブラウザで開く ↗</button><button id="btnCopyUrl" class="ghost">URL をコピー</button></div>
-
-    <h3>上の「←」（戻る）ボタン</h3>
-    <label class="check"><input type="checkbox" id="showBack"> 出す（出さなくても、マウスの横のボタン・Alt+←・Backspace で戻れます）</label>
 
     <h3>マウスの横のボタン（戻る・進む）</h3>
     <div class="row" style="margin-top:0"><select id="mouseSide">
