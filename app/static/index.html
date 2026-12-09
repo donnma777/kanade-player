@@ -338,9 +338,28 @@
 
   <section data-sec="ai" hidden>
     <h3>AI から操作する（MCP）</h3>
-    <p class="muted">Claude などの AI から、曲を探す・タグを読む・タグの変更案を出す・再生・プレイリストを作る、ができるようになります。
-      タグは AI が直接書き換えません。AI が出した<b>変更案</b>を、下のボタンで差分を見て、承認したものだけ保存します。ファイルの削除・移動・整理は AI にはさせません。</p>
+    <p class="muted">Claude などの AI から、曲を探す・タグを読む・タグや名義の変更案を出す・再生・プレイリストを作る、ができるようになります。
+      タグと名義は AI が直接書き換えません。AI が出した<b>変更案</b>を、下のボタンで差分を見て、承認したものだけ保存します。ファイルの削除・移動・整理は AI にはさせません。</p>
     <div class="row" style="margin:6px 0 0"><button id="btnAiOpen">AI からの変更案を見る<span class="badge" id="aiCount2"></span></button></div>
+    <details class="mcp-can">
+      <summary>AI からできること（頼み方の例つき）</summary>
+      <table>
+        <thead><tr><th>できること</th><th>頼み方の例</th><th>道具</th></tr></thead>
+        <tbody>
+          <tr><td>曲を探す（言葉・アーティスト・年・空の項目など）</td><td>「作曲者が入っていない曲を探して」</td><td><code>search_tracks</code></td></tr>
+          <tr><td>曲のタグを全部読む（読みがな・歌詞も）</td><td>「この曲のタグを見せて」</td><td><code>get_tracks</code></td></tr>
+          <tr><td>アルバム・プレイリストの一覧</td><td>「2010 年代のアルバムを一覧にして」</td><td><code>list_albums</code> <code>list_playlists</code></td></tr>
+          <tr><td>今かかっている曲</td><td>「今の曲は何？」</td><td><code>now_playing</code></td></tr>
+          <tr><td><b>タグの変更案</b>を出す（承認したものだけ保存）</td><td>「このアルバムの読みがなを入れて」「ジャンルの表記をそろえて」</td><td><code>propose_tag_changes</code></td></tr>
+          <tr><td>アーティスト名義を見る（登録済み・まだ入っていない名前）</td><td>「名義がまだの人を多い順に見せて」</td><td><code>list_artist_aliases</code></td></tr>
+          <tr><td><b>名義の案</b>を出す（承認したものだけ登録）</td><td>「未分類の名前の別名義を調べて登録の案を出して」</td><td><code>propose_artist_aliases</code></td></tr>
+          <tr><td>出した案が承認されたか</td><td>（AI が自分で確かめます）</td><td><code>proposal_status</code></td></tr>
+          <tr><td>再生の操作・曲をかける・キューに足す</td><td>「次の曲」「このアルバムをかけて」</td><td><code>player</code> <code>play_tracks</code></td></tr>
+          <tr><td>プレイリストを作る</td><td>「夜に合う曲で 1 時間のプレイリストを作って」</td><td><code>create_playlist</code></td></tr>
+        </tbody>
+      </table>
+      <p class="muted small">できないこと：タグ・名義を直接書き換える、ファイルの削除・移動・名前の付け直し、評価・ラベル・再生回数を変える、設定を変える。</p>
+    </details>
     <div id="mcpRows" class="mcp-rows"></div>
     <p class="muted" style="font-size:12px">登録したら、その AI を一度終了して開き直してください（Claude Desktop はタスクトレイのアイコンを右クリック →「終了」）。
       使うときはこのアプリを開いておいてください。</p>

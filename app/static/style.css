@@ -1457,3 +1457,12 @@ label.btn-file:hover { background: var(--bg3); }
 .ai-tbl span.disp, .ai-tbl span.al { display: inline-block; padding: 1px 8px; margin: 1px 4px 1px 0; border-radius: 10px; background: var(--bg3); }
 .ai-tbl span.disp { font-weight: 600; }
 .ai-tbl span.add { background: rgba(80, 200, 120, .22); color: var(--text); }
+
+/* AI 連携：できることの一覧 */
+.mcp-can { margin: 10px 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
+.mcp-can summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.mcp-can table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 13px; }
+.mcp-can th, .mcp-can td { text-align: left; padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+.mcp-can th { color: var(--muted); font-weight: normal; }
+.mcp-can td:nth-child(2) { color: var(--muted); }
+.mcp-can code { font-size: 11px; white-space: nowrap; }
