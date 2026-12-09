@@ -399,9 +399,9 @@ def pick_folder(win):
     return os.path.normpath(r[0] if isinstance(r, (list, tuple)) else r)
 
 
-def save_file(win, filename):
+def save_file(win, filename, types=('CSV Files (*.csv)',)):
     kind = getattr(webview, 'SAVE_DIALOG', None) or webview.FileDialog.SAVE
-    result = win.create_file_dialog(kind, save_filename=filename, file_types=('CSV Files (*.csv)',))
+    result = win.create_file_dialog(kind, save_filename=filename, file_types=types)
     if not result:
         return None
     return os.path.normpath(result[0] if isinstance(result, (list, tuple)) else result)
@@ -451,7 +451,7 @@ def main():
         background_color='#121318', text_select=False,
         minimized=startup and bool(server.lib.get_setting('autostart_minimized', False)))
     server.hooks['pick_folder'] = lambda: pick_folder(win)
-    server.hooks['save_file'] = lambda filename: save_file(win, filename)
+    server.hooks['save_file'] = lambda filename, types=('CSV Files (*.csv)',): save_file(win, filename, types)
     server.hooks['focus'] = lambda: focus(win)
     full = {'on': False}
 

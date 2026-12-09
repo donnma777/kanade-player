@@ -857,9 +857,9 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, status=200):
         self._send(status, json.dumps(obj, ensure_ascii=False).encode('utf-8'))
 
-    def _body(self):
+    def _body(self, limit=30):
         n = int(self.headers.get('Content-Length') or 0)
-        if n > 30 * 1024 * 1024:
+        if n > limit * 1024 * 1024:
             raise ApiError(413, '送る内容が大きすぎます')
         raw = self.rfile.read(n) if n else b''
         return json.loads(raw.decode('utf-8')) if raw else {}
@@ -1508,7 +1508,8 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/api/convert/pcm/(\d+)', path)
         if m:
             return self.receive_pcm(self._track(m.group(1)), convert=True)
-        body = self._body()
+        # Excel の書き出し・読み込みは大きくなる（3万曲で数十 MB）
+        body = self._body(120 if path in ('/api/save-xlsx', '/api/read-xlsx') else 30)
         if path == '/api/replaygain/settings':
             configured = str(body.get('path') or '').strip()[:1000]
             lib.set_setting('rsgain_path', configured)
@@ -1640,6 +1641,38 @@ class Handler(BaseHTTPRequestHandler):
             with open(target, 'w', encoding='utf-8', newline='') as f:
                 f.write(text)
             return self._json({'saved': True})
+        if path == '/api/save-xlsx':
+            # シート（タブ）ごとの一覧を Excel にして保存。ブラウザで開いているときは中身を返す（画面でダウンロード）
+            import xlsx
+            name = os.path.basename(str(body.get('filename') or 'Kanade.xlsx'))[:160]
+            if not name.lower().endswith('.xlsx'):
+                name += '.xlsx'
+            sheets = body.get('sheets')
+            if not isinstance(sheets, list) or not sheets:
+                raise ApiError(400, '書き出すものがありません')
+            data = xlsx.build([{'name': str(s.get('name') or ''), 'rows': [list(r) for r in (s.get('rows') or []) if isinstance(r, list)]}
+                               for s in sheets if isinstance(s, dict)])
+            if not hooks['save_file']:
+                return self._json({'data': base64.b64encode(data).decode('ascii')})
+            target = hooks['save_file'](name, ('Excel ブック (*.xlsx)',))
+            if not target:
+                return self._json({'cancelled': True})
+            with open(target, 'wb') as f:
+                f.write(data)
+            return self._json({'saved': True})
+        if path == '/api/read-xlsx':
+            # 「CSV からタグを反映」「プレイリストを読み込む」で Excel を選んだとき：シートごとの行にして返す
+            import xlsx
+            try:
+                data = base64.b64decode(str(body.get('data') or ''))
+            except ValueError:
+                raise ApiError(400, 'ファイルを読めませんでした')
+            if len(data) > 40 * 1024 * 1024:
+                raise ApiError(400, 'Excel は 40 MB 以下のものを選んでください')
+            try:
+                return self._json({'sheets': [{'name': n, 'rows': r} for n, r in xlsx.read(data)]})
+            except Exception as e:   # 壊れた ZIP・XML など
+                raise ApiError(400, f'Excel を読めませんでした: {e}')
         if path == '/api/window/fullscreen':
             if not hooks['fullscreen']:
                 return self._json({'ok': False})  # ブラウザで開いているとき

@@ -7083,21 +7083,22 @@ function showOrganize(c) {
 
 function orgCsvImport(body) {
   S.mode = 'org';
-  body.innerHTML = '<div class="org-pad"><p class="org-lead">まず「ライブラリを書き出す」で今のタグを CSV に保存し、Excel などで直してから読み込みます。変更内容を確認してから、選んだ曲だけファイルへ保存します。<b>ラベル</b>の列も読みます（「 / 」区切り）。評価・再生回数は読み込みません。</p><div class="org-group csv-import-panel"><h4>CSV からタグを上書き</h4><p class="muted">Kanade ID 列は消さずに残してください。空欄は初期状態では無視します。</p><label class="check"><input id="csvClearEmpty" type="checkbox"> CSV の空欄で既存タグを消す</label><div class="row"><button id="exportLibraryForImport">ライブラリを書き出す</button><input id="importLibraryCsv" type="file" accept=".csv,text/csv"></div><div id="importLibraryPreview"></div></div></div>';
+  body.innerHTML = '<div class="org-pad"><p class="org-lead">まず「Excel で書き出す」か「CSV で書き出す」で今のタグを保存し、Excel・Google スプレッドシートなどで直してから読み込みます（Excel は「曲」のシートを読みます）。変更内容を確認してから、選んだ曲だけファイルへ保存します。<b>ラベル</b>の列も読みます（「 / 」区切り）。評価・再生回数は読み込みません。</p><div class="org-group csv-import-panel"><h4>CSV からタグを上書き</h4><p class="muted">Kanade ID 列は消さずに残してください。空欄は初期状態では無視します。</p><label class="check"><input id="csvClearEmpty" type="checkbox"> CSV の空欄で既存タグを消す</label><div class="row"><button id="exportAllForImport">Excel で書き出す</button><button id="exportLibraryForImport">CSV で書き出す</button><input id="importLibraryCsv" type="file" accept=".csv,.xlsx,text/csv"></div><div id="importLibraryPreview"></div></div></div>';
   $('#exportLibraryForImport').onclick = exportLibraryCsv;
+  $('#exportAllForImport').onclick = exportAllXlsx;
   renderLibraryCsvImport();
 }
 
 let PLAYLIST_IMPORT = null;
 function orgPlaylistImport(body) {
   S.mode = 'org';
-  body.innerHTML = '<div class="org-pad"><p class="org-lead">プレイリストの CSV を読み込みます。まず書き出しボタンで Kanade の一覧を保存し、その CSV を選んでください。</p><div class="org-group csv-import-panel"><h4>プレイリストを読み込む</h4><p class="muted">Kanade ID とファイルパスで曲を照合し、曲順を保って追加します。別の PC へ移す場合も、パスが一致すれば読み込めます。スマートプレイリストは現在の曲一覧として取り込まれます。</p><div class="row"><button id="exportPlaylistsForImport">プレイリストを書き出す</button><input id="importPlaylistsCsv" type="file" accept=".csv,text/csv"></div><label class="check"><input id="playlistImportOverwrite" type="checkbox"> 同名の通常プレイリストを上書き</label><div id="playlistImportPreview"></div></div></div>';
+  body.innerHTML = '<div class="org-pad"><p class="org-lead">プレイリストの CSV か Excel を読み込みます。まず書き出しボタンで Kanade の一覧を保存し、そのファイルを選んでください（Excel は「プレイリスト」のシートを読みます）。</p><div class="org-group csv-import-panel"><h4>プレイリストを読み込む</h4><p class="muted">Kanade ID とファイルパスで曲を照合し、曲順を保って追加します。別の PC へ移す場合も、パスが一致すれば読み込めます。スマートプレイリストは現在の曲一覧として取り込まれます。</p><div class="row"><button id="exportPlaylistsForImport">プレイリストを書き出す</button><input id="importPlaylistsCsv" type="file" accept=".csv,.xlsx,text/csv"></div><label class="check"><input id="playlistImportOverwrite" type="checkbox"> 同名の通常プレイリストを上書き</label><div id="playlistImportPreview"></div></div></div>';
   $('#exportPlaylistsForImport').onclick = exportPlaylistsCsv;
   renderPlaylistImport();
 }
 
 function preparePlaylistImport(text, filename) {
-  const records = parseYtmCsv(text);
+  const records = Array.isArray(text) ? text : parseYtmCsv(text);
   if (records.length < 2) throw new Error('プレイリストのデータがありません');
   const headers = records[0].map(normKey);
   const col = aliases => headers.findIndex(h => aliases.some(a => h === normKey(a)));
@@ -7126,8 +7127,8 @@ function renderPlaylistImport() {
   input.onchange = async e => {
     const file = e.target.files?.[0]; if (!file) return;
     try {
-      if (file.size > 25 * 1024 * 1024) throw new Error('CSV は 25 MB 以下のものを選んでください');
-      preparePlaylistImport(await file.text(), file.name); renderPlaylistImport();
+      if (file.size > 25 * 1024 * 1024) throw new Error('ファイルは 25 MB 以下のものを選んでください');
+      preparePlaylistImport(await readTableFile(file, ['プレイリスト']), file.name); renderPlaylistImport();
     } catch (err) { PLAYLIST_IMPORT = null; box.textContent = err.message; }
   };
   $('#playlistImportOverwrite').onchange = () => renderPlaylistImport();
@@ -7237,72 +7238,111 @@ function renderLibraryExport() {
   $('#exportLibraryCount').textContent = S.tracks.length.toLocaleString() + ' 曲';
   $('#exportLibraryCsv').onclick = exportLibraryCsv;
 }
-function exportLibraryCsv() {
-  {
-    const columns = [
-      ['Kanade ID', 'id'],
-      ['曲名', 'title'], ['アーティスト', 'artist'], ['アルバムアーティスト', 'albumartist'], ['アルバム', 'album'],
-      ['曲番号', 'track'], ['曲数', 'tracktotal'], ['ディスク番号', 'disc'], ['ディスク数', 'disctotal'],
-      ['年', 'year'], ['ジャンル', 'genre'], ['作曲者', 'composer'], ['作詞者', 'lyricist'],
-      ['曲名読み', 'titlesort'], ['アーティスト読み', 'artistsort'], ['アルバム読み', 'albumsort'], ['アルバムアーティスト読み', 'albumartistsort'],
-      ['長さ（秒）', 'duration'], ['形式', 'format'], ['ビット深度', 'bits'], ['サンプルレート', 'sample_rate'], ['ロスレス', 'lossless'],
-      ['曲の ReplayGain（dB）', 'rg_track'], ['アルバムの ReplayGain（dB）', 'rg_album'],
-      ['評価', 'rating'], ['再生回数', 'play_count'], ['最後に再生した日時', 'last_played'], ['追加日時', 'added'],
-      ['ラベル', 'labels'], ['ファイルサイズ（バイト）', 'size'], ['ファイルパス', 'path'],
-    ];
-    const cell = value => {
-      let s = Array.isArray(value) ? value.join(' / ') : value == null ? '' : String(value);
-      if (/^[\s\u0000-\u001f]*[=+\-@]/.test(s)) s = "'" + s;
-      return '"' + s.replace(/"/g, '""') + '"';
-    };
-    const date = v => v ? new Date(v * 1000).toLocaleString('sv-SE') : '';
-    const tracks = S.tracks.slice().sort((a, b) => collator.compare(tArtist(a), tArtist(b)) || collator.compare(a.album || '', b.album || '') || (a.disc || 0) - (b.disc || 0) || (a.track || 0) - (b.track || 0) || collator.compare(tTitle(a), tTitle(b)));
-    const lines = [columns.map(x => cell(x[0])).join(',')];
-    for (const t of tracks) lines.push(columns.map(([, k]) => cell(k === 'last_played' || k === 'added' ? date(t[k]) : k === 'lossless' ? (t[k] ? 'はい' : 'いいえ') : t[k])).join(','));
-    downloadCsv('Kanade-ライブラリ.csv', '\uFEFF' + lines.join('\r\n'))
-      .then(saved => { if (saved) toast(tracks.length.toLocaleString() + ' 曲を書き出しました'); })
-      .catch(e => toast(e.message, true));
+// ---------- 書き出し（CSV・Excel） ----------
+// 一覧は「行の配列」で作り、CSV にも Excel（シートごと）にも使う。数は数のまま（Excel で数として扱える）
+const csvCell = value => {
+  let s = Array.isArray(value) ? value.join(' / ') : value == null ? '' : String(value);
+  if (/^[\s\u0000-\u001f]*[=+\-@]/.test(s)) s = "'" + s;   // 表計算ソフトで式にならないように
+  return '"' + s.replace(/"/g, '""') + '"';
+};
+const toCsv = rows => '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+const exportDate = v => v ? new Date(v * 1000).toLocaleString('sv-SE') : '';
+const LIB_EXPORT_COLUMNS = [
+  ['Kanade ID', 'id'],
+  ['曲名', 'title'], ['アーティスト', 'artist'], ['アルバムアーティスト', 'albumartist'], ['アルバム', 'album'],
+  ['曲番号', 'track'], ['曲数', 'tracktotal'], ['ディスク番号', 'disc'], ['ディスク数', 'disctotal'],
+  ['年', 'year'], ['ジャンル', 'genre'], ['作曲者', 'composer'], ['作詞者', 'lyricist'],
+  ['曲名読み', 'titlesort'], ['アーティスト読み', 'artistsort'], ['アルバム読み', 'albumsort'], ['アルバムアーティスト読み', 'albumartistsort'],
+  ['長さ（秒）', 'duration'], ['形式', 'format'], ['ビット深度', 'bits'], ['サンプルレート', 'sample_rate'], ['ロスレス', 'lossless'],
+  ['曲の ReplayGain（dB）', 'rg_track'], ['アルバムの ReplayGain（dB）', 'rg_album'],
+  ['評価', 'rating'], ['再生回数', 'play_count'], ['最後に再生した日時', 'last_played'], ['追加日時', 'added'],
+  ['ラベル', 'labels'], ['ファイルサイズ（バイト）', 'size'], ['ファイルパス', 'path'],
+];
+function libraryRows() {
+  const tracks = S.tracks.slice().sort((a, b) => collator.compare(tArtist(a), tArtist(b)) || collator.compare(a.album || '', b.album || '') || (a.disc || 0) - (b.disc || 0) || (a.track || 0) - (b.track || 0) || collator.compare(tTitle(a), tTitle(b)));
+  const val = (t, k) => k === 'last_played' || k === 'added' ? exportDate(t[k]) : k === 'lossless' ? (t[k] ? 'はい' : 'いいえ') : k === 'labels' ? (t.labels || []).join(' / ') : t[k] ?? '';
+  return [LIB_EXPORT_COLUMNS.map(x => x[0]), ...tracks.map(t => LIB_EXPORT_COLUMNS.map(([, k]) => val(t, k)))];
+}
+function albumRows() {
+  const albums = groupAlbums(S.tracks).sort(byArtistAlbum);
+  return [['アルバム', 'アルバムアーティスト', 'アーティスト', '年', '曲数', '長さ（秒）'],
+    ...albums.map(a => [a.album, a.artist, [...new Set(a.tracks.map(t => t.artist).filter(Boolean))].sort(collator.compare).join(' / '), a.year ?? '',
+      a.tracks.length, Math.round(a.tracks.reduce((n, t) => n + (t.duration || 0), 0))])];
+}
+function playlistRows() {
+  const rows = [['プレイリスト', '順番', 'Kanade ID', '曲名', 'アーティスト', 'アルバム', 'ファイルパス']];
+  for (const p of S.pls) {
+    const tracks = plIds(p).map(id => S.byId.get(id)).filter(Boolean);
+    if (!tracks.length) rows.push([p.name, '', '', '', '', '', '']);
+    tracks.forEach((t, i) => rows.push([p.name, i + 1, t.id, t.title, t.artist || t.albumartist, t.album, t.path]));
   }
+  return rows;
+}
+function videoRows() {
+  const vs = (S.videos || []).slice().sort((a, b) => collator.compare(a.tags?.artist || '', b.tags?.artist || '') || collator.compare(a.tags?.title || a.name, b.tags?.title || b.name));
+  return [['MV ID', '曲名', 'アーティスト', 'アルバム', '年', 'ジャンル', '結び付いた曲', '結び付いた曲の Kanade ID', 'いちばんの MV', '形式', 'ファイルサイズ（バイト）', '更新日時', 'ファイルパス'],
+    ...vs.map(v => { const t = v.track_id ? S.byId.get(v.track_id) : null; const g = v.tags || {};
+      return [v.id, g.title || v.name, g.artist || g.albumartist || '', g.album || '', g.year || '', g.genre || '', t ? tTitle(t) : '', t ? t.id : '',
+        v.primary ? 'はい' : '', v.format, v.size, exportDate(v.mtime), v.path]; })];
+}
+function labelRows() {
+  const counts = new Map();
+  for (const t of S.tracks) for (const l of t.labels || []) counts.set(l, (counts.get(l) || 0) + 1);
+  return [['ラベル', '曲数'], ...[...counts].sort((a, b) => collator.compare(a[0], b[0]))];
+}
+function exportLibraryCsv() {
+  const rows = libraryRows();
+  downloadCsv('Kanade-ライブラリ.csv', toCsv(rows))
+    .then(saved => { if (saved) toast((rows.length - 1).toLocaleString() + ' 曲を書き出しました'); })
+    .catch(e => toast(e.message, true));
 }
 function renderAlbumExport() {
-  const albumCount = groupAlbums(S.tracks).length;
-  $('#exportAlbumCount').textContent = albumCount.toLocaleString() + ' アルバム';
+  $('#exportAlbumCount').textContent = groupAlbums(S.tracks).length.toLocaleString() + ' アルバム';
   $('#exportAlbumsCsv').onclick = () => {
-    const albums = groupAlbums(S.tracks).sort(byArtistAlbum);
-    const cell = value => {
-      let s = value == null ? '' : String(value);
-      if (/^[\s\u0000-\u001f]*[=+\-@]/.test(s)) s = "'" + s;
-      return '"' + s.replace(/"/g, '""') + '"';
-    };
-    const lines = [['アルバム', 'アルバムアーティスト', 'アーティスト', '年'].map(cell).join(',')];
-    for (const a of albums) {
-      const artists = [...new Set(a.tracks.map(t => t.artist).filter(Boolean))].sort(collator.compare).join(' / ');
-      lines.push([a.album, a.artist, artists, a.year].map(cell).join(','));
-    }
-    downloadCsv('Kanade-アルバム一覧.csv', '\uFEFF' + lines.join('\r\n'))
-      .then(saved => { if (saved) toast(albums.length.toLocaleString() + ' アルバムを書き出しました'); })
+    const rows = albumRows();
+    downloadCsv('Kanade-アルバム一覧.csv', toCsv(rows))
+      .then(saved => { if (saved) toast((rows.length - 1).toLocaleString() + ' アルバムを書き出しました'); })
       .catch(e => toast(e.message, true));
   };
 }
 function renderPlaylistExport() {
   $('#exportPlaylistCount').textContent = S.pls.length.toLocaleString() + ' リスト';
   $('#exportPlaylistsCsv').onclick = exportPlaylistsCsv;
+  $('#exportAllXlsx').onclick = exportAllXlsx;
 }
 function exportPlaylistsCsv() {
-  const cell = value => {
-    let s = value == null ? '' : String(value);
-    if (/^[\s\u0000-\u001f]*[=+\-@]/.test(s)) s = "'" + s;
-    return '"' + s.replace(/"/g, '""') + '"';
-  };
-  const lines = [['プレイリスト', '順番', 'Kanade ID', '曲名', 'アーティスト', 'アルバム', 'ファイルパス'].map(cell).join(',')];
-  for (const p of S.pls) {
-    const tracks = plIds(p).map(id => S.byId.get(id)).filter(Boolean);
-    if (!tracks.length) lines.push([p.name, '', '', '', '', '', ''].map(cell).join(','));
-    tracks.forEach((t, i) => lines.push([p.name, i + 1, t.id, t.title, t.artist || t.albumartist, t.album, t.path].map(cell).join(',')));
-  }
-  downloadCsv('Kanade-プレイリスト一覧.csv', '\uFEFF' + lines.join('\r\n'))
+  downloadCsv('Kanade-プレイリスト一覧.csv', toCsv(playlistRows()))
     .then(saved => { if (saved) toast(S.pls.length.toLocaleString() + ' 個のプレイリストを書き出しました'); })
     .catch(e => toast(e.message, true));
+}
+// Excel：曲・アルバム・プレイリスト・MV・ラベルを、1 つのファイルにシート（タブ）ごとにまとめる
+async function exportAllXlsx() {
+  if (!S.videos?.length) await loadVideos();
+  const sheets = [{ name: '曲', rows: libraryRows() }, { name: 'アルバム', rows: albumRows() }, { name: 'プレイリスト', rows: playlistRows() },
+    { name: 'ミュージックビデオ', rows: videoRows() }, { name: 'ラベル', rows: labelRows() }];
+  toast('Excel を作っています…');
+  try {
+    const r = await api('/api/save-xlsx', { filename: 'Kanade-ライブラリ.xlsx', sheets });
+    if (r.data) {   // ブラウザで開いているとき
+      const bin = Uint8Array.from(atob(r.data), c => c.charCodeAt(0));
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([bin], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      a.download = 'Kanade-ライブラリ.xlsx'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } else if (r.cancelled) return;
+    toast(`Excel に書き出しました（曲 ${(sheets[0].rows.length - 1).toLocaleString()}・アルバム ${(sheets[1].rows.length - 1).toLocaleString()}・プレイリスト ${S.pls.length}・MV ${sheets[3].rows.length - 1}・ラベル ${sheets[4].rows.length - 1}）`);
+  } catch (e) { toast(e.message, true); }
+}
+// 読み込み：CSV か Excel。Excel は names のシート（なければ最初のシート）→ 行の配列
+async function readTableFile(file, names) {
+  if (!/\.xlsx$/i.test(file.name)) return parseYtmCsv(await file.text());
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  const r = await api('/api/read-xlsx', { data: btoa(bin) });
+  const sh = r.sheets.find(x => names.includes(x.name)) || r.sheets[0];
+  if (!sh) throw new Error('シートがありません');
+  return sh.rows;
 }
 const CSV_TAG_COLUMNS = [
   ['title', ['曲名', 'title']], ['artist', ['アーティスト', 'artist']],
@@ -7316,7 +7356,7 @@ const CSV_TAG_COLUMNS = [
 ];
 let CSV_IMPORT = null;
 function prepareCsvImport(text, filename) {
-  const records = parseYtmCsv(text);
+  const records = Array.isArray(text) ? text : parseYtmCsv(text);
   if (records.length < 2) throw new Error('曲の一覧がありません');
   const headers = records[0].map(normKey);
   const col = aliases => headers.findIndex(h => aliases.some(a => h === normKey(a)));
@@ -7365,8 +7405,8 @@ function renderLibraryCsvImport() {
   input.onchange = async e => {
     const file = e.target.files && e.target.files[0]; if (!file) return;
     try {
-      if (file.size > 25 * 1024 * 1024) throw new Error('CSV は 25 MB 以下のものを選んでください');
-      prepareCsvImport(await file.text(), file.name);
+      if (file.size > 25 * 1024 * 1024) throw new Error('ファイルは 25 MB 以下のものを選んでください');
+      prepareCsvImport(await readTableFile(file, ['曲']), file.name);
       renderLibraryCsvImport();
     } catch (err) { CSV_IMPORT = null; box.textContent = err.message; }
   };
