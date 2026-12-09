@@ -64,30 +64,7 @@ def can_read(path):
 # ---------- 機器を探す ----------
 
 def discover(timeout=3.0):
-    q = struct.pack('>HHHHHH', 0, 0, 1, 0, 0, 0) + cast._qname('_airplay._tcp.local') + struct.pack('>HH', 12, 1)
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
-    s.settimeout(0.3)
-    recs, src = [], {}
-    try:
-        end, sent = time.time() + timeout, 0
-        while time.time() < end:
-            if sent < 3 and time.time() > end - timeout + sent * 0.8:
-                s.sendto(q, ('224.0.0.251', 5353))
-                sent += 1
-            try:
-                data, addr = s.recvfrom(9000)
-            except socket.timeout:
-                continue
-            try:
-                rr = cast._parse(data)
-            except Exception:
-                continue
-            recs += rr
-            for name, _, _ in rr:
-                src.setdefault(name, addr[0])
-    finally:
-        s.close()
+    recs, src = cast.mdns_query('_airplay._tcp.local', timeout)   # アダプターごとに探す（仮想のネットワークがあっても）
     ptr = [v for n, t, v in recs if t == 'PTR' and n.startswith('_airplay')]
     srv = {n: v for n, t, v in recs if t == 'SRV'}
     txt = {n: v for n, t, v in recs if t == 'TXT'}

@@ -8,6 +8,7 @@
 """
 import itertools
 import json
+import select
 import socket
 import ssl
 import struct
@@ -77,32 +78,70 @@ def _parse(data):
     return out
 
 
-def discover(timeout=3.0):
-    """見つかった機器 [{'name', 'model', 'host', 'port', 'id', 'group'}]"""
-    q = struct.pack('>HHHHHH', 0, 0, 1, 0, 0, 0) + _qname('_googlecast._tcp.local') + struct.pack('>HH', 12, 1)
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
-    s.settimeout(0.3)
+def local_ipv4():
+    """この PC の IPv4 の住所（アダプターごと。127.x・169.254.x は除く）"""
+    ips = set()
+    try:
+        ips |= {ai[4][0] for ai in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+    except OSError:
+        pass
+    try:   # 外へ出るときの住所（ふだんの家のネット）
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('224.0.0.251', 5353))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    return sorted(ip for ip in ips if not ip.startswith(('127.', '169.254.', '0.')))
+
+
+def mdns_query(service, timeout=3.0):
+    """mDNS で service（例 _googlecast._tcp.local）を探す。→ (レコード, {名前: 返事をくれた住所})
+    WSL・Hyper-V・Docker・VPN などの仮想のネットワークがあると、ふつうに送るとそちらへ出てしまい
+    家の機器に届かない。アダプターごとに送って、どこからの返事も受け取る"""
+    q = struct.pack('>HHHHHH', 0, 0, 1, 0, 0, 0) + _qname(service) + struct.pack('>HH', 12, 1)
+    socks = []
+    for ip in local_ipv4() + [None]:   # None：OS に任せる（前と同じ送り方）
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        try:
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+            if ip:
+                s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(ip))
+                s.bind((ip, 0))
+            s.setblocking(False)
+            socks.append(s)
+        except OSError:
+            s.close()
     recs, src = [], {}
     try:
         end, sent = time.time() + timeout, 0
         while time.time() < end:
             if sent < 3 and time.time() > end - timeout + sent * 0.8:
-                s.sendto(q, ('224.0.0.251', 5353))
+                for s in socks:
+                    try:
+                        s.sendto(q, ('224.0.0.251', 5353))
+                    except OSError:
+                        pass
                 sent += 1
-            try:
-                data, addr = s.recvfrom(9000)
-            except socket.timeout:
-                continue
-            try:
-                rr = _parse(data)
-            except Exception:
-                continue
-            recs += rr
-            for name, typ, _ in rr:
-                src.setdefault(name, addr[0])
+            ready, _, _ = select.select(socks, [], [], 0.3) if socks else ([], [], [])
+            for s in ready:
+                try:
+                    data, addr = s.recvfrom(9000)
+                    rr = _parse(data)
+                except Exception:
+                    continue
+                recs += rr
+                for name, _, _ in rr:
+                    src.setdefault(name, addr[0])
     finally:
-        s.close()
+        for s in socks:
+            s.close()
+    return recs, src
+
+
+def discover(timeout=3.0):
+    """見つかった機器 [{'name', 'model', 'host', 'port', 'id', 'group'}]"""
+    recs, src = mdns_query('_googlecast._tcp.local', timeout)
     ptr = [v for n, t, v in recs if t == 'PTR' and n.startswith('_googlecast')]
     srv = {n: v for n, t, v in recs if t == 'SRV'}
     txt = {n: v for n, t, v in recs if t == 'TXT'}
