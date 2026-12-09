@@ -3006,7 +3006,7 @@ async function renderManaged(c = null) {
     <div class="managed-sec">
       ${row('video_dir', 'ミュージックビデオ', c.video_dir, c.missing_video, '取り込み先をやめる（動画はそのまま）')}
       <div class="row managed-sub" style="gap:8px"><span class="muted small">並べ方：</span><select data-m="vpat">${PATS.map(([k, l]) =>
-        `<option value="${k}"${k === c.video_pattern ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="muted small">（取り込むときも。タグの曲名がない動画は元の名前のまま）</span></div>
+        `<option value="${k}"${k === c.video_pattern ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="muted small">（取り込むときも。タグの曲名がない動画は元の名前のまま）</span> <button class="ghost small" data-go-rename="mv" title="「整理」→「ファイル名の整理」の「ミュージックビデオ」を開く">今ある MV を並べ直す…</button></div>
       <label class="check managed-sub"><input type="checkbox" data-m="vauto" ${c.video_auto ? 'checked' : ''} ${c.video_dir ? '' : 'disabled'}>
         タグを直したら、<b>ファイル名とフォルダもタグに合わせて付け直す</b></label>
     </div>
@@ -6957,9 +6957,12 @@ async function renderOrgCards() {
 }
 // 「並べ方を変える…」のボタン（設定のライブラリ・取り込みの画面）：「整理」→「ファイル名の整理」を開く
 document.addEventListener('click', e => {
-  if (!e.target.closest('[data-go-rename]')) return;
+  const b = e.target.closest('[data-go-rename]');
+  if (!b) return;
   for (const id of ['#settings', '#importDlg']) if ($(id)?.open) $(id).close();
   ORG.tab = 'rename';
+  ORG.rnKind = b.dataset.goRename === 'mv' ? 'mv' : 'track';
+  if (ORG.rnKind === 'mv') { ORG.mvPattern = null; ORG.mvRename = null; }   // 設定で選んでいる MV の並べ方から始める
   navigate('organize', 'rename');
 });
 const ORG_TABS = [
