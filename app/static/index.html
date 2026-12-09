@@ -24,24 +24,22 @@
       <a class="set-browser" href="/" target="_blank" data-open-browser title="いつものブラウザ（Chrome・Edge など）で同じ画面を開く">ブラウザで開く ↗</a>
       <button data-ss="close" class="set-side-close">✕ 閉じる</button>
     </nav>
-    <div class="side-sec fold-head" data-fold="lib"><span><i class="fold">▾</i>ライブラリ</span></div>
-    <nav id="nav" data-fold-body="lib">
-      <button data-nav="library"><span><i class="caret" data-subtoggle title="開く・たたむ">▸</i>ミュージック</span></button>
-      <div class="subnav" id="libSub">
-        <button data-tab="songs">曲</button><button data-tab="albums">アルバム</button><button data-tab="artists">アーティスト</button>
-        <button data-tab="genres">ジャンル</button><button data-tab="years">年</button><button data-tab="folders">フォルダ</button>
-        <button data-tab="videos" title="ミュージックビデオ（読み込むフォルダの中の動画）">ミュージックビデオ</button>
-      </div>
-      <button data-nav="nowplaying">再生中</button>
-      <button data-nav="recent">最近追加</button>
-      <button data-nav="top">よく聴く</button>
-      <button data-nav="listening">聴いた記録</button>
+    <nav id="nowplayingNav"><button data-nav="nowplaying">再生中</button></nav>
+    <nav id="nav">
+      <button data-tab="songs">曲</button><button data-tab="albums">アルバム</button><button data-tab="artists">アーティスト</button>
+      <button data-tab="genres">ジャンル</button><button data-tab="years">年</button><button data-tab="folders">フォルダ</button>
+      <button data-tab="videos" title="ミュージックビデオ（読み込むフォルダの中の動画）">ミュージックビデオ</button>
       <button data-nav="cd" id="navCd" hidden title="CD を取り込む">CD の取り込み <span class="badge cd-badge" id="cdBadge"></span></button>
     </nav>
+    <nav id="listeningNav"><button data-nav="listening">聴いた記録</button></nav>
     <div class="side-sec" id="devHead" hidden><span>デバイス</span></div>
     <nav id="devNav" hidden></nav>
     <div class="side-sec fold-head" data-fold="pl"><span><i class="fold">▾</i>プレイリスト</span> <span class="sp" style="flex:1"></span><button id="btnPlAll" class="ghost mini" title="プレイリストの一覧">☰</button><button id="btnNewPl" class="ghost mini" title="新しいプレイリスト（曲をここへドラッグしても作れます）">＋</button></div>
     <nav id="plNav" data-fold-body="pl"></nav>
+    <div class="side-sec fold-head" id="labelHead" data-fold="labels" hidden><span><i class="fold">▾</i>ラベル</span><span class="sp" style="flex:1"></span><button id="btnLabelAll" class="ghost mini" title="ラベル一覧">☰</button></div>
+    <nav id="labelNav" data-fold-body="labels" hidden></nav>
+    <div class="side-sec fold-head" id="ratingHead" data-fold="rating" hidden><span><i class="fold">▾</i>評価</span><span class="sp" style="flex:1"></span><button id="btnRatingAll" class="ghost mini" title="評価一覧">☰</button></div>
+    <nav id="ratingNav" data-fold-body="rating" hidden></nav>
     <div class="side-foot">
       <div id="scanStatus" class="scan-status"></div>
       <div id="jobStatus" class="scan-status"></div>
@@ -68,7 +66,7 @@
       <button id="btnAi" class="ghost hdr-icon ai-btn" hidden title="AI からのタグの変更案（承認するまで保存されません）">AI<span class="badge" id="aiCount"></span></button>
       <button id="btnSettings" class="ghost hdr-icon" title="設定・整理（片付け・重複かも・表記ゆれ・タグが足りない曲・ファイル名の整理・バックアップ・再生・ライブラリのフォルダ・操作・AI 連携）">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-      <button id="btnQueue" class="ghost queue-btn" title="キューを出す・隠す">☰<span class="qlabel"> キュー</span></button>
+      <button id="btnQueue" class="ghost queue-btn" title="再生中の情報（キュー・歌詞・基本情報）を出す・隠す" aria-label="再生中の情報を出す・隠す">☰</button>
     </header>
     <div class="toolbar empty" id="toolbar">
       <button data-act="play">▶ 再生</button>
@@ -89,6 +87,11 @@
   <aside class="panel" id="panel" hidden>
     <div class="panel-head">
       <b id="panelTitle" class="panel-title"></b>
+      <div class="q-tabs" id="panelTabs" hidden>
+        <button data-qtab="queue">キュー</button>
+        <button data-qtab="lyrics">歌詞</button>
+        <button data-qtab="info">基本情報</button>
+      </div>
       <button class="ghost" id="panelClose" title="閉じる">✕</button>
     </div>
     <div class="panel-body" id="panelBody"></div>
@@ -165,6 +168,7 @@
 
 <div id="big" class="big" hidden>
   <div class="big-bg" id="bigBg"></div>
+  <canvas id="bigSpectrum" class="big-spectrum" hidden aria-hidden="true"></canvas>
   <div class="big-top">
     <span id="bigCast" class="big-cast"></span>
     <span class="sp"></span>
@@ -176,6 +180,7 @@
     <button id="bigRate" class="ghost" title="再生の速さ">1.0×</button>
     <button id="bigSleep" class="ghost" title="スリープタイマー">⏾</button>
     <button id="bigLyr" class="ghost" title="歌詞を出す・隠す">歌詞</button>
+    <button id="bigFx" class="ghost" title="背景エフェクト（左クリックで切替・右クリックで選択）">背景エフェクト</button>
     <button id="bigJk" class="ghost" title="ジャケットを大きく出して、曲名・操作・歌詞をその上に重ねる（J）">ジャケット</button>
     <button id="bigFull" class="ghost" title="画面いっぱい（ダブルクリックでも）">⛶ 全画面</button>
     <button id="bigClose" class="ghost" title="戻る（Esc）">✕</button>
@@ -386,7 +391,13 @@
     <div class="row" style="margin-top:0"><select id="themeSel"><option value="dark">ダーク</option><option value="light">ライト</option><option value="system">Windows の設定に合わせる</option></select></div>
     <p class="muted">大きいジャケットの画面・動画・ミニプレイヤーは、見やすさのためいつも暗い色です。</p>
 
+    <h3>タグ編集</h3>
+    <label class="check"><input type="checkbox" id="tagQuickEditLock"> ★とラベルの直接編集をロックする</label>
+    <p class="muted">オフならタグ画面で★とラベルをすぐ変更できます。オンにすると「編集する」を押すまで変更できません。</p>
+
     <h3>左のメニュー</h3>
+    <label class="check"><input type="checkbox" id="musicNavGrouped"> ミュージックの項目を「ミュージック」の中にまとめる</label>
+    <p class="muted">オフなら「曲」「アルバム」などを独立して表示します。</p>
     <p class="muted">出す項目を選びます。</p>
     <div class="nav-opts" id="navOpts"></div>
     <div id="plHiddenBox"></div>
@@ -460,7 +471,7 @@
   <div id="cdDefaults" class="cd-defaults"></div>
 
   <h3>ラベル</h3>
-  <p class="muted">曲に自由に付ける目印です（作業用・ドライブ など）。曲の右クリックの「ラベル」か、タグの編集の★の下で付けて、検索の <code>label:作業用</code> や、条件で作るプレイリストの「ラベル」で使えます。</p>
+  <p class="muted">曲に自由に付ける目印です。左メニューのラベル欄にある「☰」から一覧を開けます。曲を見るには押し、名前の置換や削除には右クリックします。</p>
   <div id="labelSettings"></div>
 
   <h3>タグの候補（Discogs）</h3>

@@ -30,6 +30,8 @@ const S = {
   gridAlbums: [], selAlb: new Set(), albAnchor: -1,
   groupItems: [],
   queue: [], qi: -1, shuffle: false, repeat: 'off', counted: false,
+  queueTab: 'queue',
+  npTab: 'queue',
   panel: null, drag: null,
 };
 if (!LIB_TABS.includes(S.tab)) S.tab = 'albums';
@@ -443,6 +445,7 @@ async function loadTracks() {
   S.qi = S.queue.indexOf(cur);
   [...S.sel].forEach(id => { if (!S.byId.has(id)) S.sel.delete(id); });
   updateUntagged();
+  renderRatingNav();
   renderPlNav();
   render();
   if (S.panel) renderPanel();
@@ -553,14 +556,22 @@ function isLibraryView(v = S.view) {
 function updateChrome() {
   const lib = isLibraryView(), mv = S.view === 'videos';   // ミュージックビデオも上のタブの1つ（MV）
   $('#btnBack').hidden = !S.history.length || localStorage.getItem('mp.showBack') !== '1';   // 戻るボタンは設定で出す
-  $$('#nav button').forEach(b => b.classList.toggle('on', lib || mv ? b.dataset.nav === 'library' : b.dataset.nav === S.view));
+  $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab
+    ? (lib || mv) && b.dataset.tab === (mv ? 'videos' : S.tab)
+    : b.dataset.nav === 'library' ? musicNavGrouped && (lib || mv) : !lib && !mv && b.dataset.nav === S.view));
+  $('#nowplayingNav [data-nav="nowplaying"]').classList.toggle('on', S.view === 'nowplaying');
+  $('#listeningNav [data-nav="listening"]').classList.toggle('on', S.view === 'listening');
   $('#btnSettings').classList.toggle('on', S.view === 'organize');
   // 整理を開いているあいだは、左を設定と同じメニューに
   document.body.classList.toggle('org-mode', S.view === 'organize');
   $('#setSide').hidden = S.view !== 'organize';
   $$('#plNav button').forEach(b => b.classList.toggle('on', S.view === 'playlist' && +b.dataset.pl === S.arg));
+  $$('#plNav button[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === S.view));
+  $('#btnLabelAll').classList.toggle('on', S.view === 'label-list');
+  $('#btnRatingAll').classList.toggle('on', S.view === 'rating-list');
+  updateLabelNavActive();
+  updateRatingNavActive();
   $('#vtabs').hidden = !lib && !mv;
-  $$('#libSub button').forEach(b => b.classList.toggle('on', mv ? b.dataset.tab === 'videos' : lib && b.dataset.tab === S.tab));
   $$('#vtabs button').forEach(b => b.classList.toggle('on', mv ? b.dataset.tab === 'videos' : b.dataset.tab === S.tab));
 }
 
@@ -574,7 +585,7 @@ function render() {
   const c = $('#content');
   c.innerHTML = '';
   c.oncontextmenu = null;
-  if (!S.tracks.length &&!['nowplaying', 'playlist', 'organize', 'listening'].includes(S.view)) {
+  if (!S.tracks.length && !['nowplaying', 'playlist', 'organize', 'listening', 'label-list', 'rating-list'].includes(S.view)) {
     $('#viewTitle').textContent = 'ミュージック';
     c.innerHTML = `<div class="empty-msg">曲がまだありません。<br><button class="primary" id="emptySettings">フォルダを選ぶ</button></div>`;
     $('#emptySettings').onclick = openSettings;
@@ -597,6 +608,8 @@ function render() {
     else if (v === 'device') showDevice(c);
     else if (v === 'videos') showVideos(c);
     else if (v === 'playlists') showPlaylists(c);
+    else if (v === 'label-list') showLabelList(c);
+    else if (v === 'rating-list') showRatingList(c);
   }
   $('#zoomBox').hidden = S.mode !== 'grid';
   updateAlbSortBtn();
@@ -912,6 +925,7 @@ async function editLabels(ids, { add = [], remove = [], rename = null, del = nul
     replaceTracks(r.tracks);
     for (const t of r.tracks) delete t._hay;
     S.labels = r.labels;
+    renderLabelNav();
     searchCache = { q: null, tests: [] };
     drawRows();
     if (r.errors?.length) toast(`ファイルに書けなかった曲 ${r.errors.length}曲:\n${r.errors.slice(0, 4).join('\n')}`, true);
@@ -919,7 +933,39 @@ async function editLabels(ids, { add = [], remove = [], rename = null, del = nul
   } catch (e) { toast(e.message, true); }
 }
 async function loadLabels() {
-  try { const r = await api('/api/labels', {}); S.labels = r.labels; S.labelsToFile = r.to_file; } catch { /* 古いサーバー */ }
+  try { const r = await api('/api/labels', {}); S.labels = r.labels; S.labelsToFile = r.to_file; renderLabelNav(); } catch { /* 古いサーバー */ }
+}
+function renderLabelNav() {
+  const nav = $('#labelNav'), head = $('#labelHead'), names = labelNames();
+  const show = names.length > 0;
+  head.hidden = !show;
+  nav.hidden = !show;
+  nav.innerHTML = names.map(name => `<button data-label="${esc(name)}" title="${esc(name)}"><span>${esc(name)}</span><span class="n">${S.labels[name]}</span></button>`).join('');
+  updateLabelNavActive();
+}
+function updateLabelNavActive() {
+  $$('#labelNav [data-label]').forEach(b => b.classList.toggle('on', S.view === 'songs' && S.search === `label:=${qq(b.dataset.label)}`));
+}
+function ratingCounts() {
+  const counts = Array(6).fill(0);
+  for (const t of S.tracks) {
+    const rating = Number(t.rating);
+    if (Number.isInteger(rating) && rating >= 1 && rating <= 5) counts[rating]++;
+  }
+  return counts;
+}
+function renderRatingNav() {
+  const nav = $('#ratingNav'), head = $('#ratingHead'), counts = ratingCounts();
+  const ratings = [5, 4, 3, 2, 1].filter(rating => counts[rating]);
+  const scroll = nav.scrollTop;
+  head.hidden = !ratings.length;
+  nav.hidden = !ratings.length;
+  nav.innerHTML = ratings.map(rating => `<button data-rating="${rating}" title="★${rating} の曲"><span class="rating-stars"><b>${'★'.repeat(rating)}</b><i>${'☆'.repeat(5 - rating)}</i></span><span class="n">${counts[rating]}</span></button>`).join('');
+  nav.scrollTop = scroll;
+  updateRatingNavActive();
+}
+function updateRatingNavActive() {
+  $$('#ratingNav [data-rating]').forEach(b => b.classList.toggle('on', S.view === 'songs' && S.search === `rating:=${b.dataset.rating}`));
 }
 // 右クリックの「ラベル ▸」：全部に付いていれば ✓（押すと外す）、新しいラベル
 function labelMenu(ids) {
@@ -939,31 +985,35 @@ function labelMenu(ids) {
     ...(names.length ? [{ label: 'このラベルの曲を見る', sub: names.map(n => ({ label: n, fn: () => { S.search = `label:=${qq(n)}`; $('#search').value = S.search; navigate('songs'); } })) }] : []),
   ] }];
 }
-// タグの編集の★の下：ラベルの札（✕で外す・一部の曲だけのものは押すと全部に）と、足す欄
-function renderTagLabels(box, ids) {
+let tagLabelListSeq = 0;
+// 評価の下に表示するラベル操作（部分選択のラベルは押すと全曲に付与）
+function renderTagLabels(box, ids, allowEditMode = true) {
   const ts = ids.map(id => S.byId.get(id)).filter(t => t && !t.isVideo);
   if (!ts.length) { box.innerHTML = ''; return; }
   const cnt = new Map();
   for (const t of ts) for (const x of t.labels || []) cnt.set(x, (cnt.get(x) || 0) + 1);
-  const on = S.tagEdit;
-  box.innerHTML = `<span class="muted">ラベル</span>${[...cnt].map(([x, n]) => `<span class="lbl${n < ts.length ? ' part' : ''}" ${n < ts.length ? `title="${n} / ${ts.length}曲に付いています。押すと全部に付けます" data-lall="${esc(x)}"` : ''}>${esc(x)}${on ? `<button data-ldel="${esc(x)}" title="外す">✕</button>` : ''}</span>`).join('')}
-    ${on ? `<input class="lbl-in" list="lblList" placeholder="＋ ラベルを足す"><datalist id="lblList">${labelNames().map(x => `<option value="${esc(x)}">`).join('')}</datalist>`
-      : (cnt.size ? '' : '<span class="muted">なし（「✎ 編集する」で付けられます）</span>')}`;
+  const canEdit = () => !PB.tagQuickEditLock || (allowEditMode && S.tagEdit);
+  const editable = canEdit();
+  const listId = `tag-label-list-${++tagLabelListSeq}`;
+  box.innerHTML = `<span class="muted">ラベル</span>${[...cnt].map(([x, n]) => `<span class="lbl${n < ts.length ? ' part' : ''}" ${n < ts.length ? `title="${n} / ${ts.length}曲に付いています。押すと全部に付けます" data-lall="${esc(x)}"` : ''}>${esc(x)}${editable ? `<button data-ldel="${esc(x)}" title="外す">✕</button>` : ''}</span>`).join('')}
+    ${editable ? `<input class="lbl-in" list="${listId}" placeholder="＋ ラベルを足す"><datalist id="${listId}">${labelNames().map(x => `<option value="${esc(x)}">`).join('')}</datalist>`
+      : (cnt.size ? '' : `<span class="muted">${allowEditMode ? 'なし（「✎ 編集する」で付けられます）' : 'なし（「タグを編集」から付けられます）'}</span>`)}`;
   box.onclick = async e => {
-    if (!S.tagEdit) return;
+    if (!canEdit()) return;
     const d = e.target.closest('[data-ldel]');
-    if (d) { await editLabels(ts.map(t => t.id), { remove: [d.dataset.ldel] }); renderTagLabels(box, ids); return; }
+    if (d) { await editLabels(ts.map(t => t.id), { remove: [d.dataset.ldel] }); renderTagLabels(box, ids, allowEditMode); return; }
     const a = e.target.closest('[data-lall]');
-    if (a) { await editLabels(ts.map(t => t.id), { add: [a.dataset.lall] }); renderTagLabels(box, ids); }
+    if (a) { await editLabels(ts.map(t => t.id), { add: [a.dataset.lall] }); renderTagLabels(box, ids, allowEditMode); }
   };
   const inp = box.querySelector('.lbl-in');
   if (inp) inp.onkeydown = async e => {
     if (e.key !== 'Enter' || e.isComposing) return;
+    if (!canEdit()) return;
     e.preventDefault();
     const v = inp.value.split(/[;；]/).map(x => x.trim()).filter(Boolean);
     if (!v.length) return;
     await editLabels(ts.map(t => t.id), { add: v });
-    renderTagLabels(box, ids);
+    renderTagLabels(box, ids, allowEditMode);
     box.querySelector('.lbl-in')?.focus();
   };
 }
@@ -1079,16 +1129,13 @@ $('#discogsSave').onclick = async () => {
   try { renderDiscogs(await api('/api/discogs', v ? { token: v, test: true } : { test: true })); } catch (e) { toast(e.message, true); }
 };
 $('#discogsClear').onclick = async () => { try { renderDiscogs(await api('/api/discogs', { token: '' })); toast('Discogs のトークンを外しました'); } catch (e) { toast(e.message, true); } };
-// 設定の「ライブラリ」：ラベルの一覧（名前を変える・消す）とファイルへの書き出し
+// 設定の「ライブラリ」：ラベルのファイル保存
 async function renderLabelSettings() {
   await loadLabels();
   const box = $('#labelSettings');
   const names = labelNames();
   box.innerHTML = `<label class="check"><input type="checkbox" id="lblToFile" ${S.labelsToFile ? 'checked' : ''}> ラベルを曲のファイルにも書く（MP3・FLAC・Ogg・M4A のタグの KANADE_LABELS。ほかの PC や、ファイルを動かしたときも残ります）</label>
-    <div class="row"><button class="ghost" id="lblExport" ${names.length ? '' : 'disabled'}>今あるラベルを全部ファイルに書き出す</button></div>
-    ${names.length ? `<div class="lbl-list">${names.map(n => `<div class="lbl-row"><i class="lbl">${esc(n)}</i><span class="muted">${S.labels[n]}曲</span>
-      <button class="ghost" data-lsee="${esc(n)}">曲を見る</button><button class="ghost" data-lren="${esc(n)}">名前を変える…</button><button class="ghost" data-ldelall="${esc(n)}">消す</button></div>`).join('')}</div>`
-      : '<p class="muted">まだラベルはありません。曲の右クリックの「ラベル」か、タグの編集の★の下で付けられます。</p>'}`;
+    <div class="row"><button class="ghost" id="lblExport" ${names.length ? '' : 'disabled'}>今あるラベルを全部ファイルに書き出す</button></div>`;
   $('#lblToFile').onchange = async e => {
     try { await api('/api/labels', { to_file: e.target.checked }); S.labelsToFile = e.target.checked; toast(e.target.checked ? 'これからはラベルを曲のファイルにも書きます（今あるものは「書き出す」で）' : 'ラベルは Kanade の中だけに保存します'); }
     catch (er) { toast(er.message, true); }
@@ -1097,18 +1144,13 @@ async function renderLabelSettings() {
     if (!(await ask(`ラベルの付いた曲のファイルに、ラベルを書きます（ほかのタグはそのまま）。よろしいですか？`, '書き出す'))) return;
     try { await api('/api/labels', { export: true }); S.jobWatching = true; pollJob(); } catch (er) { toast(er.message, true); }
   };
-  box.querySelector('.lbl-list')?.addEventListener('click', async e => {
-    const see = e.target.closest('[data-lsee]'), ren = e.target.closest('[data-lren]'), del = e.target.closest('[data-ldelall]');
-    if (see) { $('#settings').close(); S.search = `label:=${qq(see.dataset.lsee)}`; $('#search').value = S.search; navigate('songs'); return; }
-    if (ren) { const v = await askText('新しい名前', ren.dataset.lren, '変える'); if (v && v !== ren.dataset.lren) { await editLabels([], { rename: [ren.dataset.lren, v] }); renderLabelSettings(); } return; }
-    if (del && await ask(`ラベル「${del.dataset.ldelall}」を ${S.labels[del.dataset.ldelall]}曲から外しますか？（曲はそのまま）`, '外す')) { await editLabels([], { del: del.dataset.ldelall }); renderLabelSettings(); }
-  });
 }
 
 async function setTrackSettings(ids, values) {
   try {
     const r = await api('/api/tracks/settings', { ids, values });
     replaceTracks(r.tracks);
+    if (Object.prototype.hasOwnProperty.call(values, 'rating')) renderRatingNav();
     drawRows();
     if (S.view === 'nowplaying' && ids.includes(S.queue[S.qi])) render();
     return r;
@@ -1855,10 +1897,14 @@ function renderPlNav() {
   const nav = $('#plNav');
   const shown = S.pls.filter(p => !PL_HIDE.has(p.id));
   const hid = S.pls.length - shown.length;
-  nav.innerHTML = (shown.length
+  const smart = [['recent', '最近追加'], ['top', 'よく聴く']];
+  const smartHtml = smart.map(([view, label]) => `<button data-nav="${view}">${label}</button>`).join('');
+  const smartSep = smart.some(([view]) => !NAV_HIDE.has(view)) ? '<div class="pl-nav-sep"></div>' : '';
+  nav.innerHTML = smartHtml + smartSep + (shown.length
     ? shown.map(p => `<button data-pl="${p.id}" title="${esc(p.name)}${p.rule ? `\n自動：${esc(p.rule.q || 'すべての曲')}` : ''}"><span>${p.rule ? '<i class="auto-pl">✦</i>' : ''}${esc(p.name)}</span><span class="n">${plIds(p).length}</span></button>`).join('')
     : hid ? '' : '<div class="pl-empty">「＋」で作るか、曲やアルバムを「＋」へドラッグ</div>')
     + (hid ? `<button class="pl-hidden-note" data-plall title="隠しているプレイリストは、一覧（☰）から開けます。右クリックで戻せます">隠している ${hid}件</button>` : '');
+  applyNavHide();
   updateChrome();
 }
 
@@ -2082,8 +2128,24 @@ async function editRule(p = null, preset = null, { addTo = null } = {}) {
 
 $('#plNav').onclick = e => {
   if (e.target.closest('[data-plall]')) { navigate('playlists'); return; }
+  const view = e.target.closest('button[data-nav]');
+  if (view) { navigate(view.dataset.nav); return; }
   const b = e.target.closest('[data-pl]');
   if (b) { navigate('playlist', +b.dataset.pl); }
+};
+$('#labelNav').onclick = e => {
+  const b = e.target.closest('[data-label]');
+  if (!b) return;
+  S.search = `label:=${qq(b.dataset.label)}`;
+  $('#search').value = S.search;
+  navigate('songs');
+};
+$('#ratingNav').onclick = e => {
+  const b = e.target.closest('[data-rating]');
+  if (!b) return;
+  S.search = `rating:=${b.dataset.rating}`;
+  $('#search').value = S.search;
+  navigate('songs');
 };
 $('#plNav').oncontextmenu = e => {
   const b = e.target.closest('[data-pl]');
@@ -2133,6 +2195,16 @@ for (const el of [$('#plNav'), $('#btnNewPl')]) {
   });
 }
 $('#btnPlAll').onclick = e => { e.stopPropagation(); navigate('playlists'); };
+$('#btnLabelAll').onclick = e => {
+  e.stopPropagation();
+  S.search = ''; $('#search').value = '';
+  navigate('label-list');
+};
+$('#btnRatingAll').onclick = e => {
+  e.stopPropagation();
+  S.search = ''; $('#search').value = '';
+  navigate('rating-list');
+};
 $('#btnNewPl').onclick = e => {
   e.stopPropagation();
   const r = e.currentTarget.getBoundingClientRect();
@@ -2283,6 +2355,12 @@ function plCovers(tracks) {
   }
   return out;
 }
+function plArtHtml(tracks, fallback = '♪') {
+  const covers = plCovers(tracks);
+  const art = covers.length >= 4 ? `<div class="pl-art four">${covers.map(u => `<img loading="lazy" src="${u}" alt="">`).join('')}</div>`
+    : `<div class="pl-art">${covers[0] ? `<img loading="lazy" src="${covers[0]}" alt="">` : fallback}</div>`;
+  return art;
+}
 async function editPlaylistNote(p) {
   const note = await askText(`「${p.name}」の説明（どんなときに聴くか、など。空にすると消えます）：`, p.note || '', '保存');
   if (note === null || note === (p.note || '')) return;
@@ -2297,20 +2375,24 @@ async function editPlaylistNote(p) {
 function showPlaylists(c) {
   $('#viewTitle').textContent = 'プレイリスト';
   const q = normStr(S.search);
+  const smart = [
+    { view: 'recent', name: '最近追加', mark: '↻', note: '追加した順に表示', tracks: S.tracks.slice().sort((a, b) => (b.added || 0) - (a.added || 0)) },
+    { view: 'top', name: 'よく聴く', mark: '★', note: '再生回数の多い順に表示', tracks: S.tracks.filter(t => t.play_count > 0).sort((a, b) => b.play_count - a.play_count || (b.last_played || 0) - (a.last_played || 0)) },
+  ].filter(p => !q || normStr(`${p.name} ${p.note}`).includes(q));
   const list = S.pls.filter(p => !q || normStr(p.name + ' ' + (p.note || '')).includes(q));
   c.innerHTML = `<div class="pl-page">
     <div class="row pl-actions"><button class="primary" data-a="new">＋ 新しいプレイリスト</button><button data-a="auto">＋ 自動のプレイリスト</button>
-      <button class="ghost" data-a="preset">よく使う自動のプレイリスト ▾</button><span class="muted" style="margin-left:auto">${S.pls.length}件</span></div>
-    ${list.length ? `<div class="pl-grid">${list.map(p => {
+      <button class="ghost" data-a="preset">よく使う自動のプレイリスト ▾</button><span class="muted" style="margin-left:auto">${S.pls.length + 2}件</span></div>
+    ${smart.length || list.length ? `<div class="pl-grid">${smart.map(p => `<div class="pl-card" data-smart="${p.view}" title="${p.name}">
+        ${plArtHtml(p.tracks, p.mark)}<div class="name">${p.name}</div>
+        <div class="sub">${p.tracks.length}曲 · 自動</div><div class="note">${p.note}</div></div>`).join('')}${list.map(p => {
       const tracks = plIds(p).map(id => S.byId.get(id)).filter(Boolean);
-      const covers = plCovers(tracks);
-      const art = covers.length >= 4 ? `<div class="pl-art four">${covers.map(u => `<img loading="lazy" src="${u}" alt="">`).join('')}</div>`
-        : `<div class="pl-art">${covers[0] ? `<img loading="lazy" src="${covers[0]}" alt="">` : '♪'}</div>`;
+      const art = plArtHtml(tracks);
       return `<div class="pl-card" data-pl="${p.id}" title="${esc(p.name)}">${art}
         <div class="name">${p.rule ? '<i class="auto-pl">✦</i>' : ''}${esc(p.name)}</div>
         <div class="sub">${tracks.length}曲 · ${fmt(sum(tracks, t => t.duration))}${p.rule ? ' · 自動' : ''}</div>
         ${p.note ? `<div class="note">${esc(p.note)}</div>` : p.rule ? `<div class="note muted"><code>${esc(p.rule.q || 'すべての曲')}</code></div>` : ''}</div>`;
-    }).join('')}</div>` : `<div class="empty-msg">${S.pls.length ? '見つかりませんでした。' : 'プレイリストはまだありません。上のボタンか、曲やアルバムを左の「＋」へドラッグして作れます。'}</div>`}
+    }).join('')}</div>` : '<div class="empty-msg">見つかりませんでした。</div>'}
   </div>`;
   const page = c.firstElementChild;
   page.onclick = e => {
@@ -2321,6 +2403,8 @@ function showPlaylists(c) {
       const r = e.target.closest('[data-a]').getBoundingClientRect();
       return showMenu(r.left, r.bottom + 4, RULE_PRESETS.map(pr => ({ label: pr.name, fn: () => editRule(null, pr) })));
     }
+    const smart = e.target.closest('[data-smart]');
+    if (smart) return navigate(smart.dataset.smart);
     const card = e.target.closest('.pl-card');
     if (card) navigate('playlist', +card.dataset.pl);
   };
@@ -2328,8 +2412,103 @@ function showPlaylists(c) {
     const card = e.target.closest('.pl-card');
     if (!card) return;
     e.preventDefault();
+    if (card.dataset.smart) {
+      showMenu(e.clientX, e.clientY, [{ label: '開く', fn: () => navigate(card.dataset.smart) }]);
+      return;
+    }
     plMenu(S.pls.find(x => x.id === +card.dataset.pl), e.clientX, e.clientY);
   };
+}
+
+function showLabelList(c) {
+  $('#viewTitle').textContent = 'ラベル一覧';
+  const all = labelNames(), q = normStr(S.search);
+  const list = all.filter(name => !q || normStr(name).includes(q));
+  c.innerHTML = `<div class="meta-list-page"><div class="row pl-actions"><span class="muted">${list.length}件</span></div>
+    ${list.length ? `<div class="meta-list">${list.map(name => `<button class="meta-list-row" data-label-item="${esc(name)}"><span class="lbl">${esc(name)}</span><span class="count">${S.labels[name]}曲</span></button>`).join('')}</div>`
+      : `<div class="empty-msg">${all.length ? '見つかりませんでした。' : 'ラベルはまだありません。'}</div>`}
+  </div>`;
+  const box = c.querySelector('.meta-list');
+  if (box) {
+    box.onclick = e => {
+      const b = e.target.closest('[data-label-item]');
+      if (!b) return;
+      S.search = `label:=${qq(b.dataset.labelItem)}`;
+      $('#search').value = S.search;
+      navigate('songs');
+    };
+    box.oncontextmenu = e => {
+      const b = e.target.closest('[data-label-item]');
+      if (!b) return;
+      e.preventDefault();
+      showMenu(e.clientX, e.clientY, [
+        { label: 'ラベル名を置換…', fn: () => replaceLabelFromList(b.dataset.labelItem) },
+        { label: 'このラベルを消す…', fn: () => deleteLabelFromList(b.dataset.labelItem) },
+      ]);
+    };
+  }
+}
+
+async function deleteLabelFromList(name) {
+  const count = S.labels[name] || 0;
+  if (!(await ask(`ラベル「${name}」を ${count}曲から外しますか？（曲はそのまま）`, '外す'))) return;
+  if (await editLabels([], { del: name })) render();
+}
+
+async function replaceLabelFromList(oldName) {
+  const entered = await askText(`「${oldName}」の置き換え先のラベル名`, oldName, '置換');
+  if (entered === null) return;
+  const newName = entered.trim();
+  if (!newName) { toast('ラベル名を入れてください', true); return; }
+  if ([...newName].length > 40) { toast('ラベル名は40文字以内で入力してください', true); return; }
+  if (newName === oldName) return;
+  const count = S.labels[oldName] || 0;
+  const mergeNote = S.labels[newName] ? `「${newName}」が付いた曲には統合されます。` : '';
+  if (!(await ask(`「${oldName}」の ${count}曲を「${newName}」に置き換えます。${mergeNote}`, '置換'))) return;
+  const result = await editLabels([], { rename: [oldName, newName] });
+  if (result) render();
+}
+
+function showRatingList(c) {
+  $('#viewTitle').textContent = '評価一覧';
+  const counts = ratingCounts(), q = normStr(S.search);
+  const all = [5, 4, 3, 2, 1].filter(rating => counts[rating]);
+  const list = all.filter(rating => !q || normStr(`${rating} ${'★'.repeat(rating)} ${'☆'.repeat(5 - rating)}`).includes(q));
+  c.innerHTML = `<div class="meta-list-page"><div class="row pl-actions"><span class="muted">${list.length}件</span></div>
+    ${list.length ? `<div class="meta-list">${list.map(rating => `<button class="meta-list-row" data-rating-item="${rating}"><span class="rating-stars"><b>${'★'.repeat(rating)}</b><i>${'☆'.repeat(5 - rating)}</i></span><span class="count">${counts[rating]}曲</span></button>`).join('')}</div>`
+      : `<div class="empty-msg">${all.length ? '見つかりませんでした。' : '評価のついた曲はありません。'}</div>`}
+  </div>`;
+  const box = c.querySelector('.meta-list');
+  if (box) {
+    box.onclick = e => {
+      const b = e.target.closest('[data-rating-item]');
+      if (!b) return;
+      S.search = `rating:=${b.dataset.ratingItem}`;
+      $('#search').value = S.search;
+      navigate('songs');
+    };
+    box.oncontextmenu = e => {
+      const b = e.target.closest('[data-rating-item]');
+      if (!b) return;
+      e.preventDefault();
+      showMenu(e.clientX, e.clientY, [{ label: '評価を一括置換…', fn: () => replaceRatingFromList(+b.dataset.ratingItem) }]);
+    };
+  }
+}
+
+async function replaceRatingFromList(oldRating) {
+  const entered = await askText('変更後の評価（0〜5。0 は評価なし）', String(oldRating), '変更');
+  if (entered === null) return;
+  const value = entered.trim();
+  if (!/^[0-5]$/.test(value)) { toast('評価は0〜5の数字で入力してください', true); return; }
+  const newRating = Number(value);
+  if (newRating === oldRating) return;
+  const ids = S.tracks.filter(t => Number(t.rating) === oldRating).map(t => t.id);
+  if (!ids.length) return;
+  const target = newRating ? `★${newRating}` : '評価なし';
+  if (!(await ask(`${ids.length}曲の評価を ★${oldRating} から「${target}」に変更しますか？`, '変更'))) return;
+  const result = await setTrackSettings(ids, { rating: newRating });
+  if (result) render();
 }
 
 function showPlaylist(c) {
@@ -3863,7 +4042,8 @@ const EQ_PRESETS = {
   classical: ['クラシック', [3, 2, 1, 0, 0, 0, -1, -1, 1, 2]],
   loudness: ['小さい音でも聴きやすく', [5, 4, 1, 0, -1, 0, -1, 0, 3, 5]],
 };
-const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), eqUser: [], resume: false, xfade: 0, xfAlbum: true, rate: 1, karaoke: false },
+const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), eqUser: [], resume: false, xfade: 0, xfAlbum: true, rate: 1, karaoke: false,
+  fxMode: 'off', fxEffects: ['spectrum'], fxStyle: 'auto', tagQuickEditLock: false },
   JSON.parse(localStorage.getItem('mp.playback') || '{}'));
 const savePB = () => localStorage.setItem('mp.playback', JSON.stringify(PB));
 if (!Array.isArray(PB.eqUser)) PB.eqUser = [];
@@ -3889,9 +4069,12 @@ function ensureGraph() {
       return b;
     });
     const gain = ctx.createGain();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.82;
     const inG = ctx.createGain(), outG = ctx.createGain(), pre = ctx.createGain();
     src.connect(inG); inG.connect(pre);
-    [...filters, gain, ctx.destination].reduce((a, b) => (a.connect(b), b));
+    [...filters, gain, analyser, ctx.destination].reduce((a, b) => (a.connect(b), b));
     // クロスフェードで終わりかけの曲を鳴らす（同じ EQ・音量・再生機器を通る）
     ctx.createMediaElementSource(AUDS[1]).connect(outG);
     outG.connect(pre);
@@ -3910,7 +4093,7 @@ function ensureGraph() {
     side.connect(hp); hp.connect(merge, 0, 0); hp.connect(merge, 0, 1);
     merge.connect(kOut); pre.connect(lp); lp.connect(kOut);
     kOut.connect(wet); wet.connect(filters[0]);
-    G = { ctx, filters, gain, inG, outG, dry, wet, gainOf: el => (el === AUDS[0] ? inG : outG) };
+    G = { ctx, filters, gain, analyser, inG, outG, dry, wet, gainOf: el => (el === AUDS[0] ? inG : outG) };
     applyKaraoke(true);
     applyEq();
     applyGain();
@@ -4011,6 +4194,18 @@ async function renderPlaybackSettings() {
 }
 $('#mouseSide').onchange = e => { PB.mouseSide = e.target.value; savePB(); };
 $('#lyricsOnline').onchange = e => { PB.lyricsOnline = e.target.checked; savePB(); lyrCache.clear(); S.lyr = null; };
+$('#tagQuickEditLock').onchange = e => {
+  PB.tagQuickEditLock = e.target.checked;
+  savePB();
+  const box = $('.tag-labels', $('#panelBody'));
+  if (S.panel === 'tags' && T && !S.tagEdit && box) renderTagLabels(box, T.ids);
+  const id = S.queue[S.qi];
+  if (id) for (const info of [$('#npInfo'), $('#queueInfo')]) {
+    if (!info) continue;
+    const labels = $('.tag-labels', info);
+    if (labels) renderTagLabels(labels, [id], false);
+  }
+};
 
 // イコライザーは再生バーの「EQ」から開く
 function renderEqPanel() {
@@ -4479,7 +4674,7 @@ async function pollCast() {
 
 function openBig(open = $('#big').hidden) {
   $('#big').hidden = !open;
-  if (open) { toggleEq(false); toggleCastPop(false); updateBig(); bigIdle(); ensureLyrics(); }
+  if (open) { toggleEq(false); toggleCastPop(false); updateBig(); bigIdle(); ensureLyrics(); applyFx(); }
   else if (S.bigFull) toggleFullscreen(false);
 }
 
@@ -4489,6 +4684,7 @@ function updateBig() {
   const full = trackArt(t, 'cover');
   $('#bigArt').innerHTML = full ? `<img src="${full}" alt="">` : '♪';
   $('#bigBg').style.backgroundImage = full ? `url("${trackArt(t)}")` : 'none';
+  extractFxPalette(full);
   $('#bigTitle').textContent = t ? tTitle(t) : '再生している曲はありません';
   $('#bigArtist').textContent = t ? tArtist(t) : '';
   $('#bigAlbum').textContent = t ? [t.album, t.year && String(t.year).slice(0, 4)].filter(Boolean).join(' · ') : '';
@@ -4546,6 +4742,245 @@ document.addEventListener('keydown', e => {
   if (!$('#big').hidden && e.code === 'KeyJ' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.closest?.('input, textarea, select')) $('#bigJk').click();
 });
 applyBigJk();
+
+let fxFrame = 0, fxFreq = null, fxWave = null, fxPalette = null;
+const fxPaletteCache = new Map();
+
+function extractFxPalette(src) {
+  if (!src) { fxPalette = null; return; }
+  if (fxPaletteCache.has(src)) { fxPalette = fxPaletteCache.get(src); return; }
+  const img = new Image();
+  img.onload = () => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = c.height = 32;
+      const x = c.getContext('2d', { willReadFrequently: true });
+      x.drawImage(img, 0, 0, 32, 32);
+      const d = x.getImageData(0, 0, 32, 32).data, bins = new Map();
+      for (let i = 0; i < d.length; i += 16) {
+        const r = d[i], g = d[i + 1], b = d[i + 2], a = d[i + 3];
+        if (a < 180) continue;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        if (max < 20 || max - min < 10) continue;
+        const key = `${r >> 4}-${g >> 4}-${b >> 4}`;
+        bins.set(key, (bins.get(key) || 0) + 1);
+      }
+      const colors = [...bins.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12)
+        .map(([key]) => key.split('-').map(v => (+v << 4) + 7))
+        .filter(rgb => rgb.reduce((a, v) => a + v, 0) > 90).slice(0, 5)
+        .map(rgb => `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`);
+      fxPalette = colors.length ? colors : ['#809aff', '#a9bcff', '#d6ddff'];
+      fxPaletteCache.set(src, fxPalette);
+    } catch { fxPalette = null; }
+  };
+  img.src = src;
+}
+
+function fxAverage(from, to) {
+  if (!fxFreq?.length) return 0;
+  let sum = 0, n = 0;
+  const start = Math.floor(fxFreq.length * from), end = Math.max(start + 1, Math.floor(fxFreq.length * to));
+  for (let i = start; i < end && i < fxFreq.length; i++) { sum += fxFreq[i]; n++; }
+  return n ? sum / n / 255 : 0;
+}
+
+function fxColor(i, count, value) {
+  if (PB.fxStyle === 'bands') {
+    if (i / count < 0.28) return fxPalette?.[0] || '#ff6878';
+    if (i / count < 0.62) return fxPalette?.[1] || '#62d9a4';
+    return fxPalette?.[2] || '#809aff';
+  }
+  if ((PB.fxStyle === 'cover' || PB.fxStyle === 'auto') && fxPalette?.length) return fxPalette[i % fxPalette.length];
+  if (PB.fxStyle === 'aurora') return `hsl(${145 + i / count * 110},82%,${42 + value * 28}%)`;
+  if (PB.fxStyle === 'rainbow') return `hsl(${i / count * 300 + 200},88%,${48 + value * 22}%)`;
+  if (PB.fxStyle === 'sunset') return `hsl(${330 - i / count * 330},88%,${55 + value * 18}%)`;
+  if (PB.fxStyle === 'mono') return `rgba(255,255,255,${0.38 + value * 0.62})`;
+  if (PB.fxStyle === 'auto') return `hsl(${(performance.now() * 0.018 + i / count * 220) % 360},88%,${48 + value * 26}%)`;
+  return i % 3 === 0 ? '#d6ddff' : i % 2 === 0 ? '#a9bcff' : '#809aff';
+}
+
+function drawFxSpectrum(x, rect) {
+  if (!fxFreq?.length) return;
+  const count = rect.width < 700 ? 64 : 96, gap = Math.max(2, rect.width / count * 0.28);
+  const barWidth = rect.width / count - gap;
+  for (let i = 0; i < count; i++) {
+    const p = Math.floor(Math.pow(i / count, 1.8) * (fxFreq.length - 1));
+    const value = fxFreq[p] / 255, height = Math.max(3, value * rect.height * 0.58);
+    x.fillStyle = fxColor(i, count, value);
+    x.beginPath();
+    x.roundRect(i * rect.width / count + gap / 2, rect.height - height - rect.height * 0.04, barWidth, height, Math.min(4, barWidth / 2));
+    x.fill();
+  }
+}
+
+function drawFxWave(x, rect) {
+  if (!G?.analyser) return;
+  if (!fxWave) fxWave = new Uint8Array(G.analyser.fftSize);
+  G.analyser.getByteTimeDomainData(fxWave);
+  const colors = fxPalette?.length ? fxPalette : ['#ff6878', '#62d9a4', '#809aff'];
+  for (let line = 0; line < 3; line++) {
+    x.save();
+    x.strokeStyle = colors[line % colors.length];
+    x.globalAlpha = 0.42;
+    x.lineWidth = line === 1 ? 2.4 : 1.2;
+    x.beginPath();
+    for (let px = 0; px < rect.width; px++) {
+      const p = Math.min(fxWave.length - 1, Math.floor(px / rect.width * fxWave.length));
+      const v = (fxWave[p] - 128) / 128;
+      const py = rect.height * 0.56 + (line - 1) * rect.height * 0.055 + v * rect.height * (line === 1 ? 0.34 : 0.24);
+      if (px === 0) x.moveTo(px, py); else x.lineTo(px, py);
+    }
+    x.stroke();
+    x.restore();
+  }
+}
+
+function drawFxParticles(x, rect) {
+  const bass = fxAverage(0, 0.14), mid = fxAverage(0.14, 0.45), treble = fxAverage(0.45, 1);
+  const colors = fxPalette?.length ? fxPalette : ['#ff6878', '#62d9a4', '#809aff'];
+  const now = performance.now();
+  for (let i = 0; i < 90; i++) {
+    const band = i % 3, level = [bass, mid, treble][band];
+    const px = ((i * 89 + now * (0.012 + band * 0.004)) % (rect.width + 80)) - 40;
+    const py = rect.height * (0.18 + ((i * 47) % 70) / 100) - Math.sin(now * 0.0015 + i) * 18 * level;
+    x.fillStyle = colors[band % colors.length];
+    x.globalAlpha = 0.22 + level * 0.5;
+    x.beginPath();
+    x.arc(px, py, 2 + level * (8 + i % 5), 0, Math.PI * 2);
+    x.fill();
+  }
+  x.globalAlpha = 1;
+}
+
+function drawFxGlow(x, rect) {
+  const levels = [fxAverage(0, 0.14), fxAverage(0.14, 0.45), fxAverage(0.45, 1)];
+  const colors = fxPalette?.length ? fxPalette : ['#ff6878', '#62d9a4', '#809aff'];
+  const spots = [[0.18, 0.64], [0.5, 0.38], [0.82, 0.58]];
+  for (let i = 0; i < 3; i++) {
+    x.save();
+    x.globalAlpha = 0.34 + levels[i] * 0.5;
+    x.fillStyle = colors[i % colors.length];
+    x.filter = `blur(${24 + levels[i] * 35}px)`;
+    x.beginPath();
+    x.arc(rect.width * spots[i][0], rect.height * spots[i][1], rect.width * (0.12 + levels[i] * 0.24), 0, Math.PI * 2);
+    x.fill();
+    x.restore();
+  }
+}
+
+function drawFxDj(x, rect) {
+  const bass = fxAverage(0, 0.14), mid = fxAverage(0.14, 0.45), treble = fxAverage(0.45, 1);
+  const colors = fxPalette?.length ? fxPalette : ['#ff6878', '#62d9a4', '#809aff'];
+  const cx = rect.width / 2, cy = rect.height * 0.58, now = performance.now();
+  x.save();
+  x.translate(cx, cy);
+  x.rotate(now * 0.00012);
+  x.globalAlpha = 0.34 + bass * 0.38;
+  x.strokeStyle = colors[0];
+  x.lineWidth = 1 + bass * 5;
+  for (let r = 80 + bass * 90, i = 0; r < Math.max(rect.width, rect.height) * 0.65; r += 95 + mid * 35, i++) {
+    x.beginPath();
+    x.ellipse(0, 0, r * (1 + treble * 0.12), r * 0.42, i % 2 ? now * 0.00008 : -now * 0.00008, 0, Math.PI * 2);
+    x.stroke();
+  }
+  x.restore();
+  x.save();
+  x.globalCompositeOperation = 'screen';
+  x.fillStyle = colors[2 % colors.length];
+  x.globalAlpha = treble * 0.12;
+  x.fillRect(0, 0, rect.width, rect.height);
+  x.restore();
+}
+
+function applyFx() {
+  if (PB.fxMode === 'front') { PB.fxMode = 'back'; savePB(); }
+  if (!['off', 'back'].includes(PB.fxMode)) PB.fxMode = 'off';
+  if (!['auto', 'cover', 'bands', 'blue', 'aurora', 'rainbow', 'sunset', 'mono'].includes(PB.fxStyle)) PB.fxStyle = 'auto';
+  if (!Array.isArray(PB.fxEffects)) PB.fxEffects = ['spectrum'];
+  PB.fxEffects = [...new Set(PB.fxEffects.filter(e => ['spectrum', 'wave', 'particles', 'glow', 'dj', 'cover'].includes(e)))];
+  $('#big').classList.toggle('fx-back', PB.fxMode === 'back');
+  $('#big').classList.toggle('effect-cover', PB.fxEffects.includes('cover'));
+  $('#big').classList.toggle('effect-dj', PB.fxEffects.includes('dj'));
+  $('#bigSpectrum').hidden = PB.fxMode === 'off' || !PB.fxEffects.some(e => ['spectrum', 'wave', 'particles', 'glow', 'dj'].includes(e));
+  $('#bigFx').classList.toggle('on', PB.fxMode !== 'off');
+  $('#bigFx').title = `背景エフェクト：${{ off: '非表示', back: 'ジャケットの後ろ' }[PB.fxMode]}（右クリックで選択）`;
+  if (PB.fxMode !== 'off') {
+    ensureGraph();
+    if (G?.analyser) {
+      fxFreq = new Uint8Array(G.analyser.frequencyBinCount);
+      fxWave = new Uint8Array(G.analyser.fftSize);
+    }
+  }
+  drawFx();
+  bigIdle();
+}
+
+function drawFx() {
+  if (fxFrame) cancelAnimationFrame(fxFrame);
+  fxFrame = 0;
+  const canvas = $('#bigSpectrum');
+  if ($('#big').hidden || PB.fxMode === 'off') return;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) { fxFrame = requestAnimationFrame(drawFx); return; }
+  const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+  const w = Math.round(rect.width * dpr), h = Math.round(rect.height * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const x = canvas.getContext('2d');
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  x.clearRect(0, 0, rect.width, rect.height);
+  if (G?.analyser && fxFreq) G.analyser.getByteFrequencyData(fxFreq);
+  if (PB.fxEffects.includes('spectrum')) drawFxSpectrum(x, rect);
+  if (PB.fxEffects.includes('wave')) drawFxWave(x, rect);
+  if (PB.fxEffects.includes('particles')) drawFxParticles(x, rect);
+  if (PB.fxEffects.includes('glow')) drawFxGlow(x, rect);
+  if (PB.fxEffects.includes('dj')) drawFxDj(x, rect);
+  fxFrame = requestAnimationFrame(drawFx);
+}
+
+function setFxMode(mode) {
+  PB.fxMode = mode;
+  savePB();
+  applyFx();
+}
+
+function setFxEffect(effect) {
+  if (!Array.isArray(PB.fxEffects)) PB.fxEffects = [];
+  PB.fxEffects = PB.fxEffects.includes(effect) ? PB.fxEffects.filter(e => e !== effect) : [...PB.fxEffects, effect];
+  savePB();
+  applyFx();
+}
+
+function setFxStyle(style) {
+  PB.fxStyle = style;
+  savePB();
+  applyFx();
+}
+
+function showFxMenu(button) {
+  const r = button.getBoundingClientRect();
+  const modes = { off: '非表示', back: 'ジャケットの後ろ' };
+  const effects = { spectrum: 'スペクトラム', wave: '波形', particles: 'パーティクル', glow: '光のグラデーション', dj: 'DJ風', cover: 'ジャケットの拡散' };
+  const styles = { auto: 'おまかせ', cover: 'ジャケットから', bands: '低・中・高', blue: 'ブルー', aurora: 'オーロラ', rainbow: 'レインボー', sunset: '夕焼け', mono: 'モノクロ' };
+  showMenu(r.left - 100, r.bottom + 6, [
+    { label: 'エフェクト', sub: Object.entries(effects).map(([effect, label]) => ({ label: `${PB.fxEffects.includes(effect) ? '☑ ' : '☐ '}${label}`, fn: () => setFxEffect(effect) })) },
+    { label: '表示位置', sub: Object.entries(modes).map(([mode, label]) => ({ label: `${PB.fxMode === mode ? '✓ ' : '　'}${label}`, fn: () => setFxMode(mode) })) },
+    { label: 'デザイン', sub: Object.entries(styles).map(([style, label]) => ({ label: `${PB.fxStyle === style ? '✓ ' : '　'}${label}`, fn: () => setFxStyle(style) })) },
+  ]);
+}
+
+$('#bigFx').onclick = () => {
+  const modes = ['off', 'back'];
+  setFxMode(modes[(modes.indexOf(PB.fxMode) + 1) % modes.length]);
+};
+$('#bigFx').addEventListener('contextmenu', e => {
+  e.preventDefault();
+  showFxMenu(e.currentTarget);
+});
+document.addEventListener('keydown', e => {
+  if (!$('#big').hidden && e.code === 'KeyW' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.closest?.('input, textarea, select')) $('#bigFx').click();
+});
+applyFx();
+
 $('#bigShuffle').onclick = () => $('#btnShuffle').click();
 $('#bigRepeat').onclick = () => $('#btnRepeat').click();
 $('#bigMute').onclick = () => $('#btnMute').click();
@@ -4605,8 +5040,60 @@ document.addEventListener('keydown', e => {
 
 // ---------- 再生中・キュー ----------
 
+async function renderNowInfo(t, target = null) {
+  const el = target || $('#npInfo');
+  if (!el) return;
+  el.innerHTML = '<span class="muted">読み込んでいます…</span>';
+  let extra = {};
+  try { const r = await api(`/api/tracks/${t.id}/info`); extra = r.extra || {}; } catch {}
+  const rows = [
+    ['タイトル', tTitle(t), 'title'], ['アーティスト', tArtist(t), 'tartist'], ['アルバム', t.album, 'album'],
+    ['アルバムアーティスト', t.albumartist, 'artist'], ['作曲者', t.composer, 'composer'], ['作詞者', t.lyricist, 'lyricist'],
+    ['ジャンル', t.genre, 'genre'], ['年', t.year, 'year'], ['トラック', t.track], ['ディスク', t.disc],
+    ['形式', t.format?.toUpperCase(), 'format'], ['ビットレート', t.bitrate ? `${Math.round(t.bitrate / 1000)} kbps` : ''],
+    ['サンプルレート', t.sample_rate ? `${(t.sample_rate / 1000).toFixed(1)} kHz` : ''],
+    ['ビット深度', t.bits ? `${t.bits} bit` : ''], ['容量', t.size ? fmtSize(t.size) : ''],
+    ['再生時間', t.duration ? fmt(t.duration) : ''], ['ファイル', t.path || t.file, 'file'],
+  ].filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '');
+  el.innerHTML = `<div class="np-info-head"><span><b>基本情報</b>${isHiRes(t) ? ` <b class="hr" title="ハイレゾ（${esc(qualityText(t))}）">HR</b>` : ''}</span><button class="ghost" data-np-edit>タグを編集</button></div>` +
+    `<div class="tag-stars stars" title="評価（同じ★をもう一度押すと消える）">${starsHtml(t.rating)}</div>` +
+    '<div class="tag-labels" title="ラベル"></div>' +
+    `<dl>${rows.map(([k, v, action]) => `<dt>${esc(k)}</dt><dd>${action
+      ? `<button class="np-info-link" data-info-nav="${action}">${esc(String(v))}</button>`
+      : esc(String(v))}</dd>`).join('')}</dl>`;
+  el.querySelector('[data-np-edit]').onclick = () => openPanel('tags', true, [t.id]);
+  renderTagLabels($('.tag-labels', el), [t.id], false);
+  $('dl', el).onclick = async e => {
+    const b = e.target.closest('[data-info-nav]');
+    if (!b) return;
+    const action = b.dataset.infoNav;
+    if (action === 'file') { reveal(t.id); return; }
+    if (el.id === 'queueInfo' && S.panel === 'queue') {
+      await closePanel();
+      if (S.panel === 'queue') return;
+    }
+    if (action === 'album') { navigate('album', albumKey(t)); return; }
+    if (action === 'title' || action === 'format') {
+      S.search = action === 'title' ? `title:=${qv(b.textContent)}` : `format:${qv(b.textContent)}`;
+      $('#search').value = S.search;
+      navigate('songs');
+      return;
+    }
+    navigate('group', { type: action, value: GROUPERS[action](t) });
+  };
+  $('.tag-stars', el).onclick = e => {
+    const star = e.target.closest('[data-r]');
+    if (!star || PB.tagQuickEditLock) return;
+    const current = S.byId.get(t.id) || t;
+    const rating = (current.rating || 0) === +star.dataset.r ? 0 : +star.dataset.r;
+    $('.tag-stars', el).innerHTML = starsHtml(rating);
+    setTrackSettings([t.id], { rating });
+  };
+}
+
 function showNowPlaying(c) {
   S.mode = 'now';
+  if (!['queue', 'lyrics', 'info'].includes(S.npTab)) S.npTab = 'queue';
   $('#viewTitle').textContent = VIEW_TITLES.nowplaying;
   const t = S.byId.get(S.queue[S.qi]);
   if (!t) { c.innerHTML = '<div class="empty-msg">再生している曲はありません。</div>'; return; }
@@ -4621,41 +5108,31 @@ function showNowPlaying(c) {
       </div>
     </div>
     <div class="np-right">
-      <div class="np-tabs"><button data-np="queue" class="${S.npTab !== 'lyrics' ? 'on' : ''}">キュー</button><button data-np="lyrics" class="${S.npTab === 'lyrics' ? 'on' : ''}">歌詞</button></div>
-      <div id="npQueue" ${S.npTab === 'lyrics' ? 'hidden' : ''}></div>
+      <div class="np-tabs"><button data-np="queue" class="${S.npTab === 'queue' ? 'on' : ''}">キュー</button><button data-np="lyrics" class="${S.npTab === 'lyrics' ? 'on' : ''}">歌詞</button><button data-np="info" class="${S.npTab === 'info' ? 'on' : ''}">基本情報</button></div>
+      <div id="npQueue" ${S.npTab === 'queue' ? '' : 'hidden'}></div>
       <div id="npLyrics" class="np-lyrics" ${S.npTab === 'lyrics' ? '' : 'hidden'}><span class="muted">読み込んでいます…</span></div>
+      <div id="npInfo" class="np-info" ${S.npTab === 'info' ? '' : 'hidden'}><span class="muted">読み込んでいます…</span></div>
     </div></div>`;
   renderQueueInto($('#npQueue'));
+  if (S.npTab === 'info') renderNowInfo(t);
+  if (S.npTab === 'queue') renderQueueInto($('#npQueue'));
   $('.np-tabs', c).onclick = e => {
     const b = e.target.closest('[data-np]');
     if (!b) return;
     S.npTab = b.dataset.np;
+    S.queueTab = S.npTab;
     $$('.np-tabs button', c).forEach(x => x.classList.toggle('on', x === b));
-    $('#npQueue').hidden = S.npTab === 'lyrics';
+    $('#npQueue').hidden = S.npTab !== 'queue';
     $('#npLyrics').hidden = S.npTab !== 'lyrics';
-    if (S.npTab !== 'lyrics') { delete $('.np-right', c).dataset.qcur; renderQueueInto($('#npQueue')); }
+    $('#npInfo').hidden = S.npTab !== 'info';
+    if (S.npTab === 'queue') { delete $('.np-right', c).dataset.qcur; renderQueueInto($('#npQueue')); }
+    if (S.npTab === 'info') renderNowInfo(t);
     if (S.lrc) { S.lrc.cur = -2; updateLrc(curTime()); }
   };
   getLyrics(t).then(({ text, online }) => {
     const el = $('#npLyrics');
     if (!el || S.queue[S.qi] !== t.id) return;
-    renderLyrics(el, t.id, text);
-    if (online) {
-      // ネットで見つけた歌詞：どこから来たかを出して、曲に保存できるように
-      el.insertAdjacentHTML('afterbegin', `<div class="lyr-src">LRCLIB で見つけました（${esc(online.matched)}）
-        <button class="ghost" id="lyrSave">曲に保存</button></div>`);
-      $('#lyrSave').onclick = async () => {
-        try {
-          await withAudioReleased([t.id], async () => {
-            const r = await api('/api/tags', { ids: [t.id], fields: { lyrics: text } });
-            replaceTracks(r.tracks);
-          });
-          lyrCache.delete(t.id);
-          toast('歌詞を曲のタグに保存しました');
-          $('.lyr-src', el)?.remove();
-        } catch (e) { toast(e.message, true); }
-      };
-    }
+    renderLyrics(el, t.id, text, online);
   }).catch(() => {});
 }
 
@@ -4677,36 +5154,126 @@ function parseLrc(text) {
   return lines.sort((a, b) => a.t - b.t);
 }
 
+function shiftLrcTimestamps(text, delta) {
+  const original = String(text || '');
+  let count = 0, beforeZero = false;
+  const shifted = original.replace(/\[(\d{1,3}):(\d{1,2})(?:([.:])(\d{1,3}))?\]/g,
+    (stamp, minText, secText, separator, fraction = '') => {
+      count++;
+      const precision = Math.max(1, fraction.length);
+      const unit = 10 ** precision;
+      const current = (Number(minText) * 60 + Number(secText)) * unit
+        + Number(fraction || 0) * 10 ** (precision - fraction.length);
+      const next = current + Math.round(delta * unit);
+      if (next < 0) { beforeZero = true; return stamp; }
+      const minutes = Math.floor(next / (60 * unit));
+      const remainder = next - minutes * 60 * unit;
+      const seconds = Math.floor(remainder / unit);
+      const decimal = String(remainder % unit).padStart(precision, '0');
+      return `[${String(minutes).padStart(minText.length, '0')}:${String(seconds).padStart(secText.length, '0')}${separator || '.'}${decimal}]`;
+    });
+  return { text: beforeZero ? original : shifted, count, beforeZero };
+}
+
+function formatLrcStamp(seconds) {
+  const centiseconds = Math.max(0, Math.floor(seconds * 100));
+  const minutes = String(Math.floor(centiseconds / 6000)).padStart(2, '0');
+  const secs = String(Math.floor(centiseconds % 6000 / 100)).padStart(2, '0');
+  const fraction = String(centiseconds % 100).padStart(2, '0');
+  return `[${minutes}:${secs}.${fraction}]`;
+}
+
 S.lrc = null;
-function renderLyrics(el, tid, text) {
+function renderLyrics(el, tid, text, online = null) {
   const lrc = parseLrc(text);
   S.lrc = lrc ? { tid, lines: lrc, cur: -1 } : null;
+  const offset = S.byId.get(tid)?.lyrics_offset || 0;
+  const controls = lrc || online ? `<div class="lyr-adjust">
+    ${lrc ? `<button class="ghost" data-lyr-shift="-0.1" title="歌詞を0.1秒早める">−</button>
+      <span class="muted" data-lyr-offset>${offset >= 0 ? '+' : ''}${offset.toFixed(1)}秒</span>
+      <button class="ghost" data-lyr-shift="0.1" title="歌詞を0.1秒遅らせる">＋</button>` : ''}
+    ${online ? `<span class="lyr-online" title="LRCLIB で見つかりました（${esc(online.matched)}）">
+      <span class="muted">LRCLIB</span><button class="ghost" data-lyr-save="${tid}">曲に保存</button></span>` : ''}
+  </div>` : '';
   if (lrc) {
     el.classList.add('synced');
-    el.innerHTML = lrc.map((l, i) => `<div class="lrc" data-li="${i}" data-t="${l.t}">${esc(l.text) || '♪'}</div>`).join('');
-    el.onclick = e => { const l = e.target.closest('[data-t]'); if (l) seekTo(+l.dataset.t); };  // 行を押すとそこへ
+    el.dataset.lyricTrack = String(tid);
+    el.innerHTML = `${lrc.map((l, i) => `<div class="lrc" data-li="${i}" data-t="${l.t}">${esc(l.text) || '♪'}</div>`).join('')}${controls}`;
   } else {
     el.classList.remove('synced');
-    el.innerHTML = text ? esc(text) : '<span class="muted">歌詞は入っていません。タグの編集の「歌詞」で入れるか、曲と同じ名前の .lrc ファイルを置いてください。</span>';
+    delete el.dataset.lyricTrack;
+    el.innerHTML = `${text ? esc(text) : '<span class="muted">歌詞は入っていません。タグの編集の「歌詞」で入れるか、曲と同じ名前の .lrc ファイルを置いてください。</span>'}${controls}`;
   }
+  el.onclick = e => {
+    const save = e.target.closest('[data-lyr-save]');
+    if (save) { saveLyricsToTrack(tid, text); return; }
+    const shift = e.target.closest('[data-lyr-shift]');
+    if (shift) {
+      adjustLyricsOffset(tid, +(S.byId.get(tid)?.lyrics_offset || 0) + +shift.dataset.lyrShift, el);
+      return;
+    }
+    const line = e.target.closest('[data-t]');
+    if (line) seekTo(Math.max(0, +line.dataset.t + (S.byId.get(tid)?.lyrics_offset || 0)));
+  };
   updateLrc(curTime());
+}
+
+async function saveLyricsToTrack(tid, text) {
+  const buttons = $$('.np-lyrics [data-lyr-save]').filter(button => button.dataset.lyrSave === String(tid));
+  buttons.forEach(button => { button.disabled = true; });
+  try {
+    await withAudioReleased([tid], async () => {
+      const r = await api('/api/tags', { ids: [tid], fields: { lyrics: text } });
+      replaceTracks(r.tracks);
+    });
+    lyrCache.delete(tid);
+    toast('歌詞を曲のタグに保存しました');
+    buttons.forEach(button => button.closest('.lyr-online')?.remove());
+  } catch (e) {
+    buttons.forEach(button => { button.disabled = false; });
+    toast(e.message, true);
+  }
+}
+
+const lyricOffsetSaves = new Map();
+function adjustLyricsOffset(tid, value, el) {
+  const t = S.byId.get(tid);
+  if (!t) return;
+  const offset = Math.max(-30, Math.min(30, Math.round(value * 10) / 10));
+  t.lyrics_offset = offset;
+  const label = $('[data-lyr-offset]', el);
+  if (label) label.textContent = `${offset >= 0 ? '+' : ''}${offset.toFixed(1)}秒`;
+  if (S.lrc?.tid === tid) { S.lrc.cur = -2; updateLrc(curTime()); }
+  if (S.lyr?.tid === tid) { S.lyr.cur = -2; updateLyricsUI(curTime()); }
+
+  const previous = lyricOffsetSaves.get(tid) || Promise.resolve();
+  const saving = previous.then(async () => {
+    const r = await api('/api/tracks/settings', { ids: [tid], values: { lyrics_offset: offset } });
+    replaceTracks(r.tracks);
+  }).catch(e => toast(e.message, true));
+  lyricOffsetSaves.set(tid, saving);
+  saving.finally(() => {
+    if (lyricOffsetSaves.get(tid) === saving) lyricOffsetSaves.delete(tid);
+  });
 }
 
 function updateLrc(cur) {
   const L = S.lrc;
   if (!L || L.tid !== S.queue[S.qi]) return;
-  const el = $('#npLyrics');
-  if (!el || el.hidden) return;
+  const offset = S.byId.get(L.tid)?.lyrics_offset || 0;
   let i = -1;
-  for (let k = 0; k < L.lines.length && L.lines[k].t <= cur + 0.15; k++) i = k;
+  for (let k = 0; k < L.lines.length && L.lines[k].t + offset <= cur + 0.15; k++) i = k;
   if (i === L.cur) return;
   L.cur = i;
-  $$('.lrc.now', el).forEach(x => x.classList.remove('now'));
-  const line = el.querySelector(`[data-li="${i}"]`);
-  if (line) {
-    line.classList.add('now');
-    line.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }
+  const targets = $$('.np-lyrics.synced').filter(el => el.dataset.lyricTrack === String(L.tid));
+  targets.forEach(el => {
+    $$('.lrc.now', el).forEach(x => x.classList.remove('now'));
+    const line = el.querySelector(`[data-li="${i}"]`);
+    if (line) {
+      line.classList.add('now');
+      if (el.getClientRects().length) line.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  });
 }
 
 // ---------- 再生バー・大きい画面の歌詞 ----------
@@ -4759,7 +5326,7 @@ function updateLyricsUI(cur) {
   const t = S.byId.get(S.queue[S.qi]);
   const L = S.lyr && t && S.lyr.tid === t.id && !S.lyr.loading ? S.lyr : null;
   let i = -1;
-  if (L?.lines) for (let k = 0; k < L.lines.length && L.lines[k].t <= cur + 0.15; k++) i = k;
+  if (L?.lines) for (let k = 0; k < L.lines.length && L.lines[k].t + (t.lyrics_offset || 0) <= cur + 0.15; k++) i = k;
   if (L && i === L.cur) return;  // 行が変わっていなければ何もしない
   if (L) L.cur = i;
   // ミニプレイヤー：今の行と次の行を送る
@@ -4781,6 +5348,21 @@ function updateLyricsUI(cur) {
   $('#bigNext2').hidden = !!showBig;
   if (!showBig) return;
   if (L.lines) {
+    if ($('#big').classList.contains('jk')) {
+      bl.className = 'big-lyrics';
+      bl.innerHTML = L.lines.map((line, k) =>
+        `<div class="bl${k === i ? ' now' : ''}" data-li="${k}" data-t="${line.t}">${esc(line.text || '♪')}</div>`
+      ).join('');
+      bl.onclick = e => {
+        const line = e.target.closest('[data-t]');
+        if (line) seekTo(Math.max(0, +line.dataset.t + (t.lyrics_offset || 0)));
+      };
+      requestAnimationFrame(() => {
+        const now = bl.querySelector('.bl.now');
+        if (now) now.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      });
+      return;
+    }
     const at = k => (L.lines[k] ? esc(L.lines[k].text || '♪') : '');
     bl.className = 'big-lyrics';
     bl.innerHTML = `<div class="bl">${at(i - 1)}</div><div class="bl now">${i >= 0 ? at(i) : '…'}</div><div class="bl">${at(i + 1)}</div><div class="bl">${at(i + 2)}</div>`;
@@ -4806,7 +5388,29 @@ $('#bigLyr').onclick = async () => {
 
 // キューは順番どおりの 1 本のリスト。再生した曲は薄く、再生中は色付き。曲が進んだらそこまでスクロールする
 function renderQueueInto(el) {
-  if (!S.queue.length) { el.innerHTML = '<div class="empty-msg">キューは空です。</div>'; return; }
+  const rightQueue = el === $('#panelBody');
+  if (rightQueue) {
+    if (S.queueTab === 'lyrics') {
+      el.innerHTML = '<div id="queueLyrics" class="np-lyrics"><span class="muted">読み込んでいます…</span></div>';
+      const t = S.byId.get(S.queue[S.qi]);
+      const lyricEl = $('#queueLyrics');
+      if (t) getLyrics(t).then(({ text, online }) => {
+        if (lyricEl?.isConnected && S.queue[S.qi] === t.id) renderLyrics(lyricEl, t.id, text, online);
+      });
+      return;
+    }
+    if (S.queueTab === 'info') {
+      el.innerHTML = '<div id="queueInfo" class="np-info"><span class="muted">読み込んでいます…</span></div>';
+      const t = S.byId.get(S.queue[S.qi]);
+      if (t) renderNowInfo(t, $('#queueInfo'));
+      else $('#queueInfo').innerHTML = '<div class="empty-msg">再生中の曲がありません。</div>';
+      return;
+    }
+  }
+  if (!S.queue.length) {
+    el.innerHTML = '<div class="empty-msg">キューは空です。</div>';
+    return;
+  }
   const scroller = el.closest('.panel-body, .np-right') || el;
   const keep = scroller.scrollTop;
   if (!el.querySelector('.qitem')) delete scroller.dataset.qcur;   // 開いたばかりなら再生中へ
@@ -4814,8 +5418,10 @@ function renderQueueInto(el) {
     const t = S.byId.get(id);
     if (!t) return '';
     const cls = i === S.qi ? ' cur' : i < S.qi ? ' done' : '';
+    const art = trackArt(t);
     return `<div class="qitem${cls}" data-i="${i}">
       <span class="qn">${i === S.qi ? '♪' : i + 1}</span>
+      ${art ? `<img class="q-art" src="${esc(art)}" alt="" loading="lazy" draggable="false">` : '<span class="q-art q-art-empty">♪</span>'}
       <div class="qi"><div>${t.isVideo ? '<span class="q-mv" title="ミュージックビデオ">MV</span>' : ''}${esc(tTitle(t))}</div><div class="a">${esc(tArtist(t))}</div></div>
       <span class="muted">${fmt(t.duration)}</span>
       ${i === S.qi ? '' : '<button class="ghost" data-rm title="キューから外す">✕</button>'}</div>`;
@@ -4825,36 +5431,59 @@ function renderQueueInto(el) {
   const rest = S.queue.slice(S.qi + 1).reduce((s, id) => s + (S.byId.get(id)?.duration || 0), 0);
   el.innerHTML = `
       <div class="q-head"><span>${S.queue.length}曲 · 残り ${S.queue.length - S.qi - 1}曲（${fmt(rest)}）</span>
-      <button class="ghost" data-act="arrange" title="同じアーティストやアルバムが続かないよう、次の曲を並べ替える">曲順を整える</button>
-      <button class="ghost" data-act="save" title="このキューをプレイリストにする">プレイリストに</button>
-      <button class="ghost" data-act="clear" title="再生中より後の曲をキューから消す">次からを消す</button></div>
+      <button class="ghost" data-act="menu" title="キューのほかの操作">⋯</button></div>
     ${from > 0 ? `<div class="muted q-more">前に ${from}曲</div>` : ''}
     ${S.queue.slice(from, to).map((id, k) => item(id, from + k)).join('')}
     ${to < S.queue.length ? `<div class="muted q-more">ほか ${S.queue.length - to}曲</div>` : ''}`;
   const refresh = () => { if (S.panel === 'queue') renderPanel(); if (S.view === 'nowplaying') render(); saveState(); castHintNext(); };
-  el.onclick = e => {
-    const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act === 'clear') { S.queue = S.queue.slice(0, S.qi + 1); refresh(); return; }
-    if (act === 'save') { newPlaylist(S.queue.slice()); return; }
-    if (act === 'arrange') {
-      const from = Math.max(0, S.qi + 1), rest = S.queue.slice(from);
-      const ordered = [];
-      const artist = id => normStr(tArtist(S.byId.get(id)));
-      const album = id => { const t = S.byId.get(id); return normStr(`${t?.albumartist || t?.artist || ''}|${t?.album || ''}`); };
-      while (rest.length) {
-        let best = 0, bestScore = Infinity;
-        for (let i = 0; i < rest.length; i++) {
-          const cand = rest[i], a = artist(cand), al = album(cand), n = ordered.length;
-          let score = 0;
-          for (let back = 1; back <= Math.min(3, n); back++) {
-            if (a && a === artist(ordered[n - back])) score += back === 1 ? 80 : 25 / back;
-            if (al && al === album(ordered[n - back])) score += back === 1 ? 120 : 20 / back;
-          }
-          if (score < bestScore) { best = i; bestScore = score; }
+  const clearQueueAfter = () => { S.queue = S.queue.slice(0, S.qi + 1); refresh(); };
+  const arrangeQueueAfter = () => {
+    const from = Math.max(0, S.qi + 1), rest = S.queue.slice(from);
+    const ordered = [];
+    const artist = id => normStr(tArtist(S.byId.get(id)));
+    const album = id => { const t = S.byId.get(id); return normStr(`${t?.albumartist || t?.artist || ''}|${t?.album || ''}`); };
+    while (rest.length) {
+      let best = 0, bestScore = Infinity;
+      for (let i = 0; i < rest.length; i++) {
+        const cand = rest[i], a = artist(cand), al = album(cand), n = ordered.length;
+        let score = 0;
+        for (let back = 1; back <= Math.min(3, n); back++) {
+          if (a && a === artist(ordered[n - back])) score += back === 1 ? 80 : 25 / back;
+          if (al && al === album(ordered[n - back])) score += back === 1 ? 120 : 20 / back;
         }
-        ordered.push(rest.splice(best, 1)[0]);
+        if (score < bestScore) { best = i; bestScore = score; }
       }
-      S.queue.splice(from, ordered.length, ...ordered); refresh(); toast('同じアーティスト・アルバムが続きにくい順にしました'); return;
+      ordered.push(rest.splice(best, 1)[0]);
+    }
+    S.queue.splice(from, ordered.length, ...ordered);
+    refresh();
+    toast('同じアーティスト・アルバムが続きにくい順にしました');
+  };
+  const showQueueMenu = (x, y) => {
+    showMenu(x, y, [
+      { label: 'プレイリストにする', fn: () => newPlaylist(S.queue.slice()) },
+      { label: '曲順を整える', fn: arrangeQueueAfter, disabled: S.qi < 0 || S.qi >= S.queue.length - 1 },
+      { label: '次からを消す', fn: clearQueueAfter, disabled: S.qi < 0 || S.qi >= S.queue.length - 1 },
+    ]);
+  };
+  el.onclick = e => {
+    const tab = e.target.closest('[data-qtab]');
+    if (tab) {
+      S.queueTab = tab.dataset.qtab;
+      S.npTab = S.queueTab;
+      renderPanel();
+      if (S.queueTab === 'lyrics') {
+        requestAnimationFrame(() => updateLrc(curTime()));
+      }
+      return;
+    }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'clear') { clearQueueAfter(); return; }
+    if (act === 'arrange') { arrangeQueueAfter(); return; }
+    if (act === 'menu') {
+      const r = e.target.closest('[data-act]').getBoundingClientRect();
+      showQueueMenu(r.left - 120, r.bottom + 4);
+      return;
     }
     const it = e.target.closest('.qitem');
     if (it && e.target.closest('[data-rm]')) {
@@ -4871,8 +5500,11 @@ function renderQueueInto(el) {
   // 右クリック：ここから再生・キューから外す と、いつもの曲のメニュー（アルバムを開く・エクスプローラーで表示など）
   el.oncontextmenu = e => {
     const it = e.target.closest('.qitem');
-    if (!it) return;
     e.preventDefault();
+    if (!it) {
+      showQueueMenu(e.clientX, e.clientY);
+      return;
+    }
     const i = +it.dataset.i, id = S.queue[i];
     const remove = () => { S.queue.splice(i, 1); if (i < S.qi) S.qi--; refresh(); };
     const info = () => openPanel('tags', false, [id]);
@@ -4924,8 +5556,19 @@ async function closePanel() {
 }
 $('#panelClose').onclick = closePanel;
 
+$('#panelTabs').onclick = e => {
+  const b = e.target.closest('[data-qtab]');
+  if (!b) return;
+  S.queueTab = b.dataset.qtab;
+  renderPanel();
+};
+
 function renderPanel() {
-  $('#panelTitle').textContent = S.panel === 'tags' ? (S.tagEdit ? 'タグの編集' : '基本情報') : 'キュー';
+  const isQueue = S.panel === 'queue';
+  $('#panelTitle').textContent = S.panel === 'tags' ? (S.tagEdit ? 'タグの編集' : '基本情報') : '';
+  $('#panelTitle').hidden = isQueue;
+  $('#panelTabs').hidden = !isQueue;
+  if (isQueue) $$('#panelTabs [data-qtab]').forEach(b => b.classList.toggle('on', b.dataset.qtab === S.queueTab));
   $('#btnQueue').classList.toggle('on', S.panel === 'queue');
   if (S.panel === 'tags') renderTagPanel();
   else if (S.panel === 'queue') { T = null; renderQueueInto($('#panelBody')); }
@@ -4978,7 +5621,7 @@ async function renderTagPanel() {
   try {
     if (ts.length === 1) {
       info = await api(`/api/tracks/${ts[0].id}/info`);
-      extra[ts[0].id] = info.extra;
+      extra[ts[0].id] = { ...info.extra, lyrics: info.extra?.lyrics || info.lrc || '' };
     } else {
       extra = (await api('/api/tracks/extra', { ids: ts.map(t => t.id) })).extra;
     }
@@ -5054,7 +5697,9 @@ function renderTagPanelWith(tsBase, info, extra) {
     <div class="tag-stars stars" title="評価（このアプリだけに保存。同じ★をもう一度押すと消える）">${starsHtml(same('rating'))}</div>
     <div class="tag-labels" title="ラベル（自分で自由に付ける。検索の label:〇〇・条件のプレイリストで使えます）"></div>
     <div class="tag-tabs">${TAG_TABS.map(([k, l]) => `<button data-tt="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
-    ${S.tagEdit ? '' : '<div class="view-note">見るだけの状態です。書き換えるときは下の「✎ 編集する」を押してください。</div>'}
+    ${S.tagEdit ? '' : `<div class="view-note">${PB.tagQuickEditLock
+      ? '見るだけの状態です。★とラベルも変更するには下の「✎ 編集する」を押してください。'
+      : 'ほかのタグは見るだけです。★とラベルはこの画面で直接変更できます。'}</div>`}
     <fieldset class="tag-fs" ${S.tagEdit ? '' : 'disabled'}>
     <section class="tt" data-tsec="play" ${tab === 'play' ? '' : 'hidden'}>
       <p class="muted tt-note">このアプリだけの設定です（ファイルは書き換えません）。下の「保存」で決まります。${multi ? `<b>選んだ ${ts.length}曲すべて</b>に同じ設定をします。` : ''}</p>
@@ -5082,7 +5727,20 @@ function renderTagPanelWith(tsBase, info, extra) {
       <p class="muted tt-note">一覧の並べ替えに使う読みです（「ほしのみらい」など）。空なら、ふつうの名前で並びます。</p>
       <div class="tag-form">${form(SORT_LAYOUT)}</div>
     </section>
-    <section class="tt" data-tsec="lyrics" ${tab === 'lyrics' ? '' : 'hidden'}><div class="tag-form">${form([['lyrics', '歌詞', 'area']])}</div></section>
+    <section class="tt" data-tsec="lyrics" ${tab === 'lyrics' ? '' : 'hidden'}>
+      <div class="lyrics-edit-tools">
+        <div class="lyrics-edit-row">
+          <span>全時刻を</span><input id="lyrShiftSeconds" type="number" min="0.1" step="0.1" value="0.1" aria-label="一括移動する秒数" ${multi ? 'disabled title="1曲だけ選んで使えます"' : ''}>
+          <span>秒</span><button type="button" class="ghost" id="lyrShiftMinus" title="全時刻を入力秒数分早める" ${multi ? 'disabled' : ''}>−</button>
+          <button type="button" class="ghost" id="lyrShiftPlus" title="全時刻を入力秒数分遅らせる" ${multi ? 'disabled' : ''}>＋</button><span class="muted">一括移動</span>
+        </div>
+        <div class="lyrics-edit-row">
+          <button type="button" class="ghost" id="lyrTimeMode" aria-pressed="false" ${multi ? 'disabled title="1曲だけ選んで使えます"' : ''}>時刻入力モード</button>
+          <span class="muted">ON中はEnterで現在行の時刻を再生位置にし、次の行へ進みます</span>
+        </div>
+      </div>
+      <div class="tag-form">${form([['lyrics', '歌詞', 'area']])}</div>
+    </section>
 
     <section class="tt" data-tsec="file" ${tab === 'file' ? '' : 'hidden'}>
       ${multi ? '<p class="muted tt-note">1曲だけ選ぶと、ファイルの情報が出ます。</p>'
@@ -5160,7 +5818,7 @@ ${S.tagEdit ? '' : '<p class="muted tt-note">書き出しとコピーは今の�
   renderTagLabels($('.tag-labels', body), T.ids);
   $('.tag-stars', body).onclick = e => {
     const s = e.target.closest('[data-r]');
-    if (!s || !S.tagEdit) return;
+    if (!s || (!S.tagEdit && PB.tagQuickEditLock)) return;
     const r = (same('rating') || 0) === +s.dataset.r ? 0 : +s.dataset.r;
     ts.forEach(t => { t.rating = r; });
     $('.tag-stars', body).innerHTML = starsHtml(r);
@@ -5187,6 +5845,74 @@ ${S.tagEdit ? '' : '<p class="muted tt-note">書き出しとコピーは今の�
     if (!k) return;
     T.dirty.add(k);
     e.target.closest('label').classList.add('dirty');
+  };
+  const lyricsField = $('textarea[data-k="lyrics"]', body);
+  const lyricModeButton = $('#lyrTimeMode', body);
+  let lyricTimeMode = false;
+  const setLyricTimeMode = enabled => {
+    lyricTimeMode = enabled;
+    lyricModeButton.classList.toggle('primary', enabled);
+    lyricModeButton.classList.toggle('ghost', !enabled);
+    lyricModeButton.textContent = enabled ? '時刻入力モード ON' : '時刻入力モード';
+    lyricModeButton.setAttribute('aria-pressed', String(enabled));
+  };
+  const markLyricsDirty = () => {
+    T.dirty.add('lyrics');
+    lyricsField.closest('label').classList.add('dirty');
+  };
+  const shiftAllLyrics = direction => {
+    const amount = Number($('#lyrShiftSeconds', body).value);
+    if (!Number.isFinite(amount) || amount <= 0) { toast('移動秒数は0より大きい数を入れてください', true); return; }
+    const delta = direction * amount;
+    const result = shiftLrcTimestamps(lyricsField.value, delta);
+    if (!result.count) { toast('時刻つきの歌詞がありません', true); return; }
+    if (result.beforeZero) { toast('時刻が0秒未満になるため、一括変更できません', true); return; }
+    if (result.text === lyricsField.value) { toast('時刻に変更はありません', true); return; }
+    const start = lyricsField.selectionStart, end = lyricsField.selectionEnd;
+    lyricsField.value = result.text;
+    lyricsField.focus();
+    lyricsField.setSelectionRange(Math.min(start, result.text.length), Math.min(end, result.text.length));
+    markLyricsDirty();
+    toast(`${result.count}個の時刻を${amount.toFixed(1)}秒${delta < 0 ? '早め' : '遅らせ'}ました`);
+  };
+  $('#lyrShiftMinus', body).onclick = () => shiftAllLyrics(-1);
+  $('#lyrShiftPlus', body).onclick = () => shiftAllLyrics(1);
+  lyricModeButton.onclick = () => setLyricTimeMode(!lyricTimeMode);
+  lyricsField.onkeydown = e => {
+    if (e.key !== 'Enter' || e.isComposing || !lyricTimeMode) return;
+    const tid = T.ids.length === 1 ? T.ids[0] : null;
+    if (tid == null || S.queue[S.qi] !== tid || S.byId.get(tid)?.isVideo) {
+      setLyricTimeMode(false);
+      toast('時刻を入れるには、編集中の曲を再生してください', true);
+      return;
+    }
+    const seconds = curTime();
+    if (!Number.isFinite(seconds)) { toast('再生位置を取得できません', true); return; }
+    const start = lyricsField.selectionStart;
+    const lineStart = lyricsField.value.lastIndexOf('\n', start - 1) + 1;
+    const foundLineEnd = lyricsField.value.indexOf('\n', start);
+    const lineEnd = foundLineEnd < 0 ? lyricsField.value.length : foundLineEnd;
+    const line = lyricsField.value.slice(lineStart, lineEnd);
+    const indent = line.match(/^\s*/)[0];
+    const body = line.slice(indent.length);
+    const oldTimestamps = body.match(/^((?:\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])+)/);
+    if (!(oldTimestamps ? body.slice(oldTimestamps[0].length) : body).trim()) {
+      e.preventDefault();
+      toast('時刻を付ける歌詞行にカーソルを置いてください', true);
+      return;
+    }
+    e.preventDefault();
+    const offsets = [...lyricsField.value.matchAll(/^\[offset:\s*([+-]?\d+)\]/gim)];
+    const lrcOffset = offsets.length ? Number(offsets[offsets.length - 1][1]) / 1000 : 0;
+    const stamp = formatLrcStamp(seconds + lrcOffset);
+    const updatedLine = oldTimestamps
+      ? `${indent}${stamp}${body.slice(oldTimestamps[0].length)}`
+      : `${indent}${stamp} ${body}`;
+    lyricsField.value = lyricsField.value.slice(0, lineStart) + updatedLine + lyricsField.value.slice(lineEnd);
+    const nextLineStart = lyricsField.value.indexOf('\n', lineStart);
+    const cursor = nextLineStart < 0 ? lyricsField.value.length : nextLineStart + 1;
+    lyricsField.setSelectionRange(cursor, cursor);
+    markLyricsDirty();
   };
   body.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.target.matches('.tag-form input[data-k]')) saveTags(); };
   if (S.tagEdit) {
@@ -5633,7 +6359,7 @@ function showSettingsTab(tab) {
   if (tab === 'lib') renderDiscogs();
   if (tab === 'lib') renderAcoustid();
   if (tab === 'play') renderPlaybackSettings();
-  if (tab === 'ops') $('#mouseSide').value = PB.mouseSide || 'nav';
+  if (tab === 'ops') { $('#mouseSide').value = PB.mouseSide || 'nav'; $('#tagQuickEditLock').checked = !!PB.tagQuickEditLock; }
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
   if (tab === 'ops') { renderAutoStart(); renderNavOpts(); renderPort(); }
   if (tab === 'ops') { $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
@@ -8093,15 +8819,37 @@ pollCd();
 
 // 左のメニューの開け閉め（覚えておく）
 // 左のメニューで出す項目（設定の「操作」で選ぶ）
-const NAV_ITEMS = [['nowplaying', '再生中', '[data-nav="nowplaying"]'], ['recent', '最近追加', '[data-nav="recent"]'], ['top', 'よく聴く', '[data-nav="top"]'],
+const NAV_ITEMS = [['nowplaying', '再生中', '[data-nav="nowplaying"]'],
+  ['songs', '曲', '#nav [data-tab="songs"]'], ['albums', 'アルバム', '#nav [data-tab="albums"]'],
+  ['artists', 'アーティスト', '#nav [data-tab="artists"]'], ['genres', 'ジャンル', '#nav [data-tab="genres"]'],
+  ['years', '年', '#nav [data-tab="years"]'], ['folders', 'フォルダ', '#nav [data-tab="folders"]'],
+  ['videos', 'ミュージックビデオ', '#nav [data-tab="videos"]'],
+  ['recent', '最近追加', '[data-nav="recent"]'], ['top', 'よく聴く', '[data-nav="top"]'],
   ['listening', '聴いた記録', '[data-nav="listening"]'],
-  ['videos', 'ミュージックビデオ', '#libSub [data-tab="videos"]'], ['cd', 'CD の取り込み（CD を入れたとき）', '#navCd'], ['pl', 'プレイリスト', '.fold-head[data-fold="pl"], #plNav']];
+  ['cd', 'CD の取り込み（CD を入れたとき）', '#navCd'],
+  ['pl', 'プレイリスト', '.fold-head[data-fold="pl"], #plNav'], ['labels', 'ラベル', '#labelHead, #labelNav'], ['rating', '評価', '#ratingHead, #ratingNav']];
 const NAV_HIDE = new Set(JSON.parse(localStorage.getItem('mp.navHide') || '[]'));
+const MUSIC_NAV_ITEMS = [['songs', '曲'], ['albums', 'アルバム'], ['artists', 'アーティスト'],
+  ['genres', 'ジャンル'], ['years', '年'], ['folders', 'フォルダ'],
+  ['videos', 'ミュージックビデオ', 'ミュージックビデオ（読み込むフォルダの中の動画）']];
+let musicNavGrouped = localStorage.getItem('mp.musicNavGrouped') === '1';
 function applyNavHide() {
   for (const [k, , sel] of NAV_ITEMS) $$(sel).forEach(el => el.classList.toggle('user-hidden', NAV_HIDE.has(k)));
 }
+function renderMusicNav() {
+  const cdHidden = $('#navCd')?.hidden ?? true;
+  const cdBadge = $('#cdBadge')?.textContent || '';
+  const tabs = MUSIC_NAV_ITEMS.map(([key, label, title]) => `<button data-tab="${key}"${title ? ` title="${title}"` : ''}>${label}</button>`).join('');
+  const grouped = musicNavGrouped
+    ? `<button data-nav="library"><span><i class="caret" data-subtoggle title="開く・たたむ">▸</i>ミュージック</span></button><div class="subnav" id="libSub">${tabs}</div>`
+    : tabs;
+  $('#nav').innerHTML = `${grouped}<button data-nav="cd" id="navCd"${cdHidden ? ' hidden' : ''} title="CD を取り込む">CD の取り込み <span class="badge cd-badge" id="cdBadge">${esc(cdBadge)}</span></button>`;
+  applyNavHide();
+  updateChrome();
+}
 function renderNavOpts() {
   $('#navOpts').innerHTML = NAV_ITEMS.map(([k, l]) => `<label class="check"><input type="checkbox" data-navk="${k}" ${NAV_HIDE.has(k) ? '' : 'checked'}> ${l}</label>`).join('');
+  $('#musicNavGrouped').checked = musicNavGrouped;
   const hidden = S.pls.filter(p => PL_HIDE.has(p.id));
   $('#plHiddenBox').innerHTML = hidden.length ? `<p class="muted" style="margin:8px 0 4px">左のメニューで隠しているプレイリスト（一覧の「☰」からは開けます）</p>
     <ul class="folder-list">${hidden.map(p => `<li><span>${esc(p.name)}</span><button class="ghost" data-plshow="${p.id}">出す</button></li>`).join('')}</ul>` : '';
@@ -8112,13 +8860,21 @@ $('#navOpts').onchange = e => {
   if (e.target.checked) NAV_HIDE.delete(k); else NAV_HIDE.add(k);
   localStorage.setItem('mp.navHide', JSON.stringify([...NAV_HIDE]));
   applyNavHide();
+  if (k === 'recent' || k === 'top') renderPlNav();
+};
+$('#musicNavGrouped').onchange = e => {
+  musicNavGrouped = e.target.checked;
+  localStorage.setItem('mp.musicNavGrouped', musicNavGrouped ? '1' : '0');
+  renderMusicNav();
+  applySide();
 };
 $('#plHiddenBox').onclick = e => { const b = e.target.closest('[data-plshow]'); if (b) setPlHidden(+b.dataset.plshow, false); };
-const SIDE = Object.assign({ music: false, lib: true, pl: true }, JSON.parse(localStorage.getItem('mp.side') || '{}'));
+const SIDE = Object.assign({ music: true, pl: true, labels: true, rating: true }, JSON.parse(localStorage.getItem('mp.side') || '{}'));
+delete SIDE.lib;
 function applySide() {
   $('.app').classList.toggle('no-side', !!SIDE.hidden);
   $('.side').classList.toggle('open-music', !!SIDE.music);
-  for (const k of ['lib', 'pl']) {
+  for (const k of ['pl', 'labels', 'rating']) {
     $(`.fold-head[data-fold="${k}"]`).classList.toggle('closed', !SIDE[k]);
     $(`[data-fold-body="${k}"]`).classList.toggle('closed', !SIDE[k]);
   }
@@ -8136,17 +8892,19 @@ $('#btnSide').onclick = toggleSide;
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleSide(); }
 });
+renderMusicNav();
 applySide();
-applyNavHide();
 
 $('#nav').onclick = async e => {
   if (e.target.closest('[data-subtoggle]')) { SIDE.music = !SIDE.music; applySide(); return; }
-  const sub = e.target.closest('#libSub button[data-tab]');
-  if (sub) { navigate(sub.dataset.tab); return; }
+  const tab = e.target.closest('button[data-tab]');
+  if (tab) { navigate(tab.dataset.tab); return; }
   const b = e.target.closest('button[data-nav]');
   if (!b) return;
   navigate(b.dataset.nav === 'library' ? S.tab : b.dataset.nav);
 };
+$('#nowplayingNav').onclick = () => navigate('nowplaying');
+$('#listeningNav').onclick = () => navigate('listening');
 $('#vtabs').onclick = e => {
   const b = e.target.closest('button[data-tab]');
   if (!b) return;
@@ -8159,7 +8917,7 @@ $('#search').addEventListener('input', () => {
   searchTimer = setTimeout(() => {
     S.search = $('#search').value.trim();
     // 再生中の画面で検索したら曲の一覧へ
-    if (!isLibraryView() && !['recent', 'top', 'listening', 'untagged', 'playlist', 'playlists', 'videos'].includes(S.view)) { S.view = 'songs'; S.tab = 'songs'; }
+    if (!isLibraryView() && !['recent', 'top', 'listening', 'untagged', 'playlist', 'playlists', 'videos', 'label-list', 'rating-list'].includes(S.view)) { S.view = 'songs'; S.tab = 'songs'; }
     render();
   }, 150);
 });

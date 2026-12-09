@@ -2008,6 +2008,8 @@ class Handler(BaseHTTPRequestHandler):
                     clean[k] = max(0, min(5, int(x or 0)))
                 elif k == 'vol_adj':
                     clean[k] = max(-12.0, min(12.0, float(x or 0)))
+                elif k == 'lyrics_offset':
+                    clean[k] = max(-30.0, min(30.0, float(x or 0)))
                 elif k in ('start_time', 'end_time'):
                     clean[k] = float(x) if x not in (None, '') and float(x) > 0 else None
                 elif k in ('no_play', 'no_shuffle'):

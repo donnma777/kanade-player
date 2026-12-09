@@ -16,7 +16,8 @@ COLS = ['title', 'artist', 'album', 'albumartist', 'track', 'tracktotal', 'disc'
         'sample_rate', 'bits', 'lossless']
 # あとから足した列（古いデータベースに足す）
 USER_COLS = {'rating': 'INTEGER', 'vol_adj': 'REAL', 'start_time': 'REAL', 'end_time': 'REAL',
-             'no_play': 'INTEGER', 'no_shuffle': 'INTEGER', 'labels': 'TEXT'}   # labels：JSON の並び
+             'no_play': 'INTEGER', 'no_shuffle': 'INTEGER', 'labels': 'TEXT',  # labels：JSON の並び
+             'lyrics_offset': 'REAL'}
 ADDED_COLS = {'rg_track': 'REAL', 'rg_album': 'REAL', 'composer': 'TEXT', 'titlesort': 'TEXT',
               'artistsort': 'TEXT', 'albumsort': 'TEXT', 'albumartistsort': 'TEXT',
               'sample_rate': 'INTEGER', 'bits': 'INTEGER', 'lossless': 'INTEGER', 'lyricist': 'TEXT'}
