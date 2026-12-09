@@ -1433,3 +1433,8 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
   .player { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 0 8px; }
   .player .now { max-width: 64px; }
 }
+
+/* 読み込むフォルダ：タグを直したら付け直す */
+.folder-list li .fl-path { flex: 1; min-width: 0; }
+.folder-list li .fl-auto { flex: none; margin: 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.folder-list li .fl-auto:has(input:checked) { color: var(--text); }

@@ -510,16 +510,32 @@ def in_managed(path, c=None):
     return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(os.path.abspath(c['dir'])).rstrip('\\/') + os.sep)
 
 
+def auto_folders():
+    """タグを直したら付け直す、と選んだ読み込むフォルダ（今も読み込むフォルダにあるものだけ。normcase した形）"""
+    want = {os.path.normcase(os.path.abspath(f)) for f in (lib.get_setting('auto_rename_folders', []) or [])}
+    return {os.path.normcase(os.path.abspath(f)) for f in lib.folders()} & want
+
+
 def managed_rename(tracks):
-    """管理フォルダの自動の付け直し（タグを保存したあと）。→ (新しい曲の情報, できなかったもの)"""
+    """自動の付け直し（タグを保存したあと）。管理フォルダ（設定でオンのとき）と、
+    「タグを直したら付け直す」を選んだ読み込むフォルダの曲。→ (新しい曲の情報, できなかったもの)"""
     c = managed_conf()
-    if not c['auto']:
+    autos = auto_folders()
+    if not c['auto'] and not autos:
         return [], []
-    ts = [t for t in tracks if t and in_managed(t['path'], c)]
-    if not ts or lib.status['scanning'] or jobs.state['running']:
+    tracks = [t for t in tracks if t]
+    ts = [t for t in tracks if in_managed(t['path'], c)] if c['auto'] else []
+    roots = lib.folders()
+    # 管理フォルダの中の曲は管理フォルダの設定に従う（読み込むフォルダのチェックでは動かさない）
+    fs = [t for t in tracks if not in_managed(t['path'], c)
+          and os.path.normcase(organize.find_root(t['path'], roots) or '') in autos] if autos else []
+    if not (ts or fs) or lib.status['scanning'] or jobs.state['running']:
         return [], []
     pattern, opts = name_rule()
-    items, errors = organize.plan(ts, [c['dir']], pattern, opts)
+    items, errors = organize.plan(ts, [c['dir']], pattern, opts) if ts else ([], [])
+    if fs:
+        i2, e2 = organize.plan(fs, roots, pattern, opts)
+        items, errors = items + i2, errors + e2
     if not items:
         return [], [f'{os.path.basename(e["from"])}: {e["error"]}' for e in errors]
     moved, failed = apply_moves(items, auto=True)
@@ -1131,6 +1147,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(remote_state_lean())
         if path == '/api/settings':
             return self._json({'folders': lib.folders(), **lib.excludes(),
+                               'auto_folders': lib.get_setting('auto_rename_folders', []) or [],
                                'hidden_files': lib.get_setting('hidden_files', []),
                                'artist_aliases': alias_groups(lib.get_setting('artist_aliases', []))})
         if path == '/api/hidden':
@@ -1509,10 +1526,18 @@ class Handler(BaseHTTPRequestHandler):
             lib.set_setting('folders', folders)
             lib.set_setting('exclude_dirs', ex_dirs)
             lib.set_setting('exclude_patterns', patterns)
+            if 'auto_folders' in body:
+                keep = {os.path.normcase(f) for f in folders}
+                lib.set_setting('auto_rename_folders', [os.path.normpath(f) for f in body.get('auto_folders') or []
+                                                        if isinstance(f, str) and os.path.normcase(os.path.normpath(f)) in keep])
             lib.scan()
             if WATCH:
                 WATCH.set_roots(lib.folders())
-            return self._json({'folders': lib.folders(), **lib.excludes()})
+            return self._json({'folders': lib.folders(), **lib.excludes(), 'auto_folders': lib.get_setting('auto_rename_folders', []) or []})
+        if path == '/api/settings/auto-folders':
+            # 読み込むフォルダの「タグを直したら付け直す」だけを保存（読み直しはしない）
+            lib.set_setting('auto_rename_folders', list(dict.fromkeys(os.path.normpath(f) for f in body.get('folders') or [] if isinstance(f, str) and f.strip())))
+            return self._json({'auto_folders': lib.get_setting('auto_rename_folders', [])})
         if path == '/api/pick-folder':
             return self._json({'path': (hooks['pick_folder'] or pick_folder)()})
         if path == '/api/save-csv':

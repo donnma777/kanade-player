@@ -6482,12 +6482,13 @@ function renderCands() {
 
 // ---------- 設定 ----------
 
-const SET = { folders: [], exclude_dirs: [] };
+const SET = { folders: [], exclude_dirs: [], auto: [] };
 async function openSettings(tab) {
   let r;
   try { r = await api('/api/settings'); } catch (e) { toast(e.message, true); return; }
   SET.folders = r.folders;
   SET.exclude_dirs = r.exclude_dirs || [];
+  SET.auto = r.auto_folders || [];
   $('#patternInput').value = (r.exclude_patterns || []).join('\n');
   $$('.folder-box').forEach(renderFolderBox);
   // フォルダがまだなければライブラリから
@@ -6531,12 +6532,14 @@ function renderConvenienceTools() {
   else renderYtmTool();
 }
 $$('#settings [data-close]').forEach(b => { b.onclick = () => $('#settings').close(); });
+const ncase = p => p.replace(/[\\/]+$/, '').toLowerCase();
+const isAutoFolder = f => SET.auto.some(a => ncase(a) === ncase(f));
 function renderFolderBox(box) {
   const key = box.dataset.list;
   const list = SET[key];
   box.innerHTML = `
     <ul class="folder-list">${list.length
-      ? list.map((f, i) => `<li><span>${esc(f)}</span><button class="ghost" data-rm="${i}" title="外す">✕</button></li>`).join('')
+      ? list.map((f, i) => `<li><span class="fl-path">${esc(f)}</span>${key === 'folders' ? `<label class="check fl-auto" title="この中の曲のタグを直したら、「ファイル名の整理」の並べ方でファイル名とフォルダも付け直す"><input type="checkbox" data-auto="${i}" ${isAutoFolder(f) ? 'checked' : ''}> タグを直したら付け直す</label>` : ''}<button class="ghost" data-rm="${i}" title="外す">✕</button></li>`).join('')
       : `<li class="none">${key === 'folders' ? 'まだフォルダがありません' : 'なし'}</li>`}</ul>
     <div class="row">
       <button data-pick>フォルダを選ぶ…</button>
@@ -6547,6 +6550,16 @@ function renderFolderBox(box) {
     p = (p || '').trim().replace(/^"(.*)"$/, '$1');
     if (p && !list.includes(p)) list.push(p);
     renderFolderBox(box);
+  };
+  box.onchange = async e => {
+    const cb = e.target.closest('[data-auto]');
+    if (!cb) return;
+    const f = list[+cb.dataset.auto];
+    if (cb.checked && !(await ask(`「${f.replace(/[\\/]+$/, '').split(/[\\/]/).pop()}」フォルダの中の曲は、タグを直すとファイル名とフォルダも自動で付け直します（並べ方は「整理」→「ファイル名の整理」のもの）。\n\nほかのソフト（MediaGo・iTunes・同期ソフトなど）でも使っているフォルダには付けないでください。ファイルの場所が変わると、そちらのプレイリストなどが切れます。`, '付け直す'))) { cb.checked = false; return; }
+    SET.auto = SET.auto.filter(a => ncase(a) !== ncase(f));
+    if (cb.checked) SET.auto.push(f);
+    // すでに保存されているフォルダなら、すぐ覚える（読み直しはしない）。足したばかりのフォルダは「保存して読み込む」で
+    try { SET.auto = (await api('/api/settings/auto-folders', { folders: SET.auto })).auto_folders; } catch (err) { toast(err.message, true); }
   };
   box.onclick = async e => {
     const rm = e.target.closest('[data-rm]');
@@ -6892,10 +6905,10 @@ function orgAliases(body) {
 $('#btnSettingsSave').onclick = async () => {
   try {
     const r = await api('/api/settings', {
-      folders: SET.folders, exclude_dirs: SET.exclude_dirs,
+      folders: SET.folders, exclude_dirs: SET.exclude_dirs, auto_folders: SET.auto,
       exclude_patterns: $('#patternInput').value.split('\n').map(s => s.trim()).filter(Boolean),
     });
-    SET.folders = r.folders;
+    SET.folders = r.folders; SET.auto = r.auto_folders || [];
     $('#settings').close();
     S.wasScanning = true;
     pollStatus();
