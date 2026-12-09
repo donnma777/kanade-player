@@ -611,7 +611,9 @@ function render() {
     else if (v === 'label-list') showLabelList(c);
     else if (v === 'rating-list') showRatingList(c);
   }
-  $('#zoomBox').hidden = S.mode !== 'grid';
+  $('#zoomBox').hidden = S.mode !== 'grid' || albView() === 'list';
+  $('#albView').hidden = S.mode !== 'grid';
+  $$('#albView [data-av]').forEach(b => b.classList.toggle('on', b.dataset.av === albView()));
   updateAlbSortBtn();
   updateToolbar();
   updateStatus();
@@ -1541,14 +1543,26 @@ function showGrid(c, tracks, sortBy = 'artist', sortable = false, openArg = a =>
     lastSec = s;
     return `<div class="gsep">${esc(s)}</div>`;
   };
-  c.insertAdjacentHTML('beforeend', `<div class="grid${seps ? ' has-sep' : ''}" style="--cover:${$('#zoom').value}px">${albums.map((a, i) => `${sepHtml(a)}
+  // 一覧（1 行ずつ。エクスプローラーの「詳細」）のときは、同じカードを行に並べる（選ぶ・右クリック・ドラッグはそのまま）
+  const asList = albView() === 'list';
+  const head = asList ? `<div class="alist-head">${ALB_COLS.map(([k, l]) => `<span data-asort="${k}" class="${sortable && ALBSORT_FN[k] ? 'can' : ''}${sortable && ALBSORT.by === k ? ' on' : ''}">${l}${sortable && ALBSORT.by === k ? (ALBSORT.rev ? ' ▼' : ' ▲') : ''}</span>`).join('')}</div>` : '';
+  c.insertAdjacentHTML('beforeend', `<div class="grid${seps ? ' has-sep' : ''}${asList ? ' as-list' : ''}" style="--cover:${$('#zoom').value}px">${head}${albums.map((a, i) => `${sepHtml(a)}
     <div class="card" data-i="${i}" draggable="true" title="${esc(a.album || '（アルバムなし）')}\n${esc(a.artist || '不明なアーティスト')}">
       <div class="art">${a.art ? `<img loading="lazy" src="${a.art}" alt="" draggable="false">` : '♪'}
         <span class="cnt">${a.tracks.length}曲</span><span class="now-mark" title="再生中">♪</span><button class="pbtn" title="再生">▶</button>${devBadge(a.tracks)}</div>
       <div class="name">${a.tracks.some(isHiRes) ? '<b class="hr" title="ハイレゾの曲があります">HR</b>' : ''}${esc(a.album || '（アルバムなし）')}</div>
       <div class="sub">${esc(a.artist || '不明なアーティスト')}</div>
+      ${asList ? albListCells(a) : ''}
     </div>`).join('')}</div>`);
   const grid = c.lastElementChild;
+  // 見出しを押して並べ替え（アルバムのタブだけ。同じ列をもう一度押すと逆順）
+  grid.querySelector('.alist-head')?.addEventListener('click', e => {
+    const k = e.target.closest('[data-asort].can')?.dataset.asort;
+    if (!k) return;
+    if (ALBSORT.by === k) ALBSORT.rev = !ALBSORT.rev; else { ALBSORT.by = k; ALBSORT.rev = false; }
+    localStorage.setItem('mp.albsort', JSON.stringify(ALBSORT));
+    render();
+  });
   const albumIds = a => a.tracks.slice().sort(byAlbumOrder).map(t => t.id);
   grid.onmousedown = e => { if (e.shiftKey) e.preventDefault(); };
   grid.onclick = e => {
@@ -1587,6 +1601,26 @@ function showGrid(c, tracks, sortBy = 'artist', sortable = false, openArg = a =>
     startDrag(e, selectedIds(), false);
   };
 }
+
+// アルバムの表示：grid（ジャケットを並べる）／list（1 行ずつ）
+const albView = () => (localStorage.getItem('mp.albView') === 'list' ? 'list' : 'grid');
+const ALB_COLS = [['art', ''], ['album', 'アルバム'], ['artist', 'アーティスト'], ['year', '年'], ['genre', 'ジャンル'], ['tracks', '曲数'], ['time', '時間'], ['fmt', '形式'], ['size', '大きさ']];
+function albListCells(a) {
+  const ts = a.tracks;
+  const years = ts.map(t => parseInt(t.year, 10)).filter(y => y > 0);
+  const genres = new Map();
+  for (const t of ts) if (t.genre) genres.set(t.genre, (genres.get(t.genre) || 0) + 1);
+  const genre = [...genres].sort((x, y) => y[1] - x[1])[0]?.[0] || '';
+  const fmts = [...new Set(ts.map(t => (t.format || '').toUpperCase()).filter(Boolean))];
+  return `<div class="alm"><span>${years.length ? Math.min(...years) : ''}</span><span>${esc(genre)}</span><span class="num">${ts.length}</span>
+    <span class="num">${fmt(sum(ts, t => t.duration))}</span><span>${fmts.slice(0, 2).join('・')}${fmts.length > 2 ? '…' : ''}${ts.some(isHiRes) ? ' <b class="hr">HR</b>' : ''}</span>
+    <span class="num">${fmtSize(sum(ts, t => t.size))}</span></div>`;
+}
+function setAlbView(v) {
+  localStorage.setItem('mp.albView', v);
+  render();
+}
+$('#albView').onclick = e => { const b = e.target.closest('[data-av]'); if (b) setAlbView(b.dataset.av); };
 
 async function clickAlbum(i, e) {
   const key = S.gridAlbums[i].key;

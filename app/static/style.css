@@ -1296,3 +1296,27 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .update-note a { white-space: nowrap; }
 .update-note .btn { padding: 3px 10px; border-radius: 6px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
 .update-note button { padding: 0 6px; margin-left: auto; }
+
+/* アルバムの一覧（1 行ずつ）：同じカードを行に並べる */
+.alb-view button { padding: 1px 9px; font-size: 13px; }
+.card .alm { display: none; }
+.grid.as-list { display: block; padding: 0 20px 24px; --alcols: 44px minmax(160px, 3fr) minmax(110px, 2fr) 52px minmax(70px, 1fr) 48px 70px 92px 76px; }
+.grid.as-list .alist-head { display: grid; grid-template-columns: var(--alcols); gap: 12px; position: sticky; top: 0; z-index: 3; background: var(--bg);
+  padding: 8px 8px 6px; margin: 0 -8px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.grid.as-list .alist-head .can { cursor: pointer; }
+.grid.as-list .alist-head .can:hover, .grid.as-list .alist-head .on { color: var(--text); }
+.grid.as-list .card { display: grid; grid-template-columns: var(--alcols); align-items: center; gap: 12px; margin: 0 -8px; padding: 3px 8px; border-radius: 6px; }
+.grid.as-list .card .art { width: 44px; height: 44px; font-size: 18px; box-shadow: none; border-radius: 4px; }
+.grid.as-list .card .cnt, .grid.as-list .card .dev-mark { display: none; }
+.grid.as-list .card .pbtn { width: 26px; height: 26px; right: 9px; bottom: 9px; font-size: 10px; }
+.grid.as-list .card .name, .grid.as-list .card .sub { margin: 0; text-align: left; }
+.grid.as-list .card .sub { font-size: 13px; }
+.grid.as-list .card .alm { display: contents; font-size: 13px; color: var(--muted); }
+.grid.as-list .card .alm > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid.as-list .card .alm .num { text-align: right; font-variant-numeric: tabular-nums; }
+.grid.as-list .card .alm .hr { font-size: 10px; color: var(--accent); }
+.grid.as-list .card.playing .art { outline-offset: 1px; }
+.grid.as-list .gsep { margin: 4px -20px 0; }
+.grid.as-list.has-sep .alist-head + .gsep { margin-top: 0; }
+.grid.as-list .gsep { top: 31px; }
+.grid.as-list .alist-head [data-asort="tracks"], .grid.as-list .alist-head [data-asort="time"], .grid.as-list .alist-head [data-asort="size"] { text-align: right; }
