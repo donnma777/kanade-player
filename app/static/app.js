@@ -1393,6 +1393,10 @@ function albSortMenu(x, y) {
     { label: `${st.sep ? '✓' : '　'} 区切りを表示${S.view === 'years' ? '（年代）' : S.view === 'folders' ? '（親フォルダ）' : S.view === 'videos' && st.by === 'artist' ? '（アーティストごと）' : '（A・B・C…）'}`,
       fn: () => set('sep', !st.sep), disabled: !sepUseful(st.by) },
     ...(cs.extra ? [{ sep: true }, ...cs.extra.map(x => ({ label: x.label, fn: () => set('show', x.k) }))] : []),
+    // アルバムの並び：ジャケットを並べる／1 行ずつ（下の ▦／☰ と同じ）
+    ...(S.mode === 'grid' ? [{ sep: true },
+      { label: `${albView() === 'grid' ? '●' : '　'} ジャケットを並べる`, fn: () => setAlbView('grid') },
+      { label: `${albView() === 'list' ? '●' : '　'} 1 行ずつ（一覧）`, fn: () => setAlbView('list') }] : []),
   ]);
 }
 // アーティストなどの1件の、見出し・キーで飛ぶときの文字
