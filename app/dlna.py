@@ -328,7 +328,9 @@ def soap(lib, which, action_hdr, body, base):
             break
     if which == 'cm':
         if action == 'GetProtocolInfo':
-            src = ','.join(protocol(f) for f in sorted(set(AUDIO_TYPES)))
+            # 動画の形式も並べる（ここに video/ がないと「動画はない」とみなすテレビがある）
+            src = ','.join([protocol(f) for f in sorted(set(AUDIO_TYPES))] +
+                           [f'http-get:*:{m}:{FLAGS}' for m in sorted(set(VIDEO_TYPES.values()))])
             return _envelope(service, action, [('Source', src), ('Sink', '')])
         if action == 'GetCurrentConnectionIDs':
             return _envelope(service, action, [('ConnectionIDs', '0')])
@@ -369,8 +371,9 @@ def soap(lib, which, action_hdr, body, base):
 
 
 def update_id(lib):
+    # 中身が変わったら数字を変える（同じ数字だと、前に読んだ一覧をそのまま使うテレビがある）
     ix = subsonic.index(lib)
-    return len(ix['songs']) % 2147483647
+    return (len(ix['songs']) * 1009 + len(_videos())) % 2147483647
 
 
 # ---------- SSDP（見つけてもらう） ----------

@@ -129,6 +129,7 @@ REMOTE = {'state': {}}  # 本体の画面が知らせてくる再生の様子（
 # スマホで流している曲（スマホの自動化アプリが家のネット経由で知らせてくる）。古いものは出さない
 PHONE = {'title': '', 'artist': '', 'app': '', 'at': 0}
 PHONE_FRESH = 20 * 60
+DLNA_LOG = []   # DLNA の機器からの問い合わせ（最近のもの）
 
 
 def phone_now():
@@ -1335,6 +1336,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(SCROBBLER.public())
         if path == '/api/lan-remote':
             return self._json(LAN_REMOTE.status())
+        if path == '/api/dlna-log':
+            return self._json({'log': DLNA_LOG})
         if path == '/api/phone':
             return self._json({'phone': phone_now()})
         if path == '/api/btsink':
@@ -3197,8 +3200,15 @@ class RemoteHandler(Handler):
             self.send_header('Server', dlna.SERVER_HDR)
         super().end_headers()
 
+    def _dlna_log(self, extra=''):
+        # 機器がどう聞いてきたか（うまく見えないときに調べる用。本体の /api/dlna-log で見る。覚えるのは最近の 80 件だけ）
+        DLNA_LOG.append({'at': time.strftime('%H:%M:%S'), 'from': self.client_address[0], 'm': self.command, 'path': self.path.split('?')[0],
+                         'ua': (self.headers.get('User-Agent') or '')[:120], 'x': extra[:300]})
+        del DLNA_LOG[:-80]
+
     def dlna_get(self, path):
         dlna, c = self._dlna_on()
+        self._dlna_log(self.headers.get('Range') or '')
         self._dlna_server = True
         xml = 'text/xml; charset="utf-8"'
         if path == '/dlna/desc.xml':
@@ -3245,6 +3255,9 @@ class RemoteHandler(Handler):
             raise ApiError(413, 'too large')
         body = self.rfile.read(n)
         xml = 'text/xml; charset="utf-8"'
+        act = (self.headers.get('SOAPACTION') or self.headers.get('SOAPAction') or '').strip('"').rsplit('#', 1)[-1]
+        args = re.findall(rb'<(ObjectID|BrowseFlag|ContainerID|SearchCriteria|StartingIndex|RequestedCount)>([^<]*)<', body)
+        self._dlna_log(act + ' ' + ' '.join(f'{k.decode()}={v.decode("utf-8", "replace")}' for k, v in args))
         try:
             out = dlna.soap(lib, m.group(1), self.headers.get('SOAPACTION') or self.headers.get('SOAPAction'), body,
                             f"http://{c['host']}:{c['port']}")
