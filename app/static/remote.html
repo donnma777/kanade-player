@@ -82,10 +82,11 @@
   .rates { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
   .rates button { padding: 4px 9px; font-size: 12px; border-radius: 12px; }
   /* 歌詞（ジャケットの場所に出す） */
-  .lyr { width: min(80vw, 360px, 40vh); aspect-ratio: 1; overflow-y: auto; border-radius: 12px; background: var(--bg2); padding: 40% 14px; text-align: center; scroll-behavior: smooth; scrollbar-width: none; }
+  .lyr { --lh: min(26vh, 210px); position: relative; width: min(90vw, 440px); height: var(--lh); overflow-y: auto; border-radius: 12px; background: var(--bg2); padding: calc(var(--lh) / 2 - 16px) 14px; text-align: center; scroll-behavior: smooth; scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
   .lyr p { margin: 0; padding: 6px 0; color: var(--muted); font-size: 16px; line-height: 1.5; transition: color .2s; }
   .lyr p.on { color: var(--text); font-weight: 700; font-size: 18px; }
-  .lyr.plain { padding: 16px 14px; text-align: left; }
+  .lyr.plain { padding: 14px; text-align: left; -webkit-mask-image: none; mask-image: none; }
   .lyr.plain p { color: var(--text); white-space: pre-wrap; padding: 2px 0; }
   /* 評価の★ */
   .stars { display: flex; gap: 2px; justify-content: center; margin-top: 6px; }
@@ -487,8 +488,10 @@ function syncLyrics(pos) {
   const box = $('#lyr');
   box.querySelectorAll('p.on').forEach(p => p.classList.remove('on'));
   const p = box.querySelector(`[data-l="${i}"]`);
-  if (p) { p.classList.add('on'); box.scrollTop = p.offsetTop - box.clientHeight / 2 + p.offsetHeight / 2; }
+  if (p) p.classList.add('on');
+  if (p && Date.now() - (LY.touched || 0) > 4000) { box.scrollTop = p.offsetTop - box.clientHeight / 2 + p.offsetHeight / 2; }
 }
+['touchstart', 'wheel', 'pointerdown'].forEach(ev => $('#lyr').addEventListener(ev, () => { LY.touched = Date.now(); }, { passive: true }));
 function showLyrics() {
   $('#lyr').hidden = !LY.shown; $('#art').hidden = LY.shown;
   $('#lyrBtn').classList.toggle('lit', LY.shown);
