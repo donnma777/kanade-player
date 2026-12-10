@@ -3128,6 +3128,22 @@ class RemoteHandler(Handler):
                 return self._json({'tracks': remote_lib.top(lib)})
             if what == 'recent':
                 return self._json({'tracks': remote_lib.recent(lib)})
+            if what == 'songs':
+                return self._json(remote_lib.songs(lib, int(arg('offset', '0') or 0)))
+            if what == 'genres':
+                return self._json({'genres': remote_lib.genres(lib)})
+            if what == 'genre':
+                return self._json(remote_lib.genre(lib, arg('name')))
+            if what == 'years':
+                return self._json({'years': remote_lib.years(lib)})
+            if what == 'year':
+                return self._json(remote_lib.year(lib, arg('y')))
+            if what == 'folder':
+                p = arg('path')
+                roots = [os.path.normcase(os.path.join(f, '')) for f in lib.get_setting('folders', []) if f]
+                if p and ('..' in p.replace('\\', '/').split('/') or not any(os.path.normcase(os.path.join(p, '')).startswith(r) for r in roots)):
+                    return self._json({'error': '読み込むフォルダの外は見られません'}, 403)
+                return self._json(remote_lib.folder(lib, p))
         if path.startswith('/rest/'):
             return self.subsonic(path, q)
         if path.startswith('/dlna/'):

@@ -194,3 +194,85 @@ def search(lib, q):
     hits.sort(key=lambda t: (0 if all(w in norm(t.get('title')) for w in words) else 1, norm(a_artist(t)), norm(t.get('album')), order(t)))
     return {'artists': sorted(arts.values(), key=lambda a: -a['count'])[:12], 'albums': al[:24],
             'tracks': [item(t) for t in hits[:100]], 'count': len(hits)}
+
+
+# ---------- 曲・ジャンル・年・フォルダ（PC の左のメニューと同じ並び） ----------
+
+def songs(lib, offset=0, limit=300):
+    """全部の曲（アルバムアーティスト・アルバム・曲順）。多いので少しずつ"""
+    ts = sorted(tracks(lib), key=lambda t: (norm(a_artist(t)), norm(t.get('album')), order(t)))
+    return {'tracks': [item(t) for t in ts[offset:offset + limit]], 'count': len(ts), 'offset': offset}
+
+
+def _groups_by(lib, key):
+    m = {}
+    for t in tracks(lib):
+        for v in key(t):
+            e = m.setdefault(v, {'name': v, 'count': 0, 'art': t['id']})
+            e['count'] += 1
+            if not (t.get('has_cover') or t.get('folder_cover')):
+                continue
+            e.setdefault('_cov', t['id'])
+    out = []
+    for e in m.values():
+        e['art'] = e.pop('_cov', e['art'])
+        out.append(e)
+    return out
+
+
+def _genres_of(t):
+    return [g.strip() for g in re.split(r'[;/、]', t.get('genre') or '') if g.strip()]
+
+
+def genres(lib):
+    return sorted(_groups_by(lib, _genres_of), key=lambda g: norm(g['name']))
+
+
+def years(lib):
+    return sorted(_groups_by(lib, lambda t: [str(t.get('year') or '')[:4]] if t.get('year') else []), key=lambda g: g['name'], reverse=True)
+
+
+def _albums_and_tracks(name, hit):
+    al = _albums_of(hit)
+    al.sort(key=lambda a: (norm(a['artist']), a['year'] or '9999', norm(a['album'])))
+    hit.sort(key=lambda t: (norm(a_artist(t)), norm(t.get('album')), order(t)))
+    return {'name': name, 'albums': al, 'tracks': [item(t) for t in hit[:500]], 'count': len(hit)}
+
+
+def genre(lib, name):
+    k = norm(name)
+    return _albums_and_tracks(name, [t for t in tracks(lib) if any(norm(g) == k for g in _genres_of(t))])
+
+
+def year(lib, y):
+    return _albums_and_tracks(y, [t for t in tracks(lib) if str(t.get('year') or '')[:4] == y])
+
+
+def folder(lib, path=''):
+    """フォルダをたどる。path が空なら、読み込むフォルダ（いちばん上）の一覧"""
+    import os
+    ts = tracks(lib)
+    if not path:
+        roots = [f for f in lib.get_setting('folders', []) if f]
+        out = []
+        for r in roots:
+            pre = os.path.normcase(os.path.join(r, ''))
+            n = sum(1 for t in ts if os.path.normcase(t['path']).startswith(pre))
+            out.append({'path': r, 'name': os.path.basename(r.rstrip('\\/')) or r, 'count': n})
+        return {'path': '', 'name': 'フォルダ', 'folders': out, 'tracks': []}
+    pre = os.path.normcase(os.path.join(path, ''))
+    subs, here = {}, []
+    for t in ts:
+        p = t['path']
+        if not os.path.normcase(p).startswith(pre):
+            continue
+        rest = p[len(pre):]
+        parts = re.split(r'[\\/]', rest)
+        if len(parts) == 1:
+            here.append(t)
+        else:
+            e = subs.setdefault(parts[0], {'path': os.path.join(path, parts[0]), 'name': parts[0], 'count': 0})
+            e['count'] += 1
+    here.sort(key=lambda t: norm(os.path.basename(t['path'])))
+    return {'path': path, 'name': os.path.basename(path.rstrip('\\/')) or path,
+            'folders': sorted(subs.values(), key=lambda f: norm(f['name'])), 'tracks': [item(t) for t in here]}
