@@ -14,10 +14,11 @@
     <!-- 整理を開いているあいだは、左を設定と同じメニューにする -->
     <nav id="setSide" class="set-side" hidden>
       <div class="set-side-title">設定</div>
-      <button data-ss="org" class="on">整理</button>
+      <button data-ss="org" class="on">整理<span class="cnt" id="orgSideCnt"></span></button>
       <button data-ss="tools">便利機能</button>
       <button data-ss="play">再生</button>
       <button data-ss="lib">ライブラリ</button>
+      <button data-ss="view">表示</button>
       <button data-ss="ops">操作</button>
       <button data-ss="ai">AI 連携<span class="cnt" id="aiSideCnt"></span></button>
       <button data-ss="about">このアプリについて</button>
@@ -77,157 +78,9 @@
       <button data-act="tags">タグを編集</button>
       <span id="hint" class="hint"></span>
     </div>
-    <div class="content-wrap"><div id="content" class="content"></div><nav id="rail" class="rail" hidden aria-label="区切りへ飛ぶ"></nav></div>
-    <div class="statusbar">
-      <span id="status"></span>
-      <span id="albView" class="seg alb-view" hidden><button data-av="grid" title="ジャケットを並べる">▦</button><button data-av="list" title="1 行ずつ（年・曲数・時間・形式・大きさも）">☰</button></span>
-      <button id="albSort" class="ghost sort-btn" hidden title="アルバムの並べ替え（空いているところの右クリックでも）"></button>
-      <label class="zoom" id="zoomBox" title="ジャケットの大きさ">▫<input type="range" id="zoom" min="72" max="220" value="120">▣</label>
-    </div>
-  </main>
-
-  <aside class="panel" id="panel" hidden>
-    <div class="panel-head">
-      <b id="panelTitle" class="panel-title"></b>
-      <div class="q-tabs" id="panelTabs" hidden>
-        <button data-qtab="queue">キュー</button>
-        <button data-qtab="lyrics">歌詞</button>
-        <button data-qtab="info">基本情報</button>
-      </div>
-      <button class="ghost" id="panelClose" title="閉じる">✕</button>
-    </div>
-    <div class="panel-body" id="panelBody"></div>
-  </aside>
-
-  <footer class="player">
-    <div class="now" id="nowBox" title="再生中の画面を開く">
-      <img id="nowCover" alt="" hidden>
-      <div class="now-cover-empty" id="nowCoverEmpty">♪</div>
-      <div class="now-text">
-        <div id="nowTitle" class="now-title">　</div>
-        <div id="nowSub" class="now-sub"></div>
-        <div id="phoneNow" class="phone-now" hidden></div>
-      </div>
-    </div>
-    <div class="ctrl">
-      <div class="ctrl-btns">
-        <button id="btnShuffle" class="ghost icon" title="シャッフル">⤮</button>
-        <button id="btnStop" class="ghost icon" title="停止">■</button>
-        <button id="btnPrev" class="ghost icon" title="前の曲">⏮</button>
-        <button id="btnPlay" class="play" title="再生／一時停止（Space）">▶</button>
-        <button id="btnNext" class="ghost icon" title="次の曲">⏭</button>
-        <button id="btnRepeat" class="ghost icon" title="リピート">↻</button>
-      </div>
-      <div class="seek">
-        <span id="tCur" class="time-display" role="button" tabindex="0">0:00</span>
-        <div class="seek-slider" id="seekSlider"><output id="seekPreview" hidden aria-hidden="true">0:00</output><input id="seek" type="range" min="0" max="1000" value="0" aria-label="再生位置"></div>
-        <span id="tDur" class="time-display" role="button" tabindex="0">0:00</span>
-      </div>
-    </div>
-    <div class="right">
-      <button id="btnMore" class="ghost icon" title="ほかの操作（ミニプレイヤー・スリープタイマー・歌詞など）">⋯</button>
-      <button id="btnSleep" class="ghost icon" title="スリープタイマー">⏾</button>
-      <button id="btnMini" class="ghost icon" title="ミニプレイヤー（Ctrl+M）"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="12" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
-      <button id="btnBig" class="ghost icon" title="大きいジャケットで再生（F11）">⛶</button>
-      <button id="btnOut" class="ghost cast-btn" title="このパソコンのどの機器で鳴らすか">
-        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M17 2H7c-1.1 0-2 .9-2 2v16c0 1.1.9 1.99 2 1.99L17 22c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-5 2c1.1 0 2 .9 2 2s-.9 2-2 2c-1.11 0-2-.9-2-2s.89-2 2-2zm0 16c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg><span id="outName"></span></button>
-      <button id="btnCast" class="ghost cast-btn" title="テレビなどで再生（キャスト）">
-        <svg viewBox="0 0 24 24" width="18" height="18" id="castIcon"><path fill="currentColor" d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg><span id="castName"></span></button>
-      <button id="btnLyr" class="ghost eq-btn" title="歌詞をバーに出す（時刻つきの歌詞のとき）">歌詞</button>
-      <button id="btnEq" class="ghost eq-btn" title="イコライザー・カラオケ">EQ</button>
-      <button id="btnRate" class="ghost eq-btn" title="再生の速さ（Ctrl+Shift+＞ ＜）。曲を変えても同じ速さのまま">1.0×</button>
-      <div class="vol-wrap" id="volWrap">
-        <button id="btnMute" class="ghost icon vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="19" height="19" id="volIcon"></svg><span class="vol-level"><i id="volLevel"></i></span></button>
-        <div class="vol-pop"><span id="volPct">80</span><input id="volume" type="range" min="0" max="100" value="80" title="音量"></div>
-      </div>
-    </div>
-  </footer>
-</div>
-
-<div id="menu" class="menu" hidden></div>
-
-<div id="videoView" class="video-view" hidden>
-  <div class="video-bar"><b id="videoTitle"></b><span id="videoSub" class="muted"></span><span style="flex:1"></span>
-    <button id="videoSong" class="ghost" hidden>曲として再生</button>
-    <button id="videoMini" class="ghost" title="小さくして、ほかの操作をしながら見る">▭ 小さくする</button>
-    <button id="videoPip" class="ghost" title="ピクチャーインピクチャー（アプリの外にも浮かぶ小窓）" hidden>⧉</button>
-    <button id="videoFull" class="ghost" title="全画面">⛶</button>
-    <button id="videoClose" class="ghost" title="閉じる（Esc）">✕</button></div>
-  <video id="videoEl" controls playsinline></video>
-</div>
-
-<div id="outPop" class="cast-pop" hidden>
-  <div class="eq-head"><b>このパソコンで鳴らす機器</b><button id="outClose" class="ghost" title="閉じる">✕</button></div>
-  <div id="outList" class="cast-list"></div>
-  <div id="multiPane"></div>
-  <p class="muted cast-note">HDMI でつないだテレビや、Bluetooth でつないだ Echo（「アレクサ、ペアリングして」）もここに出ます。「同時に」にチェックすると、選んだ機器といっしょに鳴らします。</p>
-</div>
-
-<div id="castPop" class="cast-pop" hidden>
-  <div class="eq-head"><b>キャスト</b><button id="castRescan" class="ghost">もう一度探す</button><button id="castClose" class="ghost" title="閉じる">✕</button></div>
-  <div id="castList" class="cast-list"></div>
-  <div id="zonePane"></div>
-  <p class="muted cast-note">Google Cast の機器（Chromecast・Nest Hub など）へは、機器のほうから曲を取りに来ます。はじめて使うときに Windows の「ファイアウォール」の確認が出たら、<b>プライベート ネットワーク</b>を許可してください。<br>
-  AirPlay の機器（REGZA など）へは、このパソコンから音を送ります（曲のあいだは空けずにつなぎます）。</p>
-</div>
-
-<div id="big" class="big" hidden>
-  <div class="big-bg" id="bigBg"></div>
-  <canvas id="bigSpectrum" class="big-spectrum" hidden aria-hidden="true"></canvas>
-  <div class="big-top">
-    <span id="bigCast" class="big-cast"></span>
-    <span class="sp"></span>
-    <div class="vol-wrap big-vol" id="bigVolWrap">
-      <button id="bigMute" class="ghost vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="20" height="20" id="bigVolIcon"></svg></button>
-      <div class="vol-pop"><input id="bigVol" type="range" min="0" max="100" value="80" title="音量"><span id="bigVolPct">80</span></div>
-    </div>
-    <button id="bigEq" class="ghost" title="イコライザー">EQ</button>
-    <button id="bigRate" class="ghost" title="再生の速さ">1.0×</button>
-    <button id="bigSleep" class="ghost" title="スリープタイマー">⏾</button>
-    <button id="bigLyr" class="ghost" title="歌詞を出す・隠す">歌詞</button>
-    <button id="bigFx" class="ghost" title="背景エフェクト（左クリックで切替・右クリックで選択）">背景エフェクト</button>
-    <button id="bigJk" class="ghost" title="ジャケットを大きく出して、曲名・操作・歌詞をその上に重ねる（J）">ジャケット</button>
-    <button id="bigFull" class="ghost" title="画面いっぱい（ダブルクリックでも）">⛶ 全画面</button>
-    <button id="bigClose" class="ghost" title="戻る（Esc）">✕</button>
-  </div>
-  <div class="big-main">
-    <div class="big-art" id="bigArt"></div>
-    <div class="big-info">
-      <div class="big-title" id="bigTitle"></div>
-      <div class="big-artist" id="bigArtist"></div>
-      <div class="big-album" id="bigAlbum"></div>
-      <div class="big-seek" id="bigSeek"><output id="bigSeekPreview" hidden>0:00</output><div id="bigBar"></div></div>
-      <div class="big-times"><span id="bigCur" class="time-display" role="button" tabindex="0">0:00</span><span id="bigDur" class="time-display" role="button" tabindex="0">0:00</span></div>
-      <div class="big-ctrl">
-        <button id="bigShuffle" class="ghost side" title="シャッフル">⤮</button>
-        <button id="bigPrev" class="ghost" title="前の曲">⏮</button>
-        <button id="bigPlay" class="play big-play" title="再生／一時停止（Space）">▶</button>
-        <button id="bigNext" class="ghost" title="次の曲">⏭</button>
-        <button id="bigRepeat" class="ghost side" title="リピート">↻</button>
-      </div>
-      <div class="big-lyrics" id="bigLyrics" hidden></div>
-      <div class="big-next" id="bigNext2"></div>
-    </div>
-  </div>
-</div>
-
-<div id="eqPop" class="eq-pop" hidden>
-  <div class="eq-head">
-    <b>イコライザー</b>
-    <label class="check"><input type="checkbox" id="eqOn"> 使う</label>
-    <select id="eqPreset"></select>
-    <button id="eqReset" class="ghost" title="全部の帯を 0 dB に戻す">0 に戻す</button>
-    <button id="eqClose" class="ghost" title="閉じる">✕</button>
-  </div>
-  <div class="eq" id="eqBands"></div>
-  <div class="eq-acts" id="eqActs"></div>
-  <div class="eq-kara">
-    <label class="check" title="真ん中にあるボーカルを小さくします。ボーカルが左右に広がっている曲・モノラルの曲では、うまく消えません。ミュージックビデオ・キャストでは効きません"><input type="checkbox" id="eqKara"> カラオケ（真ん中のボーカルを小さくする）</label>
-    <span class="muted">Ctrl+K</span>
-  </div>
-</div>
-
-<dialog id="settings">
+    <div class="content-wrap"><div id="content" class="content"></div>
+    <!-- 設定：ふつうの画面の 1 つ（S.view = settings）。左のメニューは #setSide -->
+    <div id="settings" class="set-view" hidden>
   <div class="set-head">
     <h2>設定</h2>
     <div class="tabs" id="setTabs"><button data-st="org">整理<span class="cnt" id="orgTabCnt"></span></button><button data-st="tools">便利機能</button><button data-st="play">再生</button><button data-st="lib">ライブラリ</button><button data-st="view">表示</button><button data-st="ops">操作</button><button data-st="ai">AI 連携<span class="cnt" id="aiTabCnt"></span></button><button data-st="about">このアプリについて</button></div>
@@ -492,10 +345,10 @@
     <p class="muted">「前の曲・次の曲」にしても、Alt+← → と Backspace で画面を戻れます。</p>
     <h3>設定の中での「戻る」</h3>
     <div class="row" style="margin-top:0"><select id="setBack">
-      <option value="tab">1 つ前に見ていた設定のタブへ（最初のタブなら設定を閉じる）</option>
-      <option value="close">すぐ設定を閉じる</option>
+      <option value="tab">1 つ前の画面へ（設定のタブもほかの画面と同じく 1 つずつ戻る）</option>
+      <option value="close">設定の中では、すぐ設定を開く前の画面へ</option>
     </select></div>
-    <p class="muted">マウスの「戻る」と Alt+← のとき。閉じると、設定を開く前の画面に戻ります。</p>
+    <p class="muted">マウスの「戻る」・Alt+←・← のボタンのとき。</p>
 
     <h3>キーボード</h3>
     <table class="keys" id="keysTable">
@@ -572,7 +425,157 @@
 
   <div class="row end"><button class="ghost" data-close>閉じる</button></div>
   </section>
-</dialog>
+</div><nav id="rail" class="rail" hidden aria-label="区切りへ飛ぶ"></nav></div>
+    <div class="statusbar">
+      <span id="status"></span>
+      <span id="albView" class="seg alb-view" hidden><button data-av="grid" title="ジャケットを並べる">▦</button><button data-av="list" title="1 行ずつ（年・曲数・時間・形式・大きさも）">☰</button></span>
+      <button id="albSort" class="ghost sort-btn" hidden title="アルバムの並べ替え（空いているところの右クリックでも）"></button>
+      <label class="zoom" id="zoomBox" title="ジャケットの大きさ">▫<input type="range" id="zoom" min="72" max="220" value="120">▣</label>
+    </div>
+  </main>
+
+  <aside class="panel" id="panel" hidden>
+    <div class="panel-head">
+      <b id="panelTitle" class="panel-title"></b>
+      <div class="q-tabs" id="panelTabs" hidden>
+        <button data-qtab="queue">キュー</button>
+        <button data-qtab="lyrics">歌詞</button>
+        <button data-qtab="info">基本情報</button>
+      </div>
+      <button class="ghost" id="panelClose" title="閉じる">✕</button>
+    </div>
+    <div class="panel-body" id="panelBody"></div>
+  </aside>
+
+  <footer class="player">
+    <div class="now" id="nowBox" title="再生中の画面を開く">
+      <img id="nowCover" alt="" hidden>
+      <div class="now-cover-empty" id="nowCoverEmpty">♪</div>
+      <div class="now-text">
+        <div id="nowTitle" class="now-title">　</div>
+        <div id="nowSub" class="now-sub"></div>
+        <div id="phoneNow" class="phone-now" hidden></div>
+      </div>
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-btns">
+        <button id="btnShuffle" class="ghost icon" title="シャッフル">⤮</button>
+        <button id="btnStop" class="ghost icon" title="停止">■</button>
+        <button id="btnPrev" class="ghost icon" title="前の曲">⏮</button>
+        <button id="btnPlay" class="play" title="再生／一時停止（Space）">▶</button>
+        <button id="btnNext" class="ghost icon" title="次の曲">⏭</button>
+        <button id="btnRepeat" class="ghost icon" title="リピート">↻</button>
+      </div>
+      <div class="seek">
+        <span id="tCur" class="time-display" role="button" tabindex="0">0:00</span>
+        <div class="seek-slider" id="seekSlider"><output id="seekPreview" hidden aria-hidden="true">0:00</output><input id="seek" type="range" min="0" max="1000" value="0" aria-label="再生位置"></div>
+        <span id="tDur" class="time-display" role="button" tabindex="0">0:00</span>
+      </div>
+    </div>
+    <div class="right">
+      <button id="btnMore" class="ghost icon" title="ほかの操作（ミニプレイヤー・スリープタイマー・歌詞など）">⋯</button>
+      <button id="btnSleep" class="ghost icon" title="スリープタイマー">⏾</button>
+      <button id="btnMini" class="ghost icon" title="ミニプレイヤー（Ctrl+M）"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="12" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
+      <button id="btnBig" class="ghost icon" title="大きいジャケットで再生（F11）">⛶</button>
+      <button id="btnOut" class="ghost cast-btn" title="このパソコンのどの機器で鳴らすか">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M17 2H7c-1.1 0-2 .9-2 2v16c0 1.1.9 1.99 2 1.99L17 22c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-5 2c1.1 0 2 .9 2 2s-.9 2-2 2c-1.11 0-2-.9-2-2s.89-2 2-2zm0 16c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg><span id="outName"></span></button>
+      <button id="btnCast" class="ghost cast-btn" title="テレビなどで再生（キャスト）">
+        <svg viewBox="0 0 24 24" width="18" height="18" id="castIcon"><path fill="currentColor" d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg><span id="castName"></span></button>
+      <button id="btnLyr" class="ghost eq-btn" title="歌詞をバーに出す（時刻つきの歌詞のとき）">歌詞</button>
+      <button id="btnEq" class="ghost eq-btn" title="イコライザー・カラオケ">EQ</button>
+      <button id="btnRate" class="ghost eq-btn" title="再生の速さ（Ctrl+Shift+＞ ＜）。曲を変えても同じ速さのまま">1.0×</button>
+      <div class="vol-wrap" id="volWrap">
+        <button id="btnMute" class="ghost icon vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="19" height="19" id="volIcon"></svg><span class="vol-level"><i id="volLevel"></i></span></button>
+        <div class="vol-pop"><span id="volPct">80</span><input id="volume" type="range" min="0" max="100" value="80" title="音量"></div>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<div id="menu" class="menu" hidden></div>
+
+<div id="videoView" class="video-view" hidden>
+  <div class="video-bar"><b id="videoTitle"></b><span id="videoSub" class="muted"></span><span style="flex:1"></span>
+    <button id="videoSong" class="ghost" hidden>曲として再生</button>
+    <button id="videoMini" class="ghost" title="小さくして、ほかの操作をしながら見る">▭ 小さくする</button>
+    <button id="videoPip" class="ghost" title="ピクチャーインピクチャー（アプリの外にも浮かぶ小窓）" hidden>⧉</button>
+    <button id="videoFull" class="ghost" title="全画面">⛶</button>
+    <button id="videoClose" class="ghost" title="閉じる（Esc）">✕</button></div>
+  <video id="videoEl" controls playsinline></video>
+</div>
+
+<div id="outPop" class="cast-pop" hidden>
+  <div class="eq-head"><b>このパソコンで鳴らす機器</b><button id="outClose" class="ghost" title="閉じる">✕</button></div>
+  <div id="outList" class="cast-list"></div>
+  <div id="multiPane"></div>
+  <p class="muted cast-note">HDMI でつないだテレビや、Bluetooth でつないだ Echo（「アレクサ、ペアリングして」）もここに出ます。「同時に」にチェックすると、選んだ機器といっしょに鳴らします。</p>
+</div>
+
+<div id="castPop" class="cast-pop" hidden>
+  <div class="eq-head"><b>キャスト</b><button id="castRescan" class="ghost">もう一度探す</button><button id="castClose" class="ghost" title="閉じる">✕</button></div>
+  <div id="castList" class="cast-list"></div>
+  <div id="zonePane"></div>
+  <p class="muted cast-note">Google Cast の機器（Chromecast・Nest Hub など）へは、機器のほうから曲を取りに来ます。はじめて使うときに Windows の「ファイアウォール」の確認が出たら、<b>プライベート ネットワーク</b>を許可してください。<br>
+  AirPlay の機器（REGZA など）へは、このパソコンから音を送ります（曲のあいだは空けずにつなぎます）。</p>
+</div>
+
+<div id="big" class="big" hidden>
+  <div class="big-bg" id="bigBg"></div>
+  <canvas id="bigSpectrum" class="big-spectrum" hidden aria-hidden="true"></canvas>
+  <div class="big-top">
+    <span id="bigCast" class="big-cast"></span>
+    <span class="sp"></span>
+    <div class="vol-wrap big-vol" id="bigVolWrap">
+      <button id="bigMute" class="ghost vol-btn" title="消音（押すと消す・戻す。ホイールで音量）"><svg viewBox="0 0 24 24" width="20" height="20" id="bigVolIcon"></svg></button>
+      <div class="vol-pop"><input id="bigVol" type="range" min="0" max="100" value="80" title="音量"><span id="bigVolPct">80</span></div>
+    </div>
+    <button id="bigEq" class="ghost" title="イコライザー">EQ</button>
+    <button id="bigRate" class="ghost" title="再生の速さ">1.0×</button>
+    <button id="bigSleep" class="ghost" title="スリープタイマー">⏾</button>
+    <button id="bigLyr" class="ghost" title="歌詞を出す・隠す">歌詞</button>
+    <button id="bigFx" class="ghost" title="背景エフェクト（左クリックで切替・右クリックで選択）">背景エフェクト</button>
+    <button id="bigJk" class="ghost" title="ジャケットを大きく出して、曲名・操作・歌詞をその上に重ねる（J）">ジャケット</button>
+    <button id="bigFull" class="ghost" title="画面いっぱい（ダブルクリックでも）">⛶ 全画面</button>
+    <button id="bigClose" class="ghost" title="戻る（Esc）">✕</button>
+  </div>
+  <div class="big-main">
+    <div class="big-art" id="bigArt"></div>
+    <div class="big-info">
+      <div class="big-title" id="bigTitle"></div>
+      <div class="big-artist" id="bigArtist"></div>
+      <div class="big-album" id="bigAlbum"></div>
+      <div class="big-seek" id="bigSeek"><output id="bigSeekPreview" hidden>0:00</output><div id="bigBar"></div></div>
+      <div class="big-times"><span id="bigCur" class="time-display" role="button" tabindex="0">0:00</span><span id="bigDur" class="time-display" role="button" tabindex="0">0:00</span></div>
+      <div class="big-ctrl">
+        <button id="bigShuffle" class="ghost side" title="シャッフル">⤮</button>
+        <button id="bigPrev" class="ghost" title="前の曲">⏮</button>
+        <button id="bigPlay" class="play big-play" title="再生／一時停止（Space）">▶</button>
+        <button id="bigNext" class="ghost" title="次の曲">⏭</button>
+        <button id="bigRepeat" class="ghost side" title="リピート">↻</button>
+      </div>
+      <div class="big-lyrics" id="bigLyrics" hidden></div>
+      <div class="big-next" id="bigNext2"></div>
+    </div>
+  </div>
+</div>
+
+<div id="eqPop" class="eq-pop" hidden>
+  <div class="eq-head">
+    <b>イコライザー</b>
+    <label class="check"><input type="checkbox" id="eqOn"> 使う</label>
+    <select id="eqPreset"></select>
+    <button id="eqReset" class="ghost" title="全部の帯を 0 dB に戻す">0 に戻す</button>
+    <button id="eqClose" class="ghost" title="閉じる">✕</button>
+  </div>
+  <div class="eq" id="eqBands"></div>
+  <div class="eq-acts" id="eqActs"></div>
+  <div class="eq-kara">
+    <label class="check" title="真ん中にあるボーカルを小さくします。ボーカルが左右に広がっている曲・モノラルの曲では、うまく消えません。ミュージックビデオ・キャストでは効きません"><input type="checkbox" id="eqKara"> カラオケ（真ん中のボーカルを小さくする）</label>
+    <span class="muted">Ctrl+K</span>
+  </div>
+</div>
+
+
 
 <dialog id="vtagDlg" class="vtag-dlg">
   <h2>ミュージックビデオのタグ</h2>

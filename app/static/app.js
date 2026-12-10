@@ -459,6 +459,7 @@ let cleanupN = 0;
 function updateOrgBadge() {
   const n = (cleanupN + S.tracks.filter(isUntagged).length + aiPendingCount()) || '';
   $('#orgTabCnt').textContent = n;
+  $('#orgSideCnt').textContent = n;
 }
 function updateUntagged() { updateOrgBadge(); }
 
@@ -500,13 +501,13 @@ async function pollStatus() {
 // ---------- 画面の切り替え ----------
 
 // push=true：今の画面を「戻る」の履歴に積む（ブラウザのように。進む履歴は消える）。同じ画面へは積まない
-async function navigate(view, arg = null, push = true, scroll = 0, setStack = null) {
+async function navigate(view, arg = null, push = true, scroll = 0) {
   if (!(await confirmDiscard())) return;
-  const fromSet = Array.isArray(setStack) && setStack.length > 0;
-  if (push && view === S.view && arg === S.arg && !fromSet) push = false;
+  if (push && view === S.view && arg === S.arg) push = false;
+  // 設定を開く前の画面（「✕ 閉じる」で戻る先）
+  if (view === 'settings' && S.view !== 'settings') S.beforeSettings = { view: S.view, arg: S.arg };
   if (push) {
-    // setStack：設定から開いた画面で、その前に見ていた設定のタブ（「戻る」で最後のタブに戻る）
-    S.history.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop, ...(fromSet ? { settings: setStack.slice() } : {}) });
+    S.history.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop });
     if (S.history.length > 100) S.history.shift();
     S.fwd = [];
   }
@@ -530,35 +531,21 @@ async function navigate(view, arg = null, push = true, scroll = 0, setStack = nu
 const historyOk = h => h.view !== 'playlist' || S.pls.some(p => p.id === h.arg);   // 消したプレイリストは飛ばす
 function goHistory(dir) {
   const from = dir < 0 ? S.history : (S.fwd ||= []), to = dir < 0 ? (S.fwd ||= []) : S.history;
+  // 設定の中で「戻る」：設定で「すぐ設定を開く前の画面へ」なら、設定のタブは飛ばす
+  const skipSet = dir < 0 && S.view === 'settings' && PB.setBack === 'close';
   let h;
-  while ((h = from.pop()) && !historyOk(h));
+  while ((h = from.pop()) && (!historyOk(h) || (skipSet && h.view === 'settings')));
   if (!h) return;
   to.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop });
-  navigate(h.view, h.arg, false, h.scroll).then(async () => {
-    if (!h.settings?.length || dir > 0) return;
-    const st = h.settings.slice(), tab = st.pop();
-    await openSettings(tab);
-    S.setHist = st;   // その前のタブへも、続けて戻れるように
-  });
+  navigate(h.view, h.arg, false, h.scroll);
 }
 const goBack = () => goHistory(-1), goForward = () => goHistory(1);
-// 設定を開いているときの「戻る」（マウスの横のボタン・Alt+←）：設定を閉じて、元の画面へ。
-// 設定の上にほかの小さな画面が重なっているとき（入力の途中かもしれない）は何もしない
-function closeSettingsByBack(back) {
-  const open = [...document.querySelectorAll('dialog[open]')];
-  if (!open.length || open.some(d => d.id !== 'settings')) return open.length > 0;
-  if (!back) return true;
-  if (PB.setBack !== 'close' && S.setHist?.length) showSettingsTab(S.setHist.pop(), true);   // 1 つ前に見ていたタブへ
-  else $('#settings').close();
-  return true;
-}
 // マウスの「戻る」(button 3)・「進む」(button 4)。WebView2 自身のページ移動は止める
 for (const ev of ['mousedown', 'auxclick']) window.addEventListener(ev, e => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, true);
 window.addEventListener('mouseup', e => {
   if (e.button !== 3 && e.button !== 4) return;
   e.preventDefault();
   if (!$('#menu').hidden) hideMenu();
-  if (closeSettingsByBack(e.button === 3)) return;
   if (document.querySelector('dialog[open]')) return;
   if (PB.mouseSide === 'track') { e.button === 3 ? prev() : next(false); return; }
   e.button === 3 ? goBack() : goForward();
@@ -567,8 +554,7 @@ document.addEventListener('keydown', e => {
   if (!e.altKey || e.ctrlKey || e.metaKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
   if (e.target.closest?.('input[type=text], input[type=search], textarea')) return;
   e.preventDefault();
-  if (closeSettingsByBack(e.key === 'ArrowLeft')) return;
-  if (document.querySelector('dialog[open]')) return;   // ほかの小さな画面の裏で、本体の画面だけ動かさない
+  if (document.querySelector('dialog[open]')) return;   // 小さな画面の裏で、本体の画面だけ動かさない
   e.key === 'ArrowLeft' ? goBack() : goForward();
 });
 
@@ -584,10 +570,12 @@ function updateChrome() {
     : b.dataset.nav === 'library' ? musicNavGrouped && (lib || mv) : !lib && !mv && b.dataset.nav === S.view));
   $('#nowplayingNav [data-nav="nowplaying"]').classList.toggle('on', S.view === 'nowplaying');
   $('#listeningNav [data-nav="listening"]').classList.toggle('on', S.view === 'listening');
-  $('#btnSettings').classList.toggle('on', S.view === 'organize');
-  // 整理を開いているあいだは、左を設定と同じメニューに
-  document.body.classList.toggle('org-mode', S.view === 'organize');
-  $('#setSide').hidden = S.view !== 'organize';
+  const setMode = S.view === 'organize' || S.view === 'settings';
+  $('#btnSettings').classList.toggle('on', setMode);
+  // 設定・整理を開いているあいだは、左を設定のメニューに
+  document.body.classList.toggle('org-mode', setMode);
+  $('#setSide').hidden = !setMode;
+  $$('#setSide [data-ss]').forEach(b => b.classList.toggle('on', b.dataset.ss === (S.view === 'organize' ? 'org' : S.arg)));
   $$('#plNav button').forEach(b => b.classList.toggle('on', S.view === 'playlist' && +b.dataset.pl === S.arg));
   $$('#plNav button[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === S.view));
   $('#btnLabelAll').classList.toggle('on', S.view === 'label-list');
@@ -608,7 +596,16 @@ function render() {
   const c = $('#content');
   c.innerHTML = '';
   c.oncontextmenu = null;
-  if (!S.tracks.length && !['nowplaying', 'playlist', 'organize', 'listening', 'label-list', 'rating-list'].includes(S.view)) {
+  // 設定は #content ではなく、その隣の #settings に出す（中身は index.html にある）
+  c.hidden = S.view === 'settings';
+  $('#settings').hidden = S.view !== 'settings';
+  if (S.view !== 'settings') S.setShown = null;
+  if (S.view === 'settings') {
+    $('#rail').hidden = true; $('#viewTitle').textContent = '設定';
+    // 作り直すのはタブが変わったとき・開き直したときだけ（ほかの理由の描き直しで、入力の途中が消えないように）
+    if (S.setShown !== (S.arg || 'org') || S.setForce) showSettingsTab(S.arg || 'org');
+    S.setShown = S.arg || 'org'; S.setForce = false;
+  } else if (!S.tracks.length && !['nowplaying', 'playlist', 'organize', 'listening', 'label-list', 'rating-list'].includes(S.view)) {
     $('#viewTitle').textContent = 'ミュージック';
     c.innerHTML = `<div class="empty-msg">曲がまだありません。<br><button class="primary" id="emptySettings">フォルダを選ぶ</button></div>`;
     $('#emptySettings').onclick = openSettings;
@@ -2072,7 +2069,7 @@ function setPlHidden(id, hide) {
   localStorage.setItem('mp.plHidden', JSON.stringify([...PL_HIDE]));
   renderPlNav();
   if (S.view === 'playlists') render();
-  if ($('#settings').open) renderNavOpts();
+  if (setOpen()) renderNavOpts();
 }
 function renderPlNav() {
   const nav = $('#plNav');
@@ -3315,7 +3312,7 @@ function renderAiList() {
   for (const el of [$('#aiList'), $('#orgAiList')]) if (el) el.innerHTML = html;   // ダイアログと整理の両方へ
 }
 $('#btnAi').onclick = async () => { $('#aiDlg').showModal(); await loadAiProposals(); renderAiList(); };
-$('#btnAiOpen').onclick = () => { $('#settings').close(); $('#btnAi').onclick(); };
+$('#btnAiOpen').onclick = () => { $('#btnAi').onclick(); };
 $('#aiClose').onclick = () => { $('#aiDlg').close(); loadAiProposals(); };
 $('#aiShowDone').onchange = e => { S.aiShowDone = e.target.checked; renderAiList(); };
 const aiOnChange = e => {
@@ -4662,7 +4659,7 @@ navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
   if (!PB.sinkId) return;
   const outs = await listOutputs(false).catch(() => []);
   if (outs.length && !outs.some(d => d.deviceId === PB.sinkId)) applySink();
-  if ($('#settings').open && S.setTab === 'play') renderPlaybackSettings();
+  if (setOpen() && S.setTab === 'play') renderPlaybackSettings();
 });
 
 // ---------- キャスト（テレビなどで再生） ----------
@@ -6692,24 +6689,21 @@ async function openSettings(tab) {
   SET.auto = r.auto_folders || [];
   $('#patternInput').value = (r.exclude_patterns || []).join('\n');
   $$('.folder-box').forEach(renderFolderBox);
-  // フォルダがまだなければライブラリから
-  if (!$('#settings').open) S.setHist = [];   // 設定の中で見たタブ（「戻る」で戻る）。開くたびに空から
-  showSettingsTab(typeof tab === 'string' ? tab : !SET.folders.length ? 'lib' : (S.setTab || 'org'));
-  const dlg = $('#settings');
-  if (!dlg.open) {
-    dlg.classList.add('docked');
-    fitSettings();
-    dlg.show();
-    // MV を大きく見ていたら小窓にする（設定の上に浮かべる）
-    if (!$('#videoView').hidden && !$('#videoView').classList.contains('mini')) setVideoMini(true);
-  }
+  // フォルダがまだなければライブラリから。設定はふつうの画面の 1 つ（タブを移るのも画面の移動。「戻る」で戻れる）
+  const t = typeof tab === 'string' ? tab : !SET.folders.length ? 'lib' : (S.setTab || 'org');
+  S.setForce = true;   // 開くたびに中身を読み直す
+  if (S.view === 'settings' && S.arg === t) render();
+  else await navigate('settings', t);
+}
+// 「✕ 閉じる」：設定を開く前の画面へ
+const setOpen = () => S.view === 'settings';
+function closeSettings() {
+  if (!setOpen()) return;
+  const b = S.beforeSettings && S.beforeSettings.view !== 'settings' ? S.beforeSettings : { view: S.tab || 'albums', arg: null };
+  navigate(b.view, b.arg);
 }
 
-function showSettingsTab(tab, fromBack = false) {
-  if (!fromBack && $('#settings').open && S.setTab && tab !== S.setTab) {
-    (S.setHist ||= []).push(S.setTab);
-    if (S.setHist.length > 50) S.setHist.shift();
-  }
+function showSettingsTab(tab) {
   S.setTab = tab;
   $$('#setTabs button').forEach(b => b.classList.toggle('on', b.dataset.st === tab));
   $$('#settings section').forEach(s => { s.hidden = s.dataset.sec !== tab; });
@@ -6728,7 +6722,7 @@ function showSettingsTab(tab, fromBack = false) {
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
 }
-$('#setTabs').onclick = e => { const b = e.target.closest('[data-st]'); if (b) showSettingsTab(b.dataset.st); };
+$('#setTabs').onclick = e => { const b = e.target.closest('[data-st]'); if (b) openSettings(b.dataset.st); };
 $('#toolTabs').onclick = e => {
   const b = e.target.closest('[data-tool-tab]');
   if (!b) return;
@@ -6816,7 +6810,7 @@ $('#btSetup').addEventListener('click', async e => {
 ['play', 'pause'].forEach(ev => onAudio(ev, () => paintPhone()));
 setInterval(paintPhone, 60000);
 api('/api/phone').then(r => { S.phone = r.phone; paintPhone(); }).catch(() => {});
-$$('#settings [data-close]').forEach(b => { b.onclick = () => $('#settings').close(); });
+$$('#settings [data-close]').forEach(b => { b.onclick = closeSettings; });
 const ncase = p => p.replace(/[\\/]+$/, '').toLowerCase();
 const isAutoFolder = f => SET.auto.some(a => ncase(a) === ncase(f));
 function renderFolderBox(box) {
@@ -6857,22 +6851,12 @@ function renderFolderBox(box) {
   $('input', box).onkeydown = e => { if (e.key === 'Enter') add(e.target.value); };
 }
 $('#btnSettings').onclick = openSettings;
-// 設定は「整理」と同じ形で開く（下の再生バー・右のキューは見えたまま）。右のパネルの幅だけ空ける
-function fitSettings() {
-  const p = $('#panel');
-  const w = p && !p.hidden && getComputedStyle(p).position !== 'fixed' ? p.offsetWidth : 0;
-  $('#settings').style.setProperty('--set-right', w + 'px');
-}
-new ResizeObserver(fitSettings).observe($('#panel'));
-new MutationObserver(fitSettings).observe($('#panel'), { attributes: true, attributeFilter: ['hidden'] });
-addEventListener('resize', fitSettings);
-// 重ねて開いているので、Esc で閉じるのは自分で（上にほかの小さな画面が開いているときは、そちらが先）
+// 設定で Esc：設定を開く前の画面へ（上に小さな画面が開いているときは、そちらが先。入力中は閉じない）
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || !$('#settings').open) return;
-  if ([...document.querySelectorAll('dialog[open]')].some(d => d.id !== 'settings')) return;
-  if (document.fullscreenElement) return;
+  if (e.key !== 'Escape' || !setOpen() || document.querySelector('dialog[open]') || document.fullscreenElement) return;
+  if (e.target.closest?.('input, textarea, select')) return;
   e.preventDefault();
-  $('#settings').close();
+  closeSettings();
 });
 // ---------- アーティストの名義 ----------
 async function saveAliases(groups) {
@@ -7317,14 +7301,14 @@ $('#btnSettingsSave').onclick = async () => {
       exclude_patterns: $('#patternInput').value.split('\n').map(s => s.trim()).filter(Boolean),
     });
     SET.folders = r.folders; SET.auto = r.auto_folders || [];
-    $('#settings').close();
+    closeSettings();
     S.wasScanning = true;
     pollStatus();
   } catch (e) { toast(e.message, true); }
 };
 $('#btnRescan').onclick = async () => {
   await api('/api/scan', {});
-  $('#settings').close();
+  closeSettings();
   S.wasScanning = true;
   pollStatus();
 };
@@ -7358,22 +7342,19 @@ async function renderOrgCards() {
   box.onclick = e => {
     const b = e.target.closest('[data-org]');
     if (!b) return;
-    $('#settings').close();
     ORG.tab = b.dataset.org;
-    // 「整理」の画面は設定の「整理」と同じ見た目なので、戻るときは「整理」より前に見ていたタブへ（なければ設定を開く前の画面へ）
-    navigate('organize', b.dataset.org, true, 0, (S.setHist || []).filter(t => t !== 'org'));
+    navigate('organize', b.dataset.org);   // 「戻る」で設定の「整理」へ
   };
 }
 // 「並べ方を変える…」のボタン（設定のライブラリ・取り込みの画面）：「整理」→「ファイル名の整理」を開く
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-go-rename]');
   if (!b) return;
-  const fromSet = $('#settings').open ? [...(S.setHist || []), S.setTab].filter(t => t !== 'org') : null;
-  for (const id of ['#settings', '#importDlg']) if ($(id)?.open) $(id).close();
+  if ($('#importDlg')?.open) $('#importDlg').close();
   ORG.tab = 'rename';
   ORG.rnKind = b.dataset.goRename === 'mv' ? 'mv' : 'track';
   if (ORG.rnKind === 'mv') { ORG.mvPattern = null; ORG.mvRename = null; }   // 設定で選んでいる MV の並べ方から始める
-  navigate('organize', 'rename', true, 0, fromSet);
+  navigate('organize', 'rename');
 });
 const ORG_TABS = [
   ['cleanup', '片付け'], ['dupes', '重複かも'], ['variants', '表記ゆれ'],
@@ -7886,7 +7867,7 @@ function renderLibraryCsvImport() {
           toast('タグを書き込み中… ' + Math.min(i + batch.length, tagItems.length) + ' / ' + tagItems.length);
         }
       });
-      if ($('#settings').open) render();
+      render();
       toast('タグを反映しました' + (errors.length ? ' · 失敗 ' + errors.length + '件' : ''));
       if (errors.length) errors.slice(0, 8).forEach(msg => toast(msg, true));
       prepareCsvImport(CSV_IMPORT.raw, CSV_IMPORT.filename);
@@ -8456,7 +8437,7 @@ async function pollJob() {
       : `${h.label}が終わりました（${h.done}件・${fmtSize(h.bytes)}${r.removed ? `・外した ${r.removed}件` : ''}）`;
     toast(msg + (h.error_count ? `\nできなかったもの ${h.error_count}件:\n${h.errors.join('\n')}` : ''), !!h.error_count);
     if (h.kind === 'device') devDone = true;
-    if (h.kind === 'replaygain') { await loadTracks(); if ($('#settings').open && S.setTab === 'play') renderPlaybackSettings(); }
+    if (h.kind === 'replaygain') { await loadTracks(); if (setOpen() && S.setTab === 'play') renderPlaybackSettings(); }
     if (h.kind === 'cd' || h.kind === 'convert' || h.kind === 'import') { S.wasScanning = true; setTimeout(pollStatus, 500); if (S.view === 'cd') render(); }
   }
   if (!fresh.length) return;
@@ -10119,8 +10100,7 @@ $('#setSide').onclick = e => {
   const b = e.target.closest('[data-ss]');
   if (!b) return;
   const k = b.dataset.ss;
-  if (k === 'org') return;
-  if (k === 'close') { navigate(S.tab || 'albums'); return; }
+  if (k === 'close') { if (setOpen()) closeSettings(); else navigate(S.tab || 'albums'); return; }
   openSettings(k);
 };
 // 設定の「このアプリについて」：新しい版があるか（押したときだけ GitHub に聞く）
