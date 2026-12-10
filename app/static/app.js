@@ -4179,6 +4179,7 @@ window.addEventListener('pywebviewready', () => api('/api/client', { cid: CID, a
   });
   // Subsonic 互換のアプリで評価・プレイリスト・再生回数が変わった（まとめて読み直す）
   let subTimer = 0;
+  es.addEventListener('phone', e => { S.phone = JSON.parse(e.data); paintPhone(); });
   es.addEventListener('subsonic', () => { clearTimeout(subTimer); subTimer = setTimeout(() => loadTracks().catch(() => {}), 1500); });
   es.onopen = () => pushRemote(true);
   // ミニプレイヤーを閉じたら、そのための歌詞の読み込みはやめる
@@ -6703,6 +6704,8 @@ async function renderBt(r = null) {
   const box = $('#btList');
   if (!r) { box.innerHTML = '<div class="muted">読み込み中…</div>'; }
   try { r = r || await api('/api/btsink'); } catch (e) { $('#btErr').textContent = e.message; box.innerHTML = ''; return; }
+  if ('phone' in r) { S.phone = r.phone; paintPhone(); }
+  if ('lan_on' in r) renderBtSetup(r);
   $('#btErr').textContent = r.error || '';
   box.innerHTML = r.devices.length ? r.devices.map(d => {
     const on = d.state === 'Opened';
@@ -6724,6 +6727,47 @@ $('#btList').addEventListener('click', async e => {
   renderBt(r);
 });
 $('#btRefresh').onclick = () => renderBt();
+// スマホで流している曲（MacroDroid などから届く）
+S.phone = null;
+const phoneFresh = () => S.phone && Date.now() / 1000 - S.phone.at < 20 * 60 ? S.phone : null;
+function paintPhone() {
+  const p = phoneFresh(), el = $('#phoneNow');
+  el.hidden = !p || isPlaying();
+  if (p) el.textContent = `📱 ${p.title}${p.artist ? ' — ' + p.artist : ''}`;
+  const box = $('#btPhone');
+  if (box) box.innerHTML = p ? `<div class="bt-row on"><span class="ic">🎵</span><span class="nm">${esc(p.title)}<small>${esc(p.artist)}</small></span></div>`
+    : '<div class="muted" style="font-size:12px">まだ届いていません（スマホで曲を流すと、ここに出ます）。</div>';
+}
+function renderBtSetup(r) {
+  const box = $('#btSetup');
+  if (!r.lan_on) {
+    box.innerHTML = '<p class="muted" style="font-size:12px">使うには、まず「スマホ・ほかの PC から使う」をオンにしてください（その合言葉で受け取ります）。</p><div class="row"><button class="ghost" data-goto-lan>スマホ・ほかの PC から使う を開く</button></div>';
+    return;
+  }
+  const u = r.phone_url;
+  box.innerHTML = `<details class="bt-howto"><summary>MacroDroid の設定のしかた</summary><ol>
+    <li>スマホに MacroDroid を入れて、「マクロを追加」。</li>
+    <li><b>トリガー</b>：「通知」→「通知を受信」→ アプリで <b>YouTube Music</b> を選ぶ（「進行中の通知」も対象にする）。通知を読む許可を求められたら許可します。</li>
+    <li><b>アクション</b>：「Web 操作」→「HTTP リクエスト」。方法は GET、URL に下の送り先を貼り、クエリパラメータを足します：<br>
+      <code>title</code> ＝ <code>[not_title]</code>、<code>artist</code> ＝ <code>[notification]</code></li>
+    <li>（あると便利）止めたら消す：トリガー「音楽／音声の再生」→「停止」、アクションは同じ送り先に <code>clear</code> ＝ <code>1</code>。</li>
+  </ol>
+  <div class="row"><code id="btPhoneUrl" class="ss-url">${esc(u)}</code><button class="ghost" data-copy-phone>送り先をコピー</button><button class="ghost" data-test-phone>試しに送る</button></div>
+  <p class="muted" style="font-size:12px">送り先には合言葉が入っています。人に見せないでください。スマホが家の Wi-Fi（または Tailscale）につながっているときだけ届きます。</p></details>`;
+}
+$('#btSetup').addEventListener('click', async e => {
+  if (e.target.closest('[data-goto-lan]')) return $('#toolTabs [data-tool-tab="lan"]').click();
+  if (e.target.closest('[data-copy-phone]')) return navigator.clipboard.writeText($('#btPhoneUrl').textContent).then(() => toast('送り先をコピーしました'));
+  if (e.target.closest('[data-test-phone]')) {
+    try {
+      await fetch($('#btPhoneUrl').textContent + '&title=' + encodeURIComponent('テストの曲（どんま）') + '&artist=' + encodeURIComponent('どんま'), { mode: 'no-cors' });
+      setTimeout(() => api('/api/phone').then(r => { S.phone = r.phone; paintPhone(); toast(r.phone ? '届きました' : '届きませんでした（「スマホ・ほかの PC から使う」が動いているか見てください）', !r.phone); }), 400);
+    } catch (err) { toast('送れませんでした：' + err.message, true); }
+  }
+});
+['play', 'pause'].forEach(ev => onAudio(ev, () => paintPhone()));
+setInterval(paintPhone, 60000);
+api('/api/phone').then(r => { S.phone = r.phone; paintPhone(); }).catch(() => {});
 $$('#settings [data-close]').forEach(b => { b.onclick = () => $('#settings').close(); });
 const ncase = p => p.replace(/[\\/]+$/, '').toLowerCase();
 const isAutoFolder = f => SET.auto.some(a => ncase(a) === ncase(f));

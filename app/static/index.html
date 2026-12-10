@@ -106,6 +106,7 @@
       <div class="now-text">
         <div id="nowTitle" class="now-title">　</div>
         <div id="nowSub" class="now-sub"></div>
+        <div id="phoneNow" class="phone-now" hidden></div>
       </div>
     </div>
     <div class="ctrl">
@@ -296,9 +297,14 @@
       <p class="muted">Bluetooth でペアリングしたスマホの音（ほかのアプリの音楽・動画など）を、この PC のスピーカーで鳴らします。PC が Bluetooth のスピーカーになる形です。</p>
       <div id="btList" class="bt-list"></div>
       <p class="muted" style="font-size:12px">「つなぐ」を押してつながると、スマホの音がこの PC から出ます。音は Windows の既定の再生機器から直接出るので、Kanade のイコライザー・音量は通りません。音量はスマホか Windows で変えてください。つないでいる間に Kanade で曲を流すと、音が重なります。<br>
-      一覧に出ないときは、Windows の「設定」→「Bluetooth とデバイス」でスマホをペアリングしてください（Windows 10 2004 以降）。</p>
+      一覧に出ないときは、Windows の「設定」→「Bluetooth とデバイス」でスマホをペアリングしてください（Windows 10 2004 以降）。<br>
+      音は出るのにスマホに「接続エラー」と出るときは、スマホの Bluetooth の設定でこの PC の「通話」をオフにしてください（PC は電話の相手にはなれません）。</p>
       <div class="row"><button id="btRefresh" class="ghost">一覧を読み直す</button></div>
       <p class="err-text" id="btErr"></p>
+      <h4 style="margin:18px 0 6px">スマホで流している曲の名前を出す</h4>
+      <div id="btPhone" class="bt-phone"></div>
+      <p class="muted" style="font-size:12px">Bluetooth では曲名が Kanade まで届かないので、スマホの自動化アプリ <b>MacroDroid</b>（無料）から家のネット経由で知らせてもらいます。届いた曲名は、下の再生バー（Kanade を止めているとき）と OBS の「再生中」に出ます。</p>
+      <div id="btSetup"></div>
     </div>
     <div data-tool-page="obs" class="tool-page" hidden>
       <p class="muted">OBS の「ソース」→「＋」→「ブラウザ」で、下の URL を貼ると、Kanade で流している曲の名前・アーティスト・ジャケットが出ます（曲が変わると切り替わります）。見た目はここで選んで、URL を貼り直してください。OBS とこの PC が同じときに使えます。</p>

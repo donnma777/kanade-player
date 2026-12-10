@@ -1490,4 +1490,10 @@ label.btn-file:hover { background: var(--bg3); }
 .bt-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line, #383d4a); border-radius: 8px; }
 .bt-row.on { border-color: var(--accent); }
 .bt-row .nm { flex: 1; min-width: 0; }
+.bt-phone { max-width: 560px; }
+#btPhoneUrl { word-break: break-all; user-select: all; font-size: 12px; }
+.bt-howto { max-width: 640px; font-size: 13px; }
+.bt-howto ol { padding-left: 20px; line-height: 1.7; }
+.bt-howto code { background: var(--bg2, #22252e); padding: 0 4px; border-radius: 4px; }
+.phone-now { font-size: 11px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bt-row small { display: block; color: var(--muted); font-size: 11px; }

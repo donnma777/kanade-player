@@ -45,6 +45,7 @@
   body.an-none #np { transition: none; }
   body.swap #np { opacity: 0; }
   body.an-slide.swap #np { transform: translateY(10px); }
+body.phone .bar { visibility: hidden; }
 </style>
 </head>
 <body>
@@ -101,8 +102,15 @@ function setLine(el, text) {
     }
   });
 }
-let st = {}, base = Date.now(), lastId;
+let ks = {}, ph = null, st = {}, base = Date.now(), lastId;
+// Kanade を止めていて、スマホで流している曲が届いていれば、そちらを出す（20 分たったら古いとみなす）
+function pick() {
+  const fresh = ph && ph.title && Date.now() / 1000 - ph.at < 20 * 60;
+  st = !ks.playing && fresh ? { id: 'phone:' + ph.title + '|' + ph.artist, title: ph.title, artist: ph.artist, album: '', art: '', playing: true, phone: true } : ks;
+}
 function paint() {
+  pick();
+  document.body.classList.toggle('phone', !!st.phone);
   const has = st.id != null && (st.title || st.artist);
   document.body.classList.toggle('hide', !has || (hideWhenPaused && !st.playing));
   if (!has) return;
@@ -122,20 +130,22 @@ function paint() {
   lastId = st.id;
 }
 function tick() {
-  if (st.id == null) return;
+  if (st.id == null || st.phone) { $('#tm').textContent = ''; $('#bar i').style.width = '0'; return; }
   const pos = Math.min(st.dur || 0, (st.pos || 0) + (st.playing ? (Date.now() - base) / 1000 * (st.rate || 1) : 0));
   $('#bar i').style.width = st.dur ? `${pos / st.dur * 100}%` : '0';
   $('#tm').textContent = st.dur ? `${fmt(pos)} / ${fmt(st.dur)}` : '';
 }
 setInterval(tick, 500);
+setInterval(() => { if (ph) paint(); }, 60000);
 // 試しに見るとき（設定のプレビュー）：?demo=1 で見本の曲
 if (P.get('demo') === '1') {
-  st = { id: 1, title: 'はじまりの朝のうた（見本の曲名がここに出ます）', artist: 'どんま', album: '見本のアルバム', art: '', playing: true, pos: 40, dur: 215, rate: 1 };
+  ks = { id: 1, title: 'はじまりの朝のうた（見本の曲名がここに出ます）', artist: 'どんま', album: '見本のアルバム', art: '', playing: true, pos: 40, dur: 215, rate: 1 };
   base = Date.now(); paint(); tick();
 } else {
   const connect = () => {
     const es = new EventSource('/api/events?who=obs');
-    es.addEventListener('state', e => { st = JSON.parse(e.data) || {}; base = st.at ? Math.min(Date.now(), st.at * 1000) : Date.now(); paint(); tick(); });
+    es.addEventListener('state', e => { ks = JSON.parse(e.data) || {}; base = ks.at ? Math.min(Date.now(), ks.at * 1000) : Date.now(); paint(); tick(); });
+    es.addEventListener('phone', e => { ph = JSON.parse(e.data); paint(); tick(); });
     es.onerror = () => { es.close(); setTimeout(connect, 3000); };   // Kanade を開き直したら、つなぎ直す
   };
   connect();

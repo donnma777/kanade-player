@@ -126,6 +126,20 @@ class Events:
 
 EVENTS = Events()
 REMOTE = {'state': {}}  # 本体の画面が知らせてくる再生の様子（曲名・再生中か・位置など）
+# スマホで流している曲（スマホの自動化アプリが家のネット経由で知らせてくる）。古いものは出さない
+PHONE = {'title': '', 'artist': '', 'app': '', 'at': 0}
+PHONE_FRESH = 20 * 60
+
+
+def phone_now():
+    return dict(PHONE) if PHONE['title'] and time.time() - PHONE['at'] < PHONE_FRESH else None
+
+
+def phone_set(title='', artist='', app=''):
+    clip = lambda v: re.sub(r'\s+', ' ', str(v or '')).strip()[:300]
+    PHONE.update(title=clip(title), artist=clip(artist), app=clip(app)[:60], at=time.time() if title else 0)
+    EVENTS.publish('phone', phone_now(), to='main')
+    EVENTS.publish('phone', phone_now(), to='obs')
 REMOTE_CMDS = {'play', 'pause', 'toggle', 'next', 'prev', 'stop', 'seek', 'volume', 'open_main', 'lyrics', 'sleep', 'shuffle', 'repeat', 'mute',
                'play_ids', 'queue_ids',   # play_ids・queue_ids：AI（MCP）・スマホから曲を再生・キューへ
                'play_at', 'time_display', # play_at：キューのその場所から再生 / time_display：時間表示を切替
@@ -1052,6 +1066,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if who in ('mini', 'obs') and REMOTE['state']:
                 q.put_nowait(('state', remote_state_lean()))
+            if who == 'obs' and phone_now():
+                q.put_nowait(('phone', phone_now()))
             self.wfile.write(b': hello\n\n')
             self.wfile.flush()
             while True:
@@ -1319,9 +1335,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(SCROBBLER.public())
         if path == '/api/lan-remote':
             return self._json(LAN_REMOTE.status())
+        if path == '/api/phone':
+            return self._json({'phone': phone_now()})
         if path == '/api/btsink':
             import btsink
-            return self._json(btsink.SINK.status())
+            c = LAN_REMOTE.conf()
+            send = f"http://{c['host']}:{c['port']}/r/phone?k={c['token']}" if c['on'] and c['host'] and c['token'] else ''
+            return self._json({**btsink.SINK.status(), 'phone': phone_now(), 'phone_url': send,
+                               'lan_on': bool(c['on']), 'lan_running': LAN_REMOTE.server is not None})
         if path == '/api/devices':
             # つながっている USB メモリ・SD カード・音楽プレイヤーなど（とそれぞれの転送の設定）
             import devices
@@ -2126,7 +2147,9 @@ class Handler(BaseHTTPRequestHandler):
             r = btsink.SINK.open(dev) if body.get('action') == 'open' else btsink.SINK.close(dev)
             if not r.get('ok'):
                 raise ApiError(502, r.get('error') or 'つなげませんでした')
-            return self._json(btsink.SINK.status())
+            if body.get('action') != 'open':
+                phone_set()   # やめたら、スマホの曲名も消す
+            return self._json({**btsink.SINK.status(), 'phone': phone_now()})
         m = re.fullmatch(r'/api/devices/([0-9A-Z]{8})/(conf|plan|run|eject|contents|remove)', path)
         if m:
             return self.device_api(m.group(1), m.group(2), body)
@@ -3106,6 +3129,8 @@ class RemoteHandler(Handler):
             return self.dlna_get(path)
         if path == '/r/search':
             return self._json({'tracks': remote_search((q.get('q') or [''])[0])})
+        if path == '/r/phone':
+            return self.phone(q)
         if re.fullmatch(r'/audio/\d+', path) or re.fullmatch(r'/(cover|thumb)/\d+', path):
             return Handler.route_get(self, path, q)
         raise ApiError(404, 'not found')
@@ -3223,7 +3248,32 @@ class RemoteHandler(Handler):
     def do_UNSUBSCRIBE(self):
         self._send(200, b'', 'text/plain')
 
+    def phone(self, q):
+        """スマホで流している曲を知らせてもらう（MacroDroid などの「HTTP リクエスト」から）。
+        title・artist・app を URL か本文（フォーム・JSON）で。clear=1 か title が空なら消す"""
+        p = {k: v[-1] for k, v in q.items() if v}
+        if self.command == 'POST':
+            n = int(self.headers.get('Content-Length') or 0)
+            if n > 64 * 1024:
+                raise ApiError(413, 'too large')
+            raw = self.rfile.read(n).decode('utf-8', 'replace') if n else ''
+            if raw.lstrip().startswith('{'):
+                try:
+                    b = json.loads(raw)
+                    p.update({k: v for k, v in b.items() if isinstance(v, (str, int, float))} if isinstance(b, dict) else {})
+                except ValueError:
+                    raise ApiError(400, 'JSON が読めません')
+            elif raw:
+                p.update({k: v[-1] for k, v in parse_qs(raw, keep_blank_values=True).items()})
+        title = '' if str(p.get('clear') or '') in ('1', 'true') else p.get('title')
+        # MacroDroid で値が入らなかったときの「[not_title]」などはそのまま来るので捨てる
+        bad = lambda v: re.fullmatch(r'\[[a-z_]+\]', str(v or '').strip()) is not None
+        phone_set('' if bad(title) else title, '' if bad(p.get('artist')) else p.get('artist'), p.get('app'))
+        return self._json({'ok': True, 'phone': phone_now()})
+
     def route_post(self, path, q):
+        if path == '/r/phone':
+            return self.phone(q)
         if path.startswith('/dlna/'):
             return self.dlna_post(path)
         if path.startswith('/rest/'):
