@@ -505,7 +505,9 @@ async function navigate(view, arg = null, push = true, scroll = 0) {
   if (!(await confirmDiscard())) return;
   if (push && view === S.view && arg === S.arg) push = false;
   // 設定を開く前の画面（「✕ 閉じる」で戻る先）
-  if (view === 'settings' && S.view !== 'settings') S.beforeSettings = { view: S.view, arg: S.arg };
+  // 設定と整理はひとまとまり（整理のカード → 整理 →「戻る」で設定、としても、閉じる先は設定・整理の外のまま）
+  const inSet = v => v === 'settings' || v === 'organize';
+  if (inSet(view) && !inSet(S.view)) S.beforeSettings = { view: S.view, arg: S.arg };
   if (push) {
     S.history.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop });
     if (S.history.length > 100) S.history.shift();
@@ -6709,8 +6711,8 @@ async function openSettings(tab) {
 // 「✕ 閉じる」：設定を開く前の画面へ
 const setOpen = () => S.view === 'settings';
 function closeSettings() {
-  if (!setOpen()) return;
-  const b = S.beforeSettings && S.beforeSettings.view !== 'settings' ? S.beforeSettings : { view: S.tab || 'albums', arg: null };
+  if (!setOpen() && S.view !== 'organize') return;
+  const b = S.beforeSettings && !['settings', 'organize'].includes(S.beforeSettings.view) ? S.beforeSettings : { view: S.tab || 'albums', arg: null };
   navigate(b.view, b.arg);
 }
 
@@ -10220,7 +10222,7 @@ $('#setSide').onclick = e => {
   const b = e.target.closest('[data-ss]');
   if (!b) return;
   const k = b.dataset.ss;
-  if (k === 'close') { if (setOpen()) closeSettings(); else navigate(S.tab || 'albums'); return; }
+  if (k === 'close') { closeSettings(); return; }
   openSettings(k);
 };
 // 設定の「このアプリについて」：新しい版があるか（押したときだけ GitHub に聞く）
