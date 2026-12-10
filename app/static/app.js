@@ -4177,6 +4177,9 @@ window.addEventListener('pywebviewready', () => api('/api/client', { cid: CID, a
     const d = S.tracks.length - before;
     toast(d > 0 ? `曲が ${d}曲 増えました（フォルダの変化を読み込みました）` : d < 0 ? `${-d}曲 なくなりました（フォルダの変化を読み込みました）` : `${n}曲 の変化を読み込みました`);
   });
+  // Subsonic 互換のアプリで評価・プレイリスト・再生回数が変わった（まとめて読み直す）
+  let subTimer = 0;
+  es.addEventListener('subsonic', () => { clearTimeout(subTimer); subTimer = setTimeout(() => loadTracks().catch(() => {}), 1500); });
   es.onopen = () => pushRemote(true);
   // ミニプレイヤーを閉じたら、そのための歌詞の読み込みはやめる
   // AI（MCP）からタグの変更案が届いた
@@ -9874,9 +9877,21 @@ async function renderLan(r = null) {
     try { QrCore.draw(g, QrCore.encode(r.url, 'M'), { margin: 2, fg: '#000000', bg: '#ffffff' }, cv.width); } catch (e) { console.error(e); }
   }
   cv.style.visibility = r.running ? '' : 'hidden';
+  // 音楽アプリから使う（Subsonic 互換）
+  $('#ssOn').checked = r.subsonic;
+  $('#ssBox').hidden = !r.subsonic;
+  $('#ssUrl').textContent = r.ss_url || '（場所を選んでください）';
+  $('#ssUser').textContent = r.ss_user;
+  $('#ssPass').textContent = r.ss_pass;
 }
 const lanSet = async body => { try { renderLan(await api('/api/lan-remote', body)); } catch (e) { toast(e.message, true); renderLan(); } };
 $('#lanOn').onchange = e => lanSet({ on: e.target.checked });
+$('#ssOn').onchange = e => lanSet({ subsonic: e.target.checked });
+$('#ssNewPass').onclick = async () => { if (await ask('パスワードを作り直しますか？ アプリに入れたパスワードは使えなくなります。', '作り直す')) lanSet({ ss_new_pass: true }); };
+$('#ssBox').addEventListener('click', e => {
+  const b = e.target.closest('[data-ss-copy]');
+  if (b) navigator.clipboard.writeText($('#' + b.dataset.ssCopy).textContent).then(() => toast('コピーしました'));
+});
 $('#lanApply').onclick = () => lanSet({ host: $('#lanHost').value, port: +$('#lanPort').value });
 $('#lanNewKey').onclick = async () => { if (await ask('合言葉を作り直しますか？ 今までの QR コード・URL は使えなくなります。', '作り直す')) lanSet({ new_token: true }); };
 $('#lanCopy').onclick = () => navigator.clipboard.writeText($('#lanUrl').textContent).then(() => toast('URL をコピーしました'));

@@ -1478,3 +1478,9 @@ label.btn-file:hover { background: var(--bg3); }
 .mcp-can th { color: var(--muted); font-weight: normal; }
 .mcp-can td:nth-child(2) { color: var(--muted); }
 .mcp-can code { font-size: 11px; white-space: nowrap; }
+
+/* 音楽アプリから使う（Subsonic 互換） */
+.ss-tbl { border-collapse: collapse; margin: 6px 0; font-size: 13px; }
+.ss-tbl th { text-align: left; font-weight: normal; color: var(--muted); padding: 3px 12px 3px 0; white-space: nowrap; }
+.ss-tbl td { padding: 3px 8px 3px 0; }
+.ss-tbl code { user-select: all; }

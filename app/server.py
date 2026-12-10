@@ -3038,6 +3038,8 @@ class RemoteHandler(Handler):
         url = urlparse(self.path)
         if not write and url.path in ('/', '/remote', '/remote.webmanifest', '/static/icon.png'):
             return
+        if url.path.startswith('/rest/'):
+            return   # Subsonic 互換：中で自分の合言葉（ユーザー名・パスワード）を確かめる。オフなら 404
         key = self.headers.get('X-Kanade-Key') or (parse_qs(url.query).get('k') or [''])[0]
         tok = LAN_REMOTE.conf()['token']
         if not tok or not secrets.compare_digest(str(key), tok):
@@ -3081,13 +3083,58 @@ class RemoteHandler(Handler):
                 return self._json({'tracks': remote_lib.top(lib)})
             if what == 'recent':
                 return self._json({'tracks': remote_lib.recent(lib)})
+        if path.startswith('/rest/'):
+            return self.subsonic(path, q)
         if path == '/r/search':
             return self._json({'tracks': remote_search((q.get('q') or [''])[0])})
         if re.fullmatch(r'/audio/\d+', path) or re.fullmatch(r'/(cover|thumb)/\d+', path):
             return Handler.route_get(self, path, q)
         raise ApiError(404, 'not found')
 
+    def subsonic(self, path, q):
+        """Subsonic 互換（Symfonium・DSub などのアプリ）。引数は URL と、POST なら application/x-www-form-urlencoded の本文"""
+        import subsonic
+        subsonic.AUDIO_TYPES = AUDIO_TYPES
+        c = LAN_REMOTE.conf()
+        if not c.get('subsonic'):
+            raise ApiError(404, 'not found')
+        plist = {k: list(v) for k, v in q.items()}
+        if self.command == 'POST' and 'form-urlencoded' in (self.headers.get('Content-Type') or ''):
+            n = int(self.headers.get('Content-Length') or 0)
+            if n > 2 * 1024 * 1024:
+                raise ApiError(413, 'too large')
+            for k, v in parse_qs(self.rfile.read(n).decode('utf-8', 'replace'), keep_blank_values=True).items():
+                plist.setdefault(k, []).extend(v)
+        p = {k: v[-1] for k, v in plist.items() if v}
+        fmt = p.get('f') or 'xml'
+        name = path[len('/rest/'):].strip('/')
+        if name.endswith('.view'):
+            name = name[:-5]
+
+        def send(pair):
+            body, ctype = pair
+            return self._send(200, body, ctype, {'Access-Control-Allow-Origin': '*'})
+        try:
+            subsonic.check_auth(c, p)
+            out = subsonic.handle(lib, name, p, plist)
+        except subsonic.SubError as e:
+            return send(subsonic.error(e.code, str(e), fmt))
+        except ApiError as e:
+            return send(subsonic.error(70 if e.status == 404 else 0, str(e), fmt))
+        if isinstance(out, tuple):
+            if out[0] == 'audio':
+                return self.audio(out[1])
+            try:
+                return self.art(out[1], 'auto', small=bool(out[2]))
+            except ApiError:
+                return send(subsonic.error(70, 'Cover art not found', fmt))
+        if name in ('setRating', 'scrobble', 'createPlaylist', 'updatePlaylist', 'deletePlaylist'):
+            EVENTS.publish('subsonic', {'what': name}, to='main')   # 本体の画面に読み直してもらう
+        return send(subsonic.render(out, fmt))
+
     def route_post(self, path, q):
+        if path.startswith('/rest/'):
+            return self.subsonic(path, q)
         if path == '/r/cmd':
             b = self._body()
             cmd = b.get('cmd')
@@ -3150,7 +3197,8 @@ class LanRemote:
         self.lock = threading.Lock()
 
     def conf(self):
-        return {'on': False, 'host': '', 'port': 8767, 'token': '', **(lib.get_setting('lan_remote') or {})}
+        return {'on': False, 'host': '', 'port': 8767, 'token': '', 'subsonic': False, 'ss_user': 'kanade', 'ss_pass': '',
+                **(lib.get_setting('lan_remote') or {})}
 
     @staticmethod
     def addresses():
@@ -3176,7 +3224,9 @@ class LanRemote:
         c = self.conf()
         url = f"http://{c['host']}:{c['port']}/remote?k={c['token']}" if c['host'] and c['token'] else ''
         return {'on': c['on'], 'host': c['host'], 'port': c['port'], 'running': self.server is not None, 'error': self.error,
-                'addresses': self.addresses(), 'url': url}
+                'addresses': self.addresses(), 'url': url,
+                'subsonic': c['subsonic'], 'ss_user': c['ss_user'], 'ss_pass': c['ss_pass'],
+                'ss_url': f"http://{c['host']}:{c['port']}" if c['host'] else ''}
 
     def start(self):
         with self.lock:
@@ -3210,6 +3260,7 @@ class LanRemote:
 
     def set(self, body):
         c = self.conf()
+        before = (c['on'], c['host'], c['port'], c['token'])
         if 'host' in body:
             if body['host'] and body['host'] not in [a['host'] for a in self.addresses()]:
                 raise ApiError(400, 'その場所では待てません')
@@ -3221,13 +3272,23 @@ class LanRemote:
             c['port'] = p
         if body.get('new_token') or not c['token']:
             c['token'] = secrets.token_urlsafe(18)
+        if 'subsonic' in body:
+            c['subsonic'] = bool(body['subsonic'])
+        if body.get('ss_new_pass') or (c['subsonic'] and not c['ss_pass']):
+            # 打ちやすいように、まぎらわしい字（0・O・1・l など）を使わない 12 文字
+            abc = 'abcdefghjkmnpqrstuvwxyz23456789'
+            c['ss_pass'] = ''.join(secrets.choice(abc) for _ in range(12))
         if 'on' in body:
             c['on'] = bool(body['on'])
         if c['on'] and not c['host']:
             addrs = self.addresses()
             c['host'] = addrs[0]['host'] if addrs else ''
         lib.set_setting('lan_remote', c)
-        self.start() if c['on'] else self.stop()
+        # 窓口を開き直すのは、場所・ポートなどが変わったときだけ（Subsonic のオン・オフやパスワードは、そのまま次の問い合わせから効く）
+        if not c['on']:
+            self.stop()
+        elif (c['on'], c['host'], c['port'], c['token']) != before or not self.server:
+            self.start()
         return self.status()
 
 

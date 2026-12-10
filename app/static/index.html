@@ -271,6 +271,17 @@
             <button id="lanNewKey" class="ghost">合言葉を作り直す</button></div></div>
         <p class="muted" style="font-size:12px">はじめてオンにすると、Windows のファイアウォールの確認が出ることがあります。「プライベート ネットワーク」だけ許可してください。開けるのは操作と再生の画面だけで、タグの書き換えや設定はできません。</p>
         <p class="err-text" id="lanErr"></p>
+        <h4 style="margin:18px 0 6px">音楽アプリから使う（Subsonic 互換）</h4>
+        <p class="muted" style="font-size:12px">Symfonium・DSub・Tempo・substreamer など、Subsonic（Navidrome）に対応したスマホのアプリから、Kanade の曲を一覧で見て、スマホで聴けます。評価・スター・再生回数・プレイリストもアプリから変えられます（タグやファイルは変えません）。</p>
+        <label class="check"><input type="checkbox" id="ssOn"> 音楽アプリから使えるようにする</label>
+        <div id="ssBox" hidden>
+          <table class="ss-tbl">
+            <tr><th>サーバー</th><td><code id="ssUrl"></code></td><td><button class="ghost small" data-ss-copy="ssUrl">コピー</button></td></tr>
+            <tr><th>ユーザー名</th><td><code id="ssUser"></code></td><td><button class="ghost small" data-ss-copy="ssUser">コピー</button></td></tr>
+            <tr><th>パスワード</th><td><code id="ssPass"></code></td><td><button class="ghost small" data-ss-copy="ssPass">コピー</button></td></tr>
+          </table>
+          <p class="muted" style="font-size:12px">アプリで「Subsonic」か「Navidrome」のサーバーを足して、上の 3 つを入れます。曲はそのままの形式（FLAC など）で送ります。家の外から使うときは Tailscale の場所を選んでください。<button id="ssNewPass" class="ghost small">パスワードを作り直す</button></p>
+        </div>
       </div>
     </div>
     <div data-tool-page="obs" class="tool-page" hidden>
