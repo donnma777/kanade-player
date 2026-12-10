@@ -5030,11 +5030,14 @@ function updateBigProgress(cur, d) {
 
 async function toggleFullscreen(on = !S.bigFull) {
   S.bigFull = on;
-  // アプリのウィンドウを全画面に（ブラウザで開いているときはブラウザの全画面）
-  try {
-    const r = await api('/api/window/fullscreen', { on });
-    if (r.ok) return;
-  } catch { /* アプリでないとき */ }
+  // アプリのウィンドウを全画面に（ブラウザで開いているときはブラウザの全画面。
+  // ブラウザから送ると、裏で開いているアプリのウィンドウのほうが全画面になってしまう）
+  if (window.pywebview) {
+    try {
+      const r = await api('/api/window/fullscreen', { on });
+      if (r.ok) return;
+    } catch { /* 使えない */ }
+  }
   try {
     if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen();
     if (!on && document.fullscreenElement) await document.exitFullscreen();
@@ -9208,6 +9211,7 @@ $('#videoFull').onclick = () => { const el = $('#videoEl'); document.fullscreenE
 // 画面の部品の全画面（動画など）は、Kanade のウィンドウの中いっぱいになるだけ。ウィンドウも一緒に全画面にする
 // （Esc などで戻ったら、ウィンドウも戻す。大きく表示の全画面のときはそのまま）
 document.addEventListener('fullscreenchange', () => {
+  if (!window.pywebview) return;   // ブラウザで開いているとき：ブラウザの全画面だけでよい
   const on = !!document.fullscreenElement;
   if (!on && S.bigFull) return;
   api('/api/window/fullscreen', { on }).catch(() => {});
