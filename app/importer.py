@@ -121,3 +121,62 @@ def plan(paths, dest, pattern, opts, known_paths, roots=(), video_dest=None, vid
             errors.append({'from': f, 'error': str(e)})
     return {'items': items, 'images': images, 'skipped': skipped, 'errors': errors, 'found': len(files) + len(vids),
             'no_dest': no_dest, 'no_video_dest': no_vdest}
+
+
+def plan_keep(paths, dest, known_paths):
+    """ポッドキャスト・ASMR・ドラマCD など：落としたフォルダの形のまま dest へコピーする計画（タグから名前を付け直さない。
+    こうした作品はタグが足りないことが多く、フォルダ名・ファイル名のほうが分かりやすいため）。
+    動画は取り込まない（音声だけ）。フォルダのジャケット画像も一緒に。形は plan と同じ"""
+    known = {os.path.normcase(p) for p in known_paths}
+    items, images, skipped, errors = [], [], [], []
+    taken, found, dirs_done = set(), 0, set()
+    for p in paths:
+        p = os.path.normpath(str(p).strip().strip('"'))
+        if os.path.isdir(p):
+            base = os.path.dirname(p.rstrip('\\/'))
+            files = []
+            for d, dirs, names in os.walk(p):
+                dirs[:] = sorted(x for x in dirs if not x.startswith('.'))
+                files += [os.path.join(d, n) for n in sorted(names)]
+        elif os.path.isfile(p):
+            base, files = os.path.dirname(p), [p]
+        else:
+            continue
+        for f in files:
+            if os.path.splitext(f)[1].lower() not in tags.EXTS or len(items) >= MAX_FILES:
+                continue
+            if videos.is_video_file(f):
+                skipped.append({'from': f, 'reason': '動画はここには取り込みません（ミュージックとして取り込むと MV の取り込み先へ）'})
+                continue
+            found += 1
+            if os.path.normcase(f) in known or _under(f, dest):
+                skipped.append({'from': f, 'reason': 'もうライブラリにあります'})
+                continue
+            try:
+                size = os.path.getsize(f)
+                to = os.path.join(dest, os.path.relpath(f, base))
+                if os.path.exists(to) and os.path.getsize(to) == size:
+                    skipped.append({'from': f, 'reason': '同じファイルがもう取り込み先にあります'})
+                    continue
+                stem, ext = os.path.splitext(to)
+                n = 2
+                while os.path.exists(to) or os.path.normcase(to) in taken:
+                    to, n = f'{stem} ({n}){ext}', n + 1
+                taken.add(os.path.normcase(to))
+                items.append({'id': None, 'from': f, 'to': to, 'size': size, 'title': os.path.splitext(os.path.basename(f))[0],
+                              'artist': '', 'album': os.path.basename(os.path.dirname(f))})
+                d = os.path.dirname(f)
+                if d not in dirs_done:
+                    dirs_done.add(d)
+                    try:
+                        fc = find_folder_cover(d, os.listdir(d))
+                    except OSError:
+                        fc = None
+                    if fc:
+                        tc = os.path.join(os.path.dirname(to), os.path.basename(fc))
+                        if not os.path.exists(tc):
+                            images.append({'from': fc, 'to': tc})
+            except OSError as e:
+                errors.append({'from': f, 'error': str(e)})
+    return {'items': items, 'images': images, 'skipped': skipped, 'errors': errors, 'found': found,
+            'no_dest': 0, 'no_video_dest': 0}

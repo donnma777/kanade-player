@@ -2,6 +2,7 @@
 import fnmatch
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -17,11 +18,28 @@ COLS = ['title', 'artist', 'album', 'albumartist', 'track', 'tracktotal', 'disc'
 # あとから足した列（古いデータベースに足す）
 USER_COLS = {'rating': 'INTEGER', 'vol_adj': 'REAL', 'start_time': 'REAL', 'end_time': 'REAL',
              'no_play': 'INTEGER', 'no_shuffle': 'INTEGER', 'labels': 'TEXT',  # labels：JSON の並び
-             'lyrics_offset': 'REAL'}
+             'lyrics_offset': 'REAL', 'kind_set': 'TEXT'}   # kind_set：手で選んだ種類（KINDS のどれか）
 ADDED_COLS = {'rg_track': 'REAL', 'rg_album': 'REAL', 'composer': 'TEXT', 'titlesort': 'TEXT',
               'artistsort': 'TEXT', 'albumsort': 'TEXT', 'albumartistsort': 'TEXT',
               'sample_rate': 'INTEGER', 'bits': 'INTEGER', 'lossless': 'INTEGER', 'lyricist': 'TEXT'}
 INT_COLS = {'track', 'tracktotal', 'disc', 'disctotal'}
+# 曲の種類。ミュージックのほかは「ライブラリ」を分けて見せる（アルバム・アーティストなどがその種類の中だけになる）
+KINDS = {'music': 'ミュージック', 'podcast': 'ポッドキャスト', 'asmr': 'ASMR', 'drama': 'ドラマCD', 'audiobook': 'オーディオブック'}
+# ジャンルのタグから決める（フォルダにも曲にも種類を付けていないとき）
+GENRE_KINDS = [
+    (re.compile(r'podcast|ポッドキャスト', re.I), 'podcast'),
+    (re.compile(r'\basmr\b|ＡＳＭＲ|バイノーラル|binaural', re.I), 'asmr'),
+    (re.compile(r'drama\s*cd|ドラマ\s*cd|ドラマＣＤ|audio\s*drama|ボイスドラマ|音声ドラマ', re.I), 'drama'),
+    (re.compile(r'audio\s*book|audiobook|オーディオブック|朗読|spoken\s*word', re.I), 'audiobook'),
+]
+
+
+def genre_kind(genre):
+    g = str(genre or '')
+    for rx, k in GENRE_KINDS:
+        if rx.search(g):
+            return k
+    return None
 
 
 def _to_int(v):
@@ -38,6 +56,7 @@ class Library:
         self.status = {'scanning': False, 'done': 0, 'total': 0, 'errors': 0, 'finished_at': None,
                        'problems': 0, 'cleaned': 0}
         self.problems = []  # 読み込みで見つけた片付けの候補
+        self._fkinds = None  # フォルダの種類（覚えておく）
         with self.lock:
             self.conn.executescript('''
                 PRAGMA journal_mode=WAL;
@@ -245,7 +264,36 @@ class Library:
             d['labels'] = json.loads(d.get('labels') or '[]')
         except ValueError:
             d['labels'] = []
+        d['kind'] = self.kind_of(d)
         return d
+
+    # ---------- 種類（ミュージック・ポッドキャスト・ASMR など） ----------
+
+    def folder_kinds(self):
+        """フォルダ → 種類（ミュージック以外を付けたフォルダだけ）"""
+        if self._fkinds is None:
+            raw = self.get_setting('folder_kinds', {}) or {}
+            self._fkinds = sorted(((os.path.normcase(os.path.join(os.path.normpath(f), '')), k)
+                                   for f, k in raw.items() if k in KINDS), key=lambda x: -len(x[0]))
+        return self._fkinds
+
+    def set_folder_kinds(self, kinds):
+        clean = {os.path.normpath(f): k for f, k in (kinds or {}).items()
+                 if isinstance(f, str) and f.strip() and k in KINDS and k != 'music'}
+        self.set_setting('folder_kinds', clean)
+        self._fkinds = None
+        return clean
+
+    def kind_of(self, d):
+        """手で選んだ種類 → フォルダの種類（いちばん奥のフォルダ） → ジャンル → ミュージック"""
+        k = d.get('kind_set')
+        if k in KINDS:
+            return k
+        p = os.path.normcase(d.get('path') or '')
+        for f, fk in self.folder_kinds():
+            if p.startswith(f):
+                return fk
+        return genre_kind(d.get('genre')) or 'music'
 
     def all(self):
         with self.lock:

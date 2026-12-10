@@ -20,7 +20,9 @@ const GROUP_NAMES = { artist: 'アルバムアーティスト', tartist: 'アー
 const VIEW_TITLES = { recent: '最近追加', top: 'よく聴く', listening: '聴いた記録', untagged: 'タグが足りない曲', nowplaying: '再生中' };
 
 const S = {
-  tracks: [], byId: new Map(), pls: [],
+  tracks: [], allTracks: [], byId: new Map(), pls: [],
+  kind: localStorage.getItem('kanade.kind') || 'music',   // 見ている種類（ミュージック・ポッドキャスト・ASMR など）
+  kindNames: { music: 'ミュージック', podcast: 'ポッドキャスト', asmr: 'ASMR', drama: 'ドラマCD', audiobook: 'オーディオブック' },
   aliasGroups: [],   // 名義のまとまり [{display: 代表名[], name: 名前, aliases: 名義[]}]
   tab: localStorage.getItem('mp.tab') || 'albums',
   view: null, arg: null, history: [],
@@ -436,10 +438,12 @@ function columnMenu(x, y) {
 
 async function loadTracks() {
   const [j, p, settings] = await Promise.all([api('/api/tracks'), api('/api/playlists'), api('/api/settings')]);
-  S.tracks = j.tracks;
+  S.allTracks = j.tracks;
+  if (settings.kinds) S.kindNames = settings.kinds;
+  applyKind();
   S.aliasGroups = toAliasGroups(settings.artist_aliases);
   S.aliasMarks = settings.alias_marks || { ignored: [], dismissed: [] };
-  S.byId = new Map(S.tracks.map(t => [t.id, t]));
+  S.byId = new Map(S.allTracks.map(t => [t.id, t]));
   // ミュージックビデオもキューに入れられるように残す（読み直すたびに消えて、MV を選んでも流れなくなっていた）
   for (const v of S.videos || []) S.byId.set('v:' + v.id, videoItem(v));
   S.pls = p.playlists;
@@ -457,7 +461,7 @@ async function loadTracks() {
 // 左の「整理」の件数：片付けの候補＋タグが足りない曲
 let cleanupN = 0;
 function updateOrgBadge() {
-  const n = (cleanupN + S.tracks.filter(isUntagged).length + aiPendingCount()) || '';
+  const n = (cleanupN + S.allTracks.filter(isUntagged).length + aiPendingCount()) || '';
   $('#orgTabCnt').textContent = n;
   $('#orgSideCnt').textContent = n;
 }
@@ -465,11 +469,69 @@ function updateUntagged() { updateOrgBadge(); }
 
 function replaceTracks(list) {
   for (const t of list) {
-    const i = S.tracks.findIndex(x => x.id === t.id);
-    if (i >= 0) S.tracks[i] = t; else S.tracks.push(t);
+    const i = S.allTracks.findIndex(x => x.id === t.id);
+    if (i >= 0) S.allTracks[i] = t; else S.allTracks.push(t);
     S.byId.set(t.id, t);
   }
+  applyKind();   // ジャンルを変えると種類が変わることもある
   updateUntagged();
+}
+
+// ---------- 種類（ミュージック・ポッドキャスト・ASMR・ドラマCD など） ----------
+// 種類ごとに「ライブラリ」を分ける。S.tracks はいま見ている種類の曲だけ（アルバム・アーティスト・検索・おすすめもその中で）。
+// S.allTracks は全部（整理・書き出し・プレイリストなど、種類に関係ないところで使う）
+const kindOf = t => t?.kind || 'music';
+const kindName = k => S.kindNames[k] || k;
+const kindTitle = () => S.kind === 'music' ? 'ミュージック' : kindName(S.kind);
+function kindCounts() {
+  const n = {};
+  for (const t of S.allTracks) n[kindOf(t)] = (n[kindOf(t)] || 0) + 1;
+  return n;
+}
+function applyKind() {
+  if (S.kind !== 'music' && !S.allTracks.some(t => kindOf(t) === S.kind)) S.kind = 'music';   // その種類の曲がなくなったら、ミュージックへ
+  S.tracks = S.allTracks.filter(t => kindOf(t) === S.kind);
+  renderKindNav();
+}
+function renderKindNav() {
+  const n = kindCounts(), ks = Object.keys(S.kindNames).filter(k => k === 'music' || n[k]);
+  const nav = $('#kindNav');
+  nav.hidden = ks.length < 2;   // ミュージックだけなら出さない
+  nav.innerHTML = ks.map(k => `<button data-kind="${k}" class="${k === S.kind ? 'on' : ''}" title="${esc(kindName(k))}の曲だけを見る（アルバム・アーティスト・検索などがこの中だけになります）">${esc(kindName(k))}<span class="cnt">${(n[k] || 0).toLocaleString()}</span></button>`).join('');
+}
+function setKind(k, quiet) {
+  if (k === S.kind) return;
+  S.kind = k;
+  localStorage.setItem('kanade.kind', k);
+  applyKind();
+  if (!quiet) navigate(isLibraryView() ? S.view : S.tab || 'albums');
+}
+// ほかの種類の曲だけのアルバム・アーティストを開いたとき（聴いた記録・再生中などから）、その種類へ切り替える
+function kindFallback(test) {
+  if (S.tracks.some(test)) return;
+  const t = S.allTracks.find(test);
+  if (t && kindOf(t) !== S.kind) setKind(kindOf(t), true);
+}
+$('#kindNav').onclick = e => { const b = e.target.closest('[data-kind]'); if (b) setKind(b.dataset.kind); };
+// 曲の種類を手で決める（右クリック）。null でフォルダ・ジャンルから決める
+async function setTracksKind(ids, kind) {
+  try {
+    const r = await api('/api/tracks/settings', { ids, values: { kind_set: kind } });
+    replaceTracks(r.tracks.filter(Boolean));
+    render();
+    if (S.panel) renderPanel();
+    toast(kind ? `${ids.length}曲を「${kindName(kind)}」にしました` : `${ids.length}曲の種類を、フォルダ・ジャンルから決めるように戻しました`);
+  } catch (e) { toast(e.message, true); }
+}
+function kindMenu(ids) {
+  const ts = ids.map(id => S.byId.get(id)).filter(t => t && !t.isVideo);
+  if (!ts.length) return null;
+  const same = ts.every(t => kindOf(t) === kindOf(ts[0])) ? kindOf(ts[0]) : null;
+  const manual = ts.some(t => t.kind_set);
+  return { label: '種類', sub: [
+    ...Object.keys(S.kindNames).map(k => ({ label: `${same === k ? '●' : '　'} ${kindName(k)}`, fn: () => setTracksKind(ts.map(t => t.id), k) })),
+    ...(manual ? [{ sep: true }, { label: 'フォルダ・ジャンルから決める（手で選んだのをやめる）', fn: () => setTracksKind(ts.map(t => t.id), null) }] : []),
+  ] };
 }
 
 let pollTimer = null;
@@ -491,7 +553,7 @@ async function pollStatus() {
       await loadOrganize();
       await loadTracks();
       loadVideos(true);
-      toast(`読み込みました（${S.tracks.length}曲）` +
+      toast(`読み込みました（${S.allTracks.length}曲）` +
         (st.cleaned ? `\n空のフォルダ・ファイル ${st.cleaned}件をごみ箱へ移しました` : '') +
         (st.problems ? `\n片付けの候補が ${st.problems}件あります（左の「整理」）` : ''));
     }
@@ -618,14 +680,14 @@ function render() {
     if (S.setShown !== (S.arg || 'top') || S.setForce) showSettingsTab(S.arg || 'top');
     S.setShown = S.arg || 'top'; S.setForce = false;
     if (S.setQuery) renderSetSearch();
-  } else if (!S.tracks.length && !['nowplaying', 'playlist', 'organize', 'listening', 'label-list', 'rating-list'].includes(S.view)) {
-    $('#viewTitle').textContent = 'ミュージック';
+  } else if (!S.allTracks.length && !['nowplaying', 'playlist', 'organize', 'listening', 'label-list', 'rating-list'].includes(S.view)) {
+    $('#viewTitle').textContent = kindTitle();
     c.innerHTML = `<div class="empty-msg">曲がまだありません。<br><button class="primary" id="emptySettings">フォルダを選ぶ</button></div>`;
     $('#emptySettings').onclick = openSettings;
   } else {
     const v = S.view;
-    if (v === 'songs') showSongs(c, S.tracks.filter(matches).sort(byAlbumOrder), 'ミュージック');
-    else if (v === 'albums') { $('#viewTitle').textContent = 'ミュージック'; showGrid(c, S.tracks, ALBSORT.by, true); }
+    if (v === 'songs') showSongs(c, S.tracks.filter(matches).sort(byAlbumOrder), kindTitle());
+    else if (v === 'albums') { $('#viewTitle').textContent = kindTitle(); showGrid(c, S.tracks, ALBSORT.by, true); }
     else if (TAB_GROUP[v]) showGroups(c, TAB_GROUP[v]);
     else if (v === 'album') showAlbum(c);
     else if (v === 'group') showGroup(c);
@@ -633,7 +695,7 @@ function render() {
     else if (v === 'recent') showSongs(c, S.tracks.filter(matches).sort((a, b) => (b.added || 0) - (a.added || 0)), VIEW_TITLES.recent);
     else if (v === 'top') showSongs(c, S.tracks.filter(t => t.play_count > 0 && matches(t)).sort((a, b) => b.play_count - a.play_count || (b.last_played || 0) - (a.last_played || 0)), VIEW_TITLES.top, { numMode: 'index', emptyText: 'まだ再生した曲がありません。' });
     else if (v === 'listening') showListeningSummary(c);
-    else if (v === 'untagged') showSongs(c, S.tracks.filter(t => isUntagged(t) && matches(t)).sort(byAlbumOrder), VIEW_TITLES.untagged, { emptyText: 'タグが足りない曲はありません。' });
+    else if (v === 'untagged') showSongs(c, S.allTracks.filter(t => isUntagged(t) && matches(t)).sort(byAlbumOrder), VIEW_TITLES.untagged, { emptyText: 'タグが足りない曲はありません。' });
     else if (v === 'playlist') showPlaylist(c);
     else if (v === 'nowplaying') showNowPlaying(c);
     else if (v === 'organize') showOrganize(c);
@@ -1862,7 +1924,7 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
   // フォルダ：「フォルダをたどる」（エクスプローラーのように）を選んでいたら、そちらで出す
   if (type === 'folder' && !onPick && localStorage.getItem('mp.folderView') === 'tree') return showFolderTree(c);
   if (artistTab) { const av = { album: showAA && 'artist', track: showT && 'tartist', alias: showA && 'alias', composer: showC && 'composer', lyricist: showL && 'lyricist' }; type = av[localStorage.getItem('mp.artistBy')] || Object.values(av).find(Boolean) || 'artist'; }
-  $('#viewTitle').textContent = 'ミュージック';
+  $('#viewTitle').textContent = kindTitle();
   const m = new Map();
   for (const t of tracksIn || S.tracks) {
     if (!matches(t)) continue;
@@ -1985,7 +2047,7 @@ const driveLabel = p => (/^\\\\/.test(p) ? 'ネットワーク' : /^[a-z]:/i.tes
 const underDir = (p, dir) => p.toLowerCase().startsWith(dir.replace(/[\\/]+$/, '').toLowerCase() + '\\') || p.toLowerCase().startsWith(dir.replace(/[\\/]+$/, '').toLowerCase() + '/');
 async function showFolderTree(c) {
   S.mode = 'groups';
-  $('#viewTitle').textContent = 'ミュージック';
+  $('#viewTitle').textContent = kindTitle();
   if (!S.rootFolders) {   // 読み込むフォルダ（いちばん上）。設定から 1 回だけ読む
     c.innerHTML = '<div class="empty-msg">読み込んでいます…</div>';
     try { S.rootFolders = (await api('/api/settings')).folders || []; } catch { S.rootFolders = []; }
@@ -2076,7 +2138,9 @@ function showGroup(c) {
   // 「名義ごと」から開いても、名義を登録していれば全部の名義の曲を出す。名義を押すと、その名義だけ
   const grp0 = GROUP_FIELDS[type] && value ? aliasGroupOf(value) : null;
   const names = type === 'alias' && grp0 ? new Set(groupNames(grp0).map(normStr)) : null;
-  let own = S.tracks.filter(names ? t => names.has(normStr(GROUP_RAW.alias(t))) : t => GROUPERS[type](t) === value);
+  const ownTest = names ? t => names.has(normStr(GROUP_RAW.alias(t))) : t => GROUPERS[type](t) === value;
+  kindFallback(ownTest);
+  let own = S.tracks.filter(ownTest);
   if (only) own = own.filter(t => normStr(GROUP_RAW[type](t)) === normStr(only));
   const person0 = GROUP_FIELDS[type] && value;
   const ownSet = new Set(own);
@@ -2121,6 +2185,7 @@ function showGroup(c) {
 function showAlbum(c) {
   const key = S.arg && typeof S.arg === 'object' ? S.arg.key : S.arg;
   const pf = S.arg && typeof S.arg === 'object' ? S.arg.pf : null;
+  kindFallback(t => albumKey(t) === key);
   const tracks = S.tracks.filter(t => albumKey(t) === key);
   const a = groupAlbums(tracks)[0];
   if (!a) { c.innerHTML = '<div class="empty-msg">このアルバムの曲はありません。</div>'; return; }
@@ -2149,6 +2214,7 @@ function showAlbum(c) {
 
 function showFolder(c) {
   const dir = S.arg;
+  kindFallback(t => dirname(t.path) === dir);
   const tracks = S.tracks.filter(t => dirname(t.path) === dir);
   $('#viewTitle').textContent = basename(dir);
   const list = tracks.filter(matches).sort((a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0) || collator.compare(a.file, b.file));
@@ -2180,7 +2246,7 @@ const RULE_PRESETS = [
 const ruleSeed = {};   // ランダムの並びは、アプリを開いているあいだは同じに
 function ruleIds(rule, pid = 0) {
   const tests = searchTests(rule.q || '');
-  let list = S.tracks.filter(t => tests.every(f => f(t)));
+  let list = S.allTracks.filter(t => kindOf(t) === 'music' && tests.every(f => f(t)));   // 自動のプレイリストはミュージックから（見ている種類で中身が変わらないように）
   const s = rule.sort;
   const cmp = {
     added: (a, b) => (b.added || 0) - (a.added || 0),
@@ -2822,7 +2888,7 @@ async function replaceRatingFromList(oldRating) {
   if (!/^[0-5]$/.test(value)) { toast('評価は0〜5の数字で入力してください', true); return; }
   const newRating = Number(value);
   if (newRating === oldRating) return;
-  const ids = S.tracks.filter(t => Number(t.rating) === oldRating).map(t => t.id);
+  const ids = S.allTracks.filter(t => Number(t.rating) === oldRating).map(t => t.id);
   if (!ids.length) return;
   const target = newRating ? `★${newRating}` : '評価なし';
   if (!(await ask(`${ids.length}曲の評価を ★${oldRating} から「${target}」に変更しますか？`, '変更'))) return;
@@ -2996,6 +3062,7 @@ function trackMenu(ids, { inPlaylist = false, noTags = false, top = null, editTa
     { label: 'プレイリストに追加', sub: playlistSubmenu(ids) },
     ...(inPlaylist ? [{ label: 'プレイリストから外す', fn: removeFromPlaylist }] : []),
     ...labelMenu(ids),
+    ...[kindMenu(ids)].filter(Boolean),
     ...filterMenu(ids),
     { sep: true },
     { label: 'ファイルの操作', sub: [
@@ -3027,7 +3094,7 @@ async function hideFromLibrary(ids) {
   try {
     const r = await api('/api/hide', { ids });
     const gone = new Set(r.removed);
-    S.tracks = S.tracks.filter(t => !gone.has(t.id));
+    S.allTracks = S.allTracks.filter(t => !gone.has(t.id)); applyKind();
     gone.forEach(id => S.byId.delete(id));
     S.pls = (await api('/api/playlists')).playlists;
     renderPlNav(); render();
@@ -3157,6 +3224,8 @@ async function renderMcpRows(st = null) {
 }
 
 // ---------- 管理フォルダ・ドロップで取り込み ----------
+// 'kind:asmr' のような種類の取り込み先は kind_dirs で送る
+const managedBody = (k, path) => k.startsWith('kind:') ? { kind_dirs: { [k.slice(5)]: path } } : { [k]: path };
 async function renderManaged(c = null) {
   const box = $('#managedBox');
   if (!c) { try { c = await api('/api/managed'); } catch (e) { box.innerHTML = `<div class="err-text">${esc(e.message)}</div>`; return; } }
@@ -3181,10 +3250,20 @@ async function renderManaged(c = null) {
       <label class="check managed-sub"><input type="checkbox" data-m="vauto" ${c.video_auto ? 'checked' : ''} ${c.video_dir ? '' : 'disabled'}>
         タグを直したら、<b>ファイル名とフォルダもタグに合わせて付け直す</b></label>
     </div>
+    <div class="managed-sec">
+      <div class="managed-label">ポッドキャスト・ASMR・ドラマCD など</div>
+      <p class="muted small managed-sub">種類ごとに取り込み先を分けられます。取り込むときに種類を選ぶと、そのフォルダへ<b>落としたフォルダの形のまま</b>コピーします（タグから名前を付け直しません）。選んだフォルダの曲は、その種類として左のメニューで分けて見られます。</p>
+      ${Object.keys(S.kindNames).filter(k => k !== 'music').map(k => row('kind:' + k, kindName(k), c.kind_dirs?.[k], (c.missing_kinds || []).includes(k), '取り込み先をやめる（中のファイルはそのまま）')).join('')}
+    </div>
     <p class="muted">「付け直す」をオンにすると、タグを直したときにファイルが自動で動きます（管理フォルダの外には触りません）。
-      曲で動かしたものは「整理」→「ファイル名の整理」の「元に戻す」で戻せます（その前に手で整理していたときは、そちらの記録を残します）。</p>`;  const send = async body => {
+      曲で動かしたものは「整理」→「ファイル名の整理」の「元に戻す」で戻せます（その前に手で整理していたときは、そちらの記録を残します）。</p>`;
+  const send = async body => {
     try {
       const r = await api('/api/managed', body);
+      if (body.kind_dirs) {   // 種類のフォルダを変えた：曲の種類が変わる
+        const s = await api('/api/settings'); SET.folders = s.folders; SET.kinds = s.folder_kinds || {}; $$('.folder-box[data-list]').forEach(renderFolderBox);
+        if (!r.added) await loadTracks();
+      }
       if (r.added) {
         toast('取り込み先を「読み込むフォルダ」にも足しました');
         const s = await api('/api/settings'); SET.folders = s.folders; $$('.folder-box[data-list]').forEach(renderFolderBox);
@@ -3198,9 +3277,9 @@ async function renderManaged(c = null) {
     if (!b || b.type === 'checkbox') return;
     if (b.dataset.m === 'pick') {
       const r = await api('/api/pick-folder', {}).catch(err => { toast(err.message, true); return {}; });
-      if (r.path) send({ [b.dataset.k]: r.path });
+      if (r.path) send(managedBody(b.dataset.k, r.path));
     }
-    if (b.dataset.m === 'clear' && await ask('この取り込み先をやめますか？\n（中のファイルはそのまま残り、一覧にも出ます）', 'やめる')) send(b.dataset.k === 'dir' ? { dir: '', auto: false } : { video_dir: '' });
+    if (b.dataset.m === 'clear' && await ask('この取り込み先をやめますか？\n（中のファイルはそのまま残り、一覧にも出ます）', 'やめる')) send(b.dataset.k === 'dir' ? { dir: '', auto: false } : managedBody(b.dataset.k, ''));
   };
   box.onchange = async e => {
     if (e.target.dataset.m === 'vpat') { send({ video_pattern: e.target.value }); return; }
@@ -3233,21 +3312,25 @@ document.addEventListener('drop', e => {
 });
 
 let IMP = null;
-async function openImport(paths) {
+async function openImport(paths, kind = null) {
   if (!paths?.length) return;
   const dlg = $('#importDlg'), body = $('#importBody'), go = $('#importGo');
-  IMP = { paths };
+  // 種類：はじめは見ている種類（ASMR を見ながら落としたら ASMR の取り込み先へ）
+  IMP = { paths, kind: kind || S.kind || 'music' };
   body.innerHTML = '<div class="muted">調べています…</div>';
   go.disabled = true; go.textContent = '取り込む';
   if (!dlg.open) dlg.showModal();
   let p;
-  try { p = await api('/api/import/preview', { paths }); } catch (e) { body.innerHTML = `<div class="err-text">${esc(e.message)}</div>`; return; }
+  try { p = await api('/api/import/preview', { paths, kind: IMP.kind }); } catch (e) { body.innerHTML = `<div class="err-text">${esc(e.message)}</div>`; return; }
+  const keep = !!p.keep, kname = kindName(IMP.kind);
   const rel = it => { const base = it.video ? p.video_dest : p.dest; return (it.video ? '🎬 ' : '') + it.to.slice(base.length).replace(/^[\\/]/, ''); };
   const lack = p.bytes > p.free;
   const need = (k, what, n) => `<div class="import-need"><span>${what} <b>${n}</b>件の取り込み先が決まっていません。</span><button class="primary small" data-need="${k}">取り込み先を選ぶ…</button></div>`;
   body.innerHTML = `
-    ${p.no_dest ? need('dir', '曲', p.no_dest) : ''}${p.no_video_dest ? need('video_dir', 'ミュージックビデオ', p.no_video_dest) : ''}
-    ${p.count + p.videos ? `<p class="import-sum">${p.count ? `<b>${p.count}曲</b>を <code>${esc(p.dest)}</code> へ` : ''}${p.count && p.videos ? '、' : ''}${p.videos ? `ミュージックビデオ <b>${p.videos}本</b>を <code>${esc(p.video_dest)}</code> へ` : ''}コピーします（${fmtSize(p.bytes)}）。元のファイルはそのままです。</p>` : ''}
+    <div class="row import-kind"><span class="muted small">種類：</span><select id="importKind">${Object.entries(S.kindNames).map(([k, n]) => `<option value="${k}"${k === IMP.kind ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <span class="muted small">${keep ? '落としたフォルダの形のままコピーします' : 'タグから名前を付けて並べます'}</span></div>
+    ${p.no_dest ? need(keep ? 'kind:' + IMP.kind : 'dir', keep ? kname : '曲', p.no_dest) : ''}${p.no_video_dest ? need('video_dir', 'ミュージックビデオ', p.no_video_dest) : ''}
+    ${p.count + p.videos ? `<p class="import-sum">${p.count ? `${keep ? kname + 'の ' : ''}<b>${p.count}曲</b>を <code>${esc(p.dest)}</code> へ` : ''}${p.count && p.videos ? '、' : ''}${p.videos ? `ミュージックビデオ <b>${p.videos}本</b>を <code>${esc(p.video_dest)}</code> へ` : ''}コピーします（${fmtSize(p.bytes)}）。元のファイルはそのままです。</p>` : ''}
     ${lack ? `<p class="err-text">取り込み先の空きが足りません（空き ${fmtSize(p.free)}）</p>` : ''}
     ${p.found === 0 ? '<p class="muted">落としたものの中に、曲のファイルが見つかりませんでした。</p>' : ''}
     ${p.items.length ? `<div class="import-list">${p.items.map(it => `<div class="import-row" title="${esc(it.from)}">
@@ -3256,17 +3339,18 @@ async function openImport(paths) {
     ${p.images.length ? `<p class="muted">フォルダのジャケット画像 ${p.images.length}枚も一緒にコピーします。</p>` : ''}
     ${p.skipped_count ? `<details><summary>取り込まないもの ${p.skipped_count}件</summary>${p.skipped.map(s => `<div class="import-row"><span class="main-col">${esc(s.from)}</span><span class="to muted">${esc(s.reason)}</span></div>`).join('')}</details>` : ''}
     ${p.errors.length ? `<details open><summary class="err-text">読めなかったもの ${p.errors.length}件</summary>${p.errors.map(s => `<div class="import-row"><span class="main-col">${esc(s.from)}</span><span class="to err-text">${esc(s.error)}</span></div>`).join('')}</details>` : ''}
-    ${p.count ? `<p class="muted small">曲の並べ方：<code>${esc(p.pattern.replaceAll('/', '\\'))}</code> <button class="ghost small" data-go-rename title="取り込みをやめて「整理」→「ファイル名の整理」を開く">並べ方を変える…</button>　ミュージックビデオは元の名前のまま。</p>` : ''}`;
+    ${p.count && !keep ? `<p class="muted small">曲の並べ方：<code>${esc(p.pattern.replaceAll('/', '\\'))}</code> <button class="ghost small" data-go-rename title="取り込みをやめて「整理」→「ファイル名の整理」を開く">並べ方を変える…</button>　ミュージックビデオは元の名前のまま。</p>` : ''}`;
   go.disabled = !(p.count + p.videos) || lack;
+  $('#importKind').onchange = e => openImport(paths, e.target.value);
   body.onclick = async e => {
     const b = e.target.closest('[data-need]');
     if (!b) return;
     const r = await api('/api/pick-folder', {}).catch(err => { toast(err.message, true); return {}; });
     if (!r.path) return;
     try {
-      const m = await api('/api/managed', { [b.dataset.need]: r.path });
+      const m = await api('/api/managed', managedBody(b.dataset.need, r.path));
       if (m.added) toast('取り込み先を「読み込むフォルダ」にも足しました');
-      openImport(paths);   // 選び直したので計画を作り直す
+      openImport(paths, IMP.kind);   // 選び直したので計画を作り直す
     } catch (err) { toast(err.message, true); }
   };
 }
@@ -3275,7 +3359,7 @@ $('#importGo').onclick = async () => {
   const go = $('#importGo');
   go.disabled = true; go.textContent = '始めています…';
   try {
-    await api('/api/import/start', { paths: IMP.paths });
+    await api('/api/import/start', { paths: IMP.paths, kind: IMP.kind });
     $('#importDlg').close();
     watchJob();
   } catch (e) { toast(e.message, true); go.disabled = false; go.textContent = '取り込む'; }
@@ -4373,10 +4457,10 @@ window.addEventListener('pywebviewready', () => api('/api/client', { cid: CID, a
   es.addEventListener('library', async e => {
     let n = 0;
     try { n = JSON.parse(e.data).changed; } catch { /* なし */ }
-    const before = S.tracks.length;
+    const before = S.allTracks.length;
     await loadTracks();
     loadVideos(true);
-    const d = S.tracks.length - before;
+    const d = S.allTracks.length - before;
     toast(d > 0 ? `曲が ${d}曲 増えました（フォルダの変化を読み込みました）` : d < 0 ? `${-d}曲 なくなりました（フォルダの変化を読み込みました）` : `${n}曲 の変化を読み込みました`);
   });
   // Subsonic 互換のアプリで評価・プレイリスト・再生回数が変わった（まとめて読み直す）
@@ -4605,8 +4689,8 @@ async function renderPlaybackSettings() {
   // 音量をそろえる
   $('#rgMode').value = PB.rg;
   $('#rgPre').value = PB.rgPre;
-  const withRg = S.tracks.filter(t => t.rg_track != null || t.rg_album != null).length;
-  $('#rgNote').textContent = `ReplayGain の情報がある曲：${withRg} / ${S.tracks.length}曲` +
+  const withRg = S.allTracks.filter(t => t.rg_track != null || t.rg_album != null).length;
+  $('#rgNote').textContent = `ReplayGain の情報がある曲：${withRg} / ${S.allTracks.length}曲` +
     (withRg ? '' : '（下の測定ボタンから ReplayGain を書き込めます）');
   try {
     const rg = await api('/api/replaygain/status');
@@ -4614,7 +4698,7 @@ async function renderPlaybackSettings() {
     $('#rgainNote').textContent = rg.available
       ? `測定エンジン：${rg.executable}`
       : 'rsgain が見つかりません。上の公式配布ページから入手し、rsgain.exe の場所を指定してください。';
-    $('#rgainScan').disabled = !rg.available || !S.tracks.some(t => t.rg_track == null);
+    $('#rgainScan').disabled = !rg.available || !S.allTracks.some(t => t.rg_track == null);
   } catch { /* status is optional */ }
   $('#resumePlay').checked = PB.resume;
   renderScrobble();
@@ -4772,7 +4856,7 @@ $('#rgainSave').onclick = async () => {
   } catch (er) { toast(er.message, true); }
 };
 $('#rgainScan').onclick = async () => {
-  const missing = S.tracks.filter(t => t.rg_track == null).length;
+  const missing = S.allTracks.filter(t => t.rg_track == null).length;
   if (!missing || !await ask(`ReplayGain がない曲を含むアルバムを測定します。対象アルバムの既存 ReplayGain 値も再計算します。音声データは変更しません。続けますか？（対象 ${missing} 曲以上）`, '測定する')) return;
   try { await api('/api/replaygain/scan', {}); S.jobWatching = true; pollJob(); toast('ReplayGain の測定を始めました'); }
   catch (er) { toast(er.message, true); }
@@ -6265,7 +6349,7 @@ function renderTagPanelWith(tsBase, info, extra) {
   // アルバムのジャケットをどの曲に使うか：選んだ曲が1つのアルバムなら、そのアルバムの曲全部
   const keys = new Set(ts.map(albumKey));
   const oneAlbum = keys.size === 1 && !!ts[0].album;
-  const albumTracks = oneAlbum ? S.tracks.filter(t => albumKey(t) === albumKey(ts[0])) : ts;
+  const albumTracks = oneAlbum ? S.allTracks.filter(t => albumKey(t) === albumKey(ts[0])) : ts;
   const anyFolder = albumTracks.some(t => t.folder_cover);
   const anyEmbed = albumTracks.some(t => t.has_cover);
   T = {
@@ -6962,13 +7046,15 @@ function renderCands() {
 
 // ---------- 設定 ----------
 
-const SET = { folders: [], exclude_dirs: [], auto: [] };
+const SET = { folders: [], exclude_dirs: [], auto: [], kinds: {} };
 async function openSettings(tab) {
   let r;
   try { r = await api('/api/settings'); } catch (e) { toast(e.message, true); return; }
   SET.folders = r.folders;
   SET.exclude_dirs = r.exclude_dirs || [];
   SET.auto = r.auto_folders || [];
+  SET.kinds = r.folder_kinds || {};
+  if (r.kinds) S.kindNames = r.kinds;
   $('#patternInput').value = (r.exclude_patterns || []).join('\n');
   $$('.folder-box').forEach(renderFolderBox);
   // フォルダがまだなければライブラリから。設定はふつうの画面の 1 つ（タブを移るのも画面の移動。「戻る」で戻れる）
@@ -7207,13 +7293,18 @@ api('/api/phone').then(r => { S.phone = r.phone; paintPhone(); }).catch(() => {}
 $$('#settings [data-close]').forEach(b => { b.onclick = closeSettings; });
 const ncase = p => p.replace(/[\\/]+$/, '').toLowerCase();
 const isAutoFolder = f => SET.auto.some(a => ncase(a) === ncase(f));
+const folderKind = f => Object.entries(SET.kinds).find(([a]) => ncase(a) === ncase(f))?.[1] || 'music';
+const kindSelect = f => `<select class="fl-kind" data-kpath="${esc(f)}" title="このフォルダの曲の種類。ミュージック以外にすると、左のメニューで別のライブラリとして分けて見られます">${Object.entries(S.kindNames).map(([k, n]) => `<option value="${k}"${folderKind(f) === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+// 読み込むフォルダの中のフォルダに付けた種類（種類ごとの取り込み先など）。ここで変える・外せる
+const subKindRows = list => Object.keys(SET.kinds).filter(f => !list.some(x => ncase(x) === ncase(f)))
+  .map(f => `<li class="fl-sub"><span class="fl-path" title="中のフォルダに付けた種類">↳ ${esc(f)}</span>${kindSelect(f)}<button class="ghost" data-kunset="${esc(f)}" title="種類を外す（ミュージックに戻す）">✕</button></li>`).join('');
 function renderFolderBox(box) {
   const key = box.dataset.list;
   const list = SET[key];
   box.innerHTML = `
     <ul class="folder-list">${list.length
-      ? list.map((f, i) => `<li><span class="fl-path">${esc(f)}</span>${key === 'folders' ? `<label class="check fl-auto" title="この中の曲・ミュージックビデオのタグを直したら、「ファイル名の整理」の並べ方でファイル名とフォルダも付け直す"><input type="checkbox" data-auto="${i}" ${isAutoFolder(f) ? 'checked' : ''}> タグを直したら付け直す</label>` : ''}<button class="ghost" data-rm="${i}" title="外す">✕</button></li>`).join('')
-      : `<li class="none">${key === 'folders' ? 'まだフォルダがありません' : 'なし'}</li>`}</ul>
+      ? list.map((f, i) => `<li><span class="fl-path">${esc(f)}</span>${key === 'folders' ? `<label class="check fl-auto" title="この中の曲・ミュージックビデオのタグを直したら、「ファイル名の整理」の並べ方でファイル名とフォルダも付け直す"><input type="checkbox" data-auto="${i}" ${isAutoFolder(f) ? 'checked' : ''}> タグを直したら付け直す</label>${kindSelect(f)}` : ''}<button class="ghost" data-rm="${i}" title="外す">✕</button></li>`).join('')
+      : `<li class="none">${key === 'folders' ? 'まだフォルダがありません' : 'なし'}</li>`}${key === 'folders' ? subKindRows(list) : ''}</ul>
     <div class="row">
       <button data-pick>フォルダを選ぶ…</button>
       <input placeholder="またはフォルダの場所を貼り付け">
@@ -7225,6 +7316,21 @@ function renderFolderBox(box) {
     renderFolderBox(box);
   };
   box.onchange = async e => {
+    const ks = e.target.closest('[data-kpath]');
+    if (ks) {
+      // フォルダの種類はすぐ覚える（読み直しはいらない）。足したばかりのフォルダでも、曲は読み込んだときにこの種類になる
+      const f = ks.dataset.kpath;
+      const next = Object.fromEntries(Object.entries(SET.kinds).filter(([a]) => ncase(a) !== ncase(f)));
+      if (ks.value !== 'music') next[f] = ks.value;
+      try {
+        SET.kinds = (await api('/api/settings/folder-kinds', { kinds: next })).folder_kinds;
+        $$('.folder-box[data-list]').forEach(renderFolderBox);   // 中のフォルダの行を出し直す
+        await loadTracks();
+        const n = S.allTracks.filter(t => underDir(t.path, f)).length;
+        toast(`「${f.replace(/[\\/]+$/, '').split(/[\\/]/).pop()}」を「${kindName(ks.value)}」にしました${n ? `（${n}曲）` : ''}` + (ks.value !== 'music' && n ? '\n左のメニューの「' + kindName(ks.value) + '」から見られます' : ''));
+      } catch (err) { toast(err.message, true); }
+      return;
+    }
     const cb = e.target.closest('[data-auto]');
     if (!cb) return;
     const f = list[+cb.dataset.auto];
@@ -7235,6 +7341,8 @@ function renderFolderBox(box) {
     try { SET.auto = (await api('/api/settings/auto-folders', { folders: SET.auto })).auto_folders; } catch (err) { toast(err.message, true); }
   };
   box.onclick = async e => {
+    const ku = e.target.closest('[data-kunset]');
+    if (ku) { const sel = $(`select[data-kpath="${CSS.escape(ku.dataset.kunset)}"]`, box); if (sel) { sel.value = 'music'; sel.dispatchEvent(new Event('change', { bubbles: true })); } return; }
     const rm = e.target.closest('[data-rm]');
     if (rm) { list.splice(+rm.dataset.rm, 1); renderFolderBox(box); }
     if (e.target.closest('[data-add]')) add($('input', box).value);
@@ -7257,7 +7365,7 @@ async function saveAliases(groups) {
   try {
     const r = await api('/api/artist-aliases', { groups });
     S.aliasGroups = toAliasGroups(r.groups);
-    S.tracks.forEach(t => { delete t._hay; }); searchCache = { q: null, tests: [] }; aliasCache = new Map();
+    S.allTracks.forEach(t => { delete t._hay; }); searchCache = { q: null, tests: [] }; aliasCache = new Map();
     render();
     return true;
   } catch (e) { toast(e.message, true); return false; }
@@ -7317,7 +7425,7 @@ function aliasCandidates(counts, ignored) {
 }
 function libraryNames() {
   const all = new Map();
-  S.tracks.forEach(t => new Set([t.artist, t.albumartist, t.composer, t.lyricist].filter(Boolean)).forEach(x => all.set(x, (all.get(x) || 0) + 1)));
+  S.allTracks.forEach(t => new Set([t.artist, t.albumartist, t.composer, t.lyricist].filter(Boolean)).forEach(x => all.set(x, (all.get(x) || 0) + 1)));
   return all;
 }
 // 名前の欄（Enter・「足す」で足す、× で外す）
@@ -7730,7 +7838,7 @@ async function renderOrgCards() {
   if (!ORG.problems) box.innerHTML = '<div class="muted">調べています…</div>';
   await loadOrganize();
   const counts = { cleanup: (ORG.problems || []).length, dupes: findDupes().length, variants: findVariants().length,
-    nocover: noCoverAlbums().length, untagged: S.tracks.filter(isUntagged).length, ai: aiPendingCount(), hidden: ORG.hiddenFiles.length };
+    nocover: noCoverAlbums().length, untagged: S.allTracks.filter(isUntagged).length, ai: aiPendingCount(), hidden: ORG.hiddenFiles.length };
   box.innerHTML = ORG_TABS.map(([k, l]) => `<button class="org-card" data-org="${k}">
     <b>${l}${counts[k] != null ? `<span class="cnt${counts[k] ? ' warn' : ''}">${counts[k]}</span>` : ''}</b>
     <span class="muted">${ORG_NOTES[k] || ''}</span></button>`).join('');
@@ -7773,7 +7881,7 @@ function updateCleanup(n) {
 
 function findDupes() {
   const m = new Map();
-  for (const t of S.tracks) {
+  for (const t of S.allTracks) {
     if (!t.title) continue;
     const k = normKey(t.title) + '\u0000' + normKey(tArtist(t));
     if (!m.has(k)) m.set(k, []);
@@ -7804,7 +7912,7 @@ function findVariants() {
   const out = [];
   for (const [field, label] of VARIANT_FIELDS) {
     const m = new Map();
-    for (const t of S.tracks) {
+    for (const t of S.allTracks) {
       const v = t[field];
       const k = v && normKey(v);
       if (!k) continue;
@@ -7821,7 +7929,7 @@ function findVariants() {
   return out;
 }
 
-const noCoverAlbums = () => groupAlbums(S.tracks).filter(a => !a.art);
+const noCoverAlbums = () => groupAlbums(S.allTracks).filter(a => !a.art);
 
 async function loadOrganize() {
   try {
@@ -7849,7 +7957,7 @@ function showOrganize(c) {
   if (S.arg && ORG_TABS.some(([k]) => k === S.arg)) ORG.tab = S.arg;
   const counts = {
     cleanup: ORG.problems.length, dupes: findDupes().length, variants: findVariants().length,
-    nocover: noCoverAlbums().length, untagged: S.tracks.filter(isUntagged).length,
+    nocover: noCoverAlbums().length, untagged: S.allTracks.filter(isUntagged).length,
     rename: ORG.rename ? ORG.rename.items.length : null, ai: aiPendingCount(), hidden: ORG.hiddenFiles.length,
   };
   c.innerHTML = `<div class="org">
@@ -7891,7 +7999,7 @@ function preparePlaylistImport(text, filename) {
   const plCol = col(['プレイリスト', 'プレイリスト名', 'playlist']);
   const idCol = col(['Kanade ID', 'id']), pathCol = col(['ファイルパス', 'path']);
   if (plCol < 0 || (idCol < 0 && pathCol < 0)) throw new Error('Kanade のプレイリスト CSV ではありません');
-  const byPath = new Map(S.tracks.map(t => [normStr(t.path).replace(/\//g, '\\').toLocaleLowerCase(), t]));
+  const byPath = new Map(S.allTracks.map(t => [normStr(t.path).replace(/\//g, '\\').toLocaleLowerCase(), t]));
   const groups = new Map(); let unmatched = 0, duplicate = 0;
   for (const cells of records.slice(1)) {
     const name = String(cells[plCol] || '').trim();
@@ -7983,7 +8091,7 @@ function orgYoutube(body) {
       const takeout = rows.slice(1).map(r => ({ title: r[ix.title] || '', album: r[ix.album] || '', artist: r[ix.artist] || '', duration: ytmDuration(r[ix.duration]) })).filter(r => r.title);
       if (!takeout.length) throw new Error('曲名の列を見つけられませんでした。YouTube Music のアップロード曲 CSV を選んでください');
       const byTitle = new Map(), key = normKey;
-      for (const t of S.tracks) {
+      for (const t of S.allTracks) {
         const title = key(t.title); if (!title) continue;
         const aliases = new Set([t.artist, t.albumartist, ...artistNames(t.artist), ...artistNames(t.albumartist)].map(key).filter(Boolean));
         if (!byTitle.has(title)) byTitle.set(title, []);
@@ -7999,7 +8107,7 @@ function orgYoutube(body) {
         if (cs.length === 1) uploaded.add(cs[0].id);
         else if (cs.length > 1) { cs.forEach(t => unsure.add(t.id)); ambiguous++; }
       }
-      const missing = S.tracks.filter(t => !uploaded.has(t.id) && !unsure.has(t.id));
+      const missing = S.allTracks.filter(t => !uploaded.has(t.id) && !unsure.has(t.id));
       ORG.ytm = { file: file.name, takeout: takeout.length, matched: uploaded.size, ambiguous, missing: missing.map(t => t.id), unsure: [...unsure] };
       renderYtmTool();
     } catch (err) { toast(err.message, true); }
@@ -8021,7 +8129,7 @@ function orgYoutube(body) {
   };
 }
 function renderLibraryExport() {
-  $('#exportLibraryCount').textContent = S.tracks.length.toLocaleString() + ' 曲';
+  $('#exportLibraryCount').textContent = S.allTracks.length.toLocaleString() + ' 曲';
   $('#exportLibraryCsv').onclick = exportLibraryCsv;
 }
 // ---------- 書き出し（CSV・Excel） ----------
@@ -8045,12 +8153,12 @@ const LIB_EXPORT_COLUMNS = [
   ['ラベル', 'labels'], ['ファイルサイズ（バイト）', 'size'], ['ファイルパス', 'path'],
 ];
 function libraryRows() {
-  const tracks = S.tracks.slice().sort((a, b) => collator.compare(tArtist(a), tArtist(b)) || collator.compare(a.album || '', b.album || '') || (a.disc || 0) - (b.disc || 0) || (a.track || 0) - (b.track || 0) || collator.compare(tTitle(a), tTitle(b)));
+  const tracks = S.allTracks.slice().sort((a, b) => collator.compare(tArtist(a), tArtist(b)) || collator.compare(a.album || '', b.album || '') || (a.disc || 0) - (b.disc || 0) || (a.track || 0) - (b.track || 0) || collator.compare(tTitle(a), tTitle(b)));
   const val = (t, k) => k === 'last_played' || k === 'added' ? exportDate(t[k]) : k === 'lossless' ? (t[k] ? 'はい' : 'いいえ') : k === 'labels' ? (t.labels || []).join(' / ') : t[k] ?? '';
   return [LIB_EXPORT_COLUMNS.map(x => x[0]), ...tracks.map(t => LIB_EXPORT_COLUMNS.map(([, k]) => val(t, k)))];
 }
 function albumRows() {
-  const albums = groupAlbums(S.tracks).sort(byArtistAlbum);
+  const albums = groupAlbums(S.allTracks).sort(byArtistAlbum);
   return [['アルバム', 'アルバムアーティスト', 'アーティスト', '年', '曲数', '長さ（秒）'],
     ...albums.map(a => [a.album, a.artist, [...new Set(a.tracks.map(t => t.artist).filter(Boolean))].sort(collator.compare).join(' / '), a.year ?? '',
       a.tracks.length, Math.round(a.tracks.reduce((n, t) => n + (t.duration || 0), 0))])];
@@ -8078,7 +8186,7 @@ function aliasRows() {
 }
 function labelRows() {
   const counts = new Map();
-  for (const t of S.tracks) for (const l of t.labels || []) counts.set(l, (counts.get(l) || 0) + 1);
+  for (const t of S.allTracks) for (const l of t.labels || []) counts.set(l, (counts.get(l) || 0) + 1);
   return [['ラベル', '曲数'], ...[...counts].sort((a, b) => collator.compare(a[0], b[0]))];
 }
 function exportLibraryCsv() {
@@ -8088,7 +8196,7 @@ function exportLibraryCsv() {
     .catch(e => toast(e.message, true));
 }
 function renderAlbumExport() {
-  $('#exportAlbumCount').textContent = groupAlbums(S.tracks).length.toLocaleString() + ' アルバム';
+  $('#exportAlbumCount').textContent = groupAlbums(S.allTracks).length.toLocaleString() + ' アルバム';
   $('#exportAlbumsCsv').onclick = () => {
     const rows = albumRows();
     downloadCsv('Kanade-アルバム一覧.csv', toCsv(rows))
@@ -8164,7 +8272,7 @@ function prepareCsvImport(text, filename) {
   const fieldCols = CSV_TAG_COLUMNS.map(([key, aliases]) => [key, col(aliases)]).filter(([, i]) => i >= 0);
   const labelCol = col(['ラベル', 'labels', 'label']);
   if (!fieldCols.length && labelCol < 0) throw new Error('更新できるタグ列が見つかりません');
-  const byPath = new Map(S.tracks.map(t => [normStr(t.path).replace(/\//g, '\\'), t]));
+  const byPath = new Map(S.allTracks.map(t => [normStr(t.path).replace(/\//g, '\\'), t]));
   const seen = new Set(), updates = [];
   let unmatched = 0, duplicate = 0;
   for (const cells of records.slice(1)) {
@@ -8438,7 +8546,7 @@ async function trashTracks(ids) {
   try {
     const r = await api('/api/trash', { ids });
     const gone = new Set(r.removed);
-    S.tracks = S.tracks.filter(t => !gone.has(t.id));
+    S.allTracks = S.allTracks.filter(t => !gone.has(t.id)); applyKind();
     gone.forEach(id => S.byId.delete(id));
     const cur = S.queue[S.qi];
     S.queue = S.queue.filter(id => !gone.has(id));
@@ -8507,13 +8615,13 @@ function orgNoCover(body) {
   const albums = noCoverAlbums();
   const keys = new Set(albums.map(a => a.key));
   body.innerHTML = '<div class="org-pad" style="padding-bottom:0"><p class="org-lead">ジャケットがないアルバムです。アルバムを選んで「タグを編集」→「候補を探す」で、ジャケットを付けられます。</p></div>';
-  showGrid(body, S.tracks.filter(t => keys.has(albumKey(t))));
+  showGrid(body, S.allTracks.filter(t => keys.has(albumKey(t))));
 }
 
 function orgUntagged(body) {
   body.classList.add('fill');
   body.innerHTML = '<div class="org-pad" style="padding-bottom:0"><p class="org-lead">タイトル・アーティスト・アルバムのどれかがない曲です。選んで「タグを編集」→「候補を探す」が早いです。</p></div>';
-  renderList(body, S.tracks.filter(t => isUntagged(t) && matches(t)).sort(byAlbumOrder).map(t => t.id), { emptyText: 'タグが足りない曲はありません。' });
+  renderList(body, S.allTracks.filter(t => isUntagged(t) && matches(t)).sort(byAlbumOrder).map(t => t.id), { emptyText: 'タグが足りない曲はありません。' });
 }
 
 // 「ファイル名の整理」の上の切り替え：曲／ミュージックビデオ
@@ -8532,7 +8640,7 @@ function bindRnUndo() {
   $('#rnUndo').onclick = async () => {
     if (!(await ask(`前回の整理（${ORG.undo.count}件）を元に戻しますか？ ファイルを前の名前・場所へ戻します。`, '元に戻す'))) return;
     let nv = 0;
-    await withAudioReleased(S.tracks.map(t => t.id), async () => {
+    await withAudioReleased(S.allTracks.map(t => t.id), async () => {
       try {
         const r = await api('/api/organize/undo', {});
         replaceTracks(r.tracks);
@@ -8675,7 +8783,7 @@ function orgRename(body) {
     $(id).onchange = e => { ORG.opts = { ...ORG.opts, [key]: e.target.value }; ORG.rename = null; render(); };
   }
   $('#rnPreview').onclick = async () => {
-    const ids = S.tracks.filter(t => !(ORG.skipUntagged !== false && isUntagged(t))).map(t => t.id);
+    const ids = S.allTracks.filter(t => !(ORG.skipUntagged !== false && isUntagged(t))).map(t => t.id);
     if (copy && !ORG.copyDest) { toast('コピー先のフォルダを選んでください', true); return; }
     try {
       ORG.rename = await api(copy ? '/api/organize/copy-preview' : '/api/organize/preview',
@@ -9132,7 +9240,7 @@ async function devRemove(all) {
 // 入れるものを曲の一覧に（自動のプレイリストも、今の中身で）
 function devIds(c) {
   const sel = c.select || {};
-  const songs = S.tracks.filter(t => !t.isVideo);
+  const songs = S.allTracks.filter(t => !t.isVideo);
   if (sel.all) return songs.map(t => t.id);
   const out = new Set();
   for (const pid of sel.playlists || []) { const p = S.pls.find(x => x.id === pid); if (p) plIds(p).forEach(id => out.add(id)); }
@@ -9158,7 +9266,7 @@ function showDeviceSettings(c, d) {
   const vids = devVids(cf, ids);
   const bytes = ids.reduce((n, id) => n + (S.byId.get(id)?.size || 0), 0);
   const vbytes = vids.reduce((n, id) => n + (S.videos.find(v => v.id === id)?.size || 0), 0);
-  const songs = S.tracks.filter(t => !t.isVideo);
+  const songs = S.allTracks.filter(t => !t.isVideo);
   // チェックの一覧（多いときは絞り込みと、はじめの 300 件）
   const pick = (kind, label, items) => {
     const q = normStr(DEV.q[kind]);
@@ -9901,7 +10009,7 @@ function cdOwned() {
   const out = { album: [], titles: new Map(), formats: '' };
   if (!m?.album) return out;
   const na = normStr(m.album), nar = normStr(m.albumartist || '');
-  out.album = S.tracks.filter(t => normStr(t.album || '') === na && (!nar || normStr(aArtist(t) || '') === nar || normStr(t.artist || '') === nar));
+  out.album = S.allTracks.filter(t => normStr(t.album || '') === na && (!nar || normStr(aArtist(t) || '') === nar || normStr(t.artist || '') === nar));
   for (const t of out.album) out.titles.set(normStr(t.title || ''), t);
   out.formats = [...new Set(out.album.map(t => (t.format || '').toUpperCase()).filter(Boolean))].join('・');
   return out;

@@ -28,6 +28,7 @@ import lyrics as lyrics_mod
 import organize
 import suggest
 import tags
+import library
 from library import Library
 
 import portconf  # noqa: E402
@@ -496,7 +497,9 @@ def library_dirs():
 
 def managed_conf():
     c = {'dir': '', 'video_dir': '', 'auto': False, 'video_pattern': 'artist_title', 'video_auto': False,
+         'kind_dirs': {},   # ポッドキャスト・ASMR など、種類ごとの取り込み先（種類 → フォルダ）
          **(lib.get_setting('managed') or {})}
+    c['missing_kinds'] = [k for k, d in c['kind_dirs'].items() if d and not os.path.isdir(d)]
     if c['dir'] and not os.path.isdir(c['dir']):
         c['missing'] = True
     if c['video_dir'] and not os.path.isdir(c['video_dir']):
@@ -676,10 +679,23 @@ def managed_rename(tracks):
     return [lib.get(i) for i in moved], failed + [f'{os.path.basename(e["from"])}: {e["error"]}' for e in errors]
 
 
-def import_plan(paths):
+def import_plan(paths, kind=None):
     c = managed_conf()
     import importer
     pattern, opts = name_rule()
+    if kind and kind != 'music':
+        # ポッドキャスト・ASMR など：その種類の取り込み先へ、落としたフォルダの形のまま
+        kdir = c['kind_dirs'].get(kind) if kind not in c['missing_kinds'] else None
+        if kdir:
+            p = importer.plan_keep(paths, kdir, [t['path'] for t in lib.all()])
+        else:
+            files, _ = importer.collect(paths)
+            p = {'items': [], 'images': [], 'skipped': [{'from': f, 'reason': f'{library.KINDS.get(kind, kind)}の取り込み先が決まっていません'} for f in files],
+                 'errors': [], 'found': len(files), 'no_dest': len(files), 'no_video_dest': 0}
+        p['bytes'] = sum(i['size'] for i in p['items']) + sum(os.path.getsize(im['from']) for im in p['images'])
+        p['free'] = jobs.free_space(kdir) if kdir and p['items'] else 0
+        p['dest'], p['video_dest'], p['pattern'], p['kind'], p['keep'] = kdir or '', '', '', kind, True
+        return p
     mdir = c['dir'] if c['dir'] and not c.get('missing') else None
     vdir = c['video_dir'] if c['video_dir'] and not c.get('missing_video') else None
     import videos
@@ -698,10 +714,10 @@ def import_plan(paths):
     return p
 
 
-def import_start(paths):
+def import_start(paths, kind=None):
     if jobs.state['running']:
         raise ApiError(409, 'ほかのコピーが終わってからにしてください')
-    p = import_plan(paths)
+    p = import_plan(paths, kind)
     if not p['items']:
         raise ApiError(400, '取り込む曲がありません')
     if p['bytes'] > p['free']:
@@ -1292,6 +1308,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'folders': lib.folders(), **lib.excludes(),
                                'auto_folders': lib.get_setting('auto_rename_folders', []) or [],
                                'hidden_files': lib.get_setting('hidden_files', []),
+                               'folder_kinds': lib.get_setting('folder_kinds', {}) or {}, 'kinds': library.KINDS,
                                'artist_aliases': alias_groups(lib.get_setting('artist_aliases', [])),
                                'alias_marks': alias_marks()})
         if path == '/api/hidden':
@@ -1714,6 +1731,12 @@ class Handler(BaseHTTPRequestHandler):
             if WATCH:
                 WATCH.set_roots(lib.folders())
             return self._json({'folders': lib.folders(), **lib.excludes(), 'auto_folders': lib.get_setting('auto_rename_folders', []) or []})
+        if path == '/api/settings/folder-kinds':
+            # フォルダの種類（ポッドキャスト・ASMR など）。読み直しはいらない（曲の種類は取り出すときに決める）
+            kinds = lib.set_folder_kinds(body.get('kinds') or {})
+            import remote_lib
+            remote_lib.forget()
+            return self._json({'folder_kinds': kinds})
         if path == '/api/settings/auto-folders':
             # 読み込むフォルダの「タグを直したら付け直す」だけを保存（読み直しはしない）
             lib.set_setting('auto_rename_folders', list(dict.fromkeys(os.path.normpath(f) for f in body.get('folders') or [] if isinstance(f, str) and f.strip())))
@@ -2044,6 +2067,33 @@ class Handler(BaseHTTPRequestHandler):
                         lib.scan()
                         added = True
                 c[key] = d
+            c.pop('missing_kinds', None)
+            for k, d in (body.get('kind_dirs') or {}).items():
+                if k not in library.KINDS or k == 'music':
+                    continue
+                d = os.path.normpath(str(d or '').strip().strip('"')) if d else ''
+                if d:
+                    if not os.path.isdir(d):
+                        raise ApiError(400, 'フォルダが見つかりません')
+                    if os.path.dirname(d.rstrip('\\/')) == d.rstrip('\\/') or len(d.rstrip('\\/')) <= 3:
+                        raise ApiError(400, 'ドライブそのもの（D:\\ など）は選べません。中にフォルダを作って選んでください')
+                    for other in (c['dir'], c['video_dir']):
+                        if other and (organize.find_root(os.path.join(d, 'x'), [other]) or os.path.normcase(d) == os.path.normcase(other)):
+                            raise ApiError(400, '曲・ミュージックビデオの取り込み先の中は選べません（タグを直したときの自動の付け直しで動いてしまうため）。別のフォルダを選んでください')
+                    if not organize.find_root(os.path.join(d, 'x'), lib.folders()):
+                        lib.set_setting('folders', lib.folders() + [d])
+                        if WATCH:
+                            WATCH.set_roots(lib.folders())
+                        added = True
+                    # このフォルダの曲はその種類に
+                    lib.set_folder_kinds({**(lib.get_setting('folder_kinds', {}) or {}), d: k})
+                    import remote_lib
+                    remote_lib.forget()
+                c['kind_dirs'] = {**c.get('kind_dirs', {}), k: d}
+                if not d:
+                    c['kind_dirs'].pop(k)
+            if added:
+                lib.scan()
             if 'auto' in body:
                 c['auto'] = bool(body['auto'])
             if 'video_auto' in body:
@@ -2057,12 +2107,13 @@ class Handler(BaseHTTPRequestHandler):
             paths = [str(p) for p in (body.get('paths') or [])][:2000]
             if not paths:
                 raise ApiError(400, '取り込むものがありません')
+            kind = body.get('kind') if body.get('kind') in library.KINDS else None
             if path.endswith('preview'):
-                p = import_plan(paths)
+                p = import_plan(paths, kind)
                 nv = sum(1 for i in p['items'] if i.get('video'))
                 return self._json({**p, 'items': p['items'][:500], 'count': len(p['items']) - nv, 'videos': nv,
                                    'skipped': p['skipped'][:200], 'skipped_count': len(p['skipped'])})
-            return self._json(import_start(paths))
+            return self._json(import_start(paths, kind))
         if path == '/api/mcp/http':
             # 設定の「AI 連携」：別の PC から使う HTTP の入口を開く・閉じる・場所を変える・トークンを作り直す
             c = MCP_HTTP.conf()
@@ -2274,8 +2325,13 @@ class Handler(BaseHTTPRequestHandler):
                     clean[k] = float(x) if x not in (None, '') and float(x) > 0 else None
                 elif k in ('no_play', 'no_shuffle'):
                     clean[k] = 1 if x else 0
+                elif k == 'kind_set':
+                    clean[k] = x if x in library.KINDS else None   # None：フォルダ・ジャンルから決める
             ids = [int(i) for i in body.get('ids') or []]
             lib.set_user(ids, clean)
+            if 'kind_set' in clean:
+                import remote_lib
+                remote_lib.forget()
             return self._json({'tracks': [lib.get(i) for i in ids]})
         if path == '/api/suggest/album':
             return self._json(self.suggest_album(body))
@@ -3126,6 +3182,9 @@ class RemoteHandler(Handler):
             remote_lib.VIDEOS_FN = lambda: __import__('videos').find(lib)
             arg = lambda k, d='': (q.get(k) or [d])[0]
             what = path[len('/r/lib/'):]
+            remote_lib.use_kind(arg('kind', 'music'))
+            if what == 'kinds':
+                return self._json({'kinds': remote_lib.kinds(lib, library.KINDS)})
             if what == 'search':
                 return self._json(remote_lib.search(lib, arg('q')))
             if what == 'albums':

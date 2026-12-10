@@ -128,6 +128,11 @@
   .sheet { position: fixed; inset: auto 0 0 0; background: var(--bg2); border-radius: 16px 16px 0 0; padding: 14px 14px calc(env(safe-area-inset-bottom) + 14px); display: flex; flex-direction: column; gap: 8px; z-index: 10; box-shadow: 0 -8px 30px #000a; }
   .sheet .ttl { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lib-top { position: sticky; top: 52px; background: var(--bg); z-index: 3; padding: 2px 8px 4px; }
+  /* 種類（ミュージック・ポッドキャスト・ASMR など）。ミュージックのほかに曲があるときだけ */
+  .kinds { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 2px; scrollbar-width: none; }
+  .kinds[hidden] { display: none; }
+  .kinds button { flex: none; padding: 5px 12px; border-radius: 999px; font-size: 13px; background: var(--bg2); border: 1px solid var(--line); color: var(--muted); }
+  .kinds button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .lib-top .search { padding: 0 0 6px; }
   .crumb { display: flex; align-items: center; gap: 8px; padding: 4px 8px; }
   .crumb button { padding: 6px 10px; font-size: 13px; }
@@ -200,6 +205,7 @@
 <main id="main">
   <div class="lib-top">
     <div class="search"><input id="q" type="search" placeholder="曲名・アーティスト・アルバム・名義で探す" enterkeyhint="search" autocomplete="off"></div>
+    <div class="kinds" id="kinds" hidden></div>
   </div>
   <div id="libView" class="list"></div>
 </main>
@@ -510,7 +516,7 @@ async function addToPlaylist(ts) {
   ts = ts.filter(t => t?.id);
   if (!ts.length) return;
   let pls = [];
-  try { pls = (await get('/r/lib/playlists')).playlists; } catch (e) { toast(e.message); return; }
+  try { pls = (await lget('/r/lib/playlists')).playlists; } catch (e) { toast(e.message); return; }
   const send = async body => {
     const r = await fetch('/r/playlist-add', { method: 'POST', headers: { 'X-Kanade-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ids: ts.map(t => t.id) }) });
     const j = await r.json().catch(() => ({}));
@@ -630,27 +636,27 @@ async function libRender() {
     if (top) {   // 開いているもの
       const back = `<div class="crumb"><button data-back>‹ 戻る</button><b>${esc(top.title)}</b></div>`;
       if (top.kind === 'album') {
-        const a = await get('/r/lib/album?key=' + encodeURIComponent(top.key));
+        const a = await lget('/r/lib/album?key=' + encodeURIComponent(top.key));
         lists[0] = a.tracks;
         box.innerHTML = back + `<div class="head"><div class="ph" style="${thumb(a.art)}"></div><div><div class="ttl">${esc(a.album)}</div><small>${esc(a.artist)}${a.year ? ' · ' + esc(a.year) : ''} · ${a.tracks.length}曲</small>
           <small><a href="#" data-artist="${esc(a.artist)}" style="color:var(--accent)">${esc(a.artist)} を開く</a></small></div></div>` + listActs(0) + trackRows(a.tracks, 0);
       } else if (top.kind === 'artist') {
-        const a = await get('/r/lib/artist?name=' + encodeURIComponent(top.name));
+        const a = await lget('/r/lib/artist?name=' + encodeURIComponent(top.name));
         lists[0] = a.tracks;
         box.innerHTML = back + `<div class="head"><div class="ph">♪</div><div><div class="ttl">${esc(a.name)}</div><small>${a.count}曲 · アルバム ${a.albums.length}枚</small><small>登録した名義・参加しているユニットの曲も入ります</small></div></div>`
           + listActs(0) + (a.albums.length ? '<div class="sec">アルバム</div>' + albumCards(a.albums) : '') + '<div class="sec">曲</div>' + trackRows(a.tracks, 0);
       } else if (top.kind === 'playlist') {
-        const p = await get('/r/lib/playlist?id=' + top.id);
+        const p = await lget('/r/lib/playlist?id=' + top.id);
         lists[0] = p.tracks;
         box.innerHTML = back + `<div class="head"><div class="ph" style="${thumb(p.tracks[0]?.id)}"></div><div><div class="ttl">${esc(p.name)}</div><small>${p.tracks.length}曲</small></div></div>` + listActs(0) + trackRows(p.tracks, 0);
       } else if (top.kind === 'genre') {
-        const a = await get('/r/lib/genre?name=' + encodeURIComponent(top.name));
+        const a = await lget('/r/lib/genre?name=' + encodeURIComponent(top.name));
         lists[0] = a.tracks; box.innerHTML = groupPage(back, a, '♪');
       } else if (top.kind === 'year') {
-        const a = await get('/r/lib/year?y=' + encodeURIComponent(top.name));
+        const a = await lget('/r/lib/year?y=' + encodeURIComponent(top.name));
         lists[0] = a.tracks; box.innerHTML = groupPage(back, a, '♪');
       } else if (top.kind === 'folder') {
-        const f = await get('/r/lib/folder?path=' + encodeURIComponent(top.path));
+        const f = await lget('/r/lib/folder?path=' + encodeURIComponent(top.path));
         lists[0] = f.tracks;
         box.innerHTML = back + groupRows(f.folders, 'data-folder') + (f.tracks.length ? listActs(0) + trackRows(f.tracks, 0) : '')
           + (f.videos.length ? '<div class="sec">ミュージックビデオ</div>' + videoRows(f.videos) : '')
@@ -660,7 +666,7 @@ async function libRender() {
     }
     if (q) {   // 探す
       const seq = ++LIB.seq;
-      const r = await get('/r/lib/search?q=' + encodeURIComponent(q));
+      const r = await lget('/r/lib/search?q=' + encodeURIComponent(q));
       if (seq !== LIB.seq) return;   // 打っているあいだに古い答えが来た
       lists[0] = r.tracks;
       box.innerHTML = (r.artists.length ? '<div class="sec">アーティスト</div>' + artistRows(r.artists) : '')
@@ -670,42 +676,60 @@ async function libRender() {
       return;
     }
     if (LIB.view.startsWith('pl:')) {   // 左のメニューのプレイリスト
-      const p = await get('/r/lib/playlist?id=' + LIB.view.slice(3));
+      const p = await lget('/r/lib/playlist?id=' + LIB.view.slice(3));
       lists[0] = p.tracks;
       box.innerHTML = `<div class="head"><div class="ph" style="${thumb(p.tracks[0]?.id)}"></div><div><div class="ttl">${esc(p.name)}</div><small>${p.tracks.length}曲</small></div></div>` + (p.tracks.length ? listActs(0) + trackRows(p.tracks, 0) : '<div class="msg">曲がありません</div>');
     } else if (LIB.view === 'songs') {
-      const r = await get('/r/lib/songs');
+      const r = await lget('/r/lib/songs');
       lists[0] = r.tracks;
       box.innerHTML = `<div class="crumb"><span style="color:var(--muted);font-size:13px">${r.count}曲</span></div>` + listActs(0) + `<div id="songRows">${trackRows(r.tracks, 0)}</div>`
         + (r.count > r.tracks.length ? `<div class="msg"><button data-more-songs="${r.count}">もっと見る</button></div>` : '');
     } else if (LIB.view === 'genres') {
-      const r = await get('/r/lib/genres');
+      const r = await lget('/r/lib/genres');
       box.innerHTML = groupRows(r.genres, 'data-genre') || '<div class="msg">ジャンルの入った曲がありません</div>';
     } else if (LIB.view === 'years') {
-      const r = await get('/r/lib/years');
+      const r = await lget('/r/lib/years');
       box.innerHTML = groupRows(r.years, 'data-year') || '<div class="msg">年の入った曲がありません</div>';
     } else if (LIB.view === 'folders') {
-      const r = await get('/r/lib/folder');
+      const r = await lget('/r/lib/folder');
       box.innerHTML = groupRows(r.folders, 'data-folder') || '<div class="msg">読み込むフォルダがありません</div>';
     } else if (LIB.view === 'albums') {
-      const r = await get('/r/lib/albums?sort=' + LIB.albumSort);
+      const r = await lget('/r/lib/albums?sort=' + LIB.albumSort);
       box.innerHTML = `<div class="crumb"><span class="muted" style="color:var(--muted);font-size:13px">${r.albums.length}枚</span><span style="flex:1"></span><button data-sort="added" class="${LIB.albumSort === 'added' ? 'on' : ''}">新しく足した順</button><button data-sort="name" class="${LIB.albumSort === 'name' ? 'on' : ''}">名前順</button>`
         + `<button data-almode="${LIB.albumMode === 'list' ? 'grid' : 'list'}" class="almode" title="${LIB.albumMode === 'list' ? 'ジャケットを並べる' : '1 行ずつの一覧'}">${LIB.albumMode === 'list' ? '▦' : '☰'}</button></div>` + albumCards(r.albums);
     } else if (LIB.view === 'artists') {
-      const r = await get('/r/lib/artists');
+      const r = await lget('/r/lib/artists');
       box.innerHTML = artistRows(r.artists) || '<div class="msg">ありません</div>';
     } else if (LIB.view === 'playlists') {
-      const r = await get('/r/lib/playlists');
+      const r = await lget('/r/lib/playlists');
       box.innerHTML = r.playlists.map(p => `<div class="row" data-pl="${p.id}" data-name="${esc(p.name)}"><div class="thumb" style="${thumb(p.art)}"></div><div class="m"><b>${esc(p.name)}</b><small>${p.count}曲</small></div></div>`).join('')
         || '<div class="msg">プレイリストがありません（自動のプレイリストは PC の画面で）</div>';
     } else {
-      const r = await get('/r/lib/' + (['top', 'recent'].includes(LIB.view) ? LIB.view : 'top'));
+      const r = await lget('/r/lib/' + (['top', 'recent'].includes(LIB.view) ? LIB.view : 'top'));
       lists[0] = r.tracks;
       box.innerHTML = r.tracks.length ? listActs(0) + trackRows(r.tracks, 0) : '<div class="msg">まだありません</div>';
     }
   } catch (e) { box.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
 }
 LIB.seq = 0;
+// 見ている種類（ミュージック・ポッドキャスト・ASMR など）。ライブラリの問い合わせに付ける
+LIB.kind = localStorage.getItem('kanade.kind') || 'music';
+const lget = p => get(p + (p.includes('?') ? '&' : '?') + 'kind=' + encodeURIComponent(LIB.kind));
+async function loadKinds() {
+  let ks = [];
+  try { ks = (await get('/r/lib/kinds')).kinds; } catch { return; }
+  if (!ks.some(k => k.kind === LIB.kind)) { LIB.kind = 'music'; libRender(); }
+  const box = $('#kinds');
+  box.hidden = ks.length < 2;
+  box.innerHTML = ks.map(k => `<button data-kind="${k.kind}" class="${k.kind === LIB.kind ? 'on' : ''}">${esc(k.name)}</button>`).join('');
+}
+$('#kinds').onclick = e => {
+  const b = e.target.closest('[data-kind]'); if (!b || b.dataset.kind === LIB.kind) return;
+  LIB.kind = b.dataset.kind; localStorage.setItem('kanade.kind', LIB.kind);
+  document.querySelectorAll('#kinds [data-kind]').forEach(x => x.classList.toggle('on', x === b));
+  LIB.stack = [];
+  libRender(); window.scrollTo(0, 0);
+};
 // 開く・戻る（スマホの「戻る」でも戻れるように、開くたびに履歴を足す）
 function libOpen(v) { LIB.stack.push(v); history.pushState({ lib: LIB.stack.length }, ''); libRender(); window.scrollTo(0, 0); }
 window.addEventListener('popstate', () => {
@@ -726,7 +750,7 @@ $('#nav').onclick = e => {
 };
 async function loadPlaylists() {
   try {
-    const r = await get('/r/lib/playlists');
+    const r = await lget('/r/lib/playlists');
     r.playlists.forEach(p => { LIB.plNames['pl:' + p.id] = p.name; });
     $('#plNav').innerHTML = r.playlists.map(p => `<button data-v="pl:${p.id}">${esc(p.name)}</button>`).join('') || '<div class="nav-sec" style="padding-top:2px">ありません</div>';
     document.querySelectorAll('#nav [data-v]').forEach(b => b.classList.toggle('on', !$('#q').value.trim() && !LIB.stack.length && b.dataset.v === LIB.view));
@@ -757,7 +781,7 @@ function sheet(t, list, i) {
     if (h === 'from') act(list, 'play', i);
     else if (h === 'one') act([t], 'play');
     else if (h === 'next' || h === 'queue') act([t], h);
-    else if (h === 'album') { const r = await get('/r/lib/search?q=' + encodeURIComponent(t.album)); const a = r.albums.find(a => a.album === t.album) || r.albums[0]; if (a) libOpen({ kind: 'album', key: a.key, title: a.album }); }
+    else if (h === 'album') { const r = await lget('/r/lib/search?q=' + encodeURIComponent(t.album)); const a = r.albums.find(a => a.album === t.album) || r.albums[0]; if (a) libOpen({ kind: 'album', key: a.key, title: a.album }); }
     else if (h === 'artist') libOpen({ kind: 'artist', name: t.artist, title: t.artist });
   };
   showSheet(sh);
@@ -769,7 +793,7 @@ $('#libView').onclick = e => {
   const ms = e.target.closest('[data-more-songs]');
   if (ms) {   // 曲の一覧のつづき
     const off = lists[0].length;
-    get('/r/lib/songs?offset=' + off).then(r => {
+    lget('/r/lib/songs?offset=' + off).then(r => {
       lists[0].push(...r.tracks);
       $('#songRows').insertAdjacentHTML('beforeend', trackRows(r.tracks, 0, off));
       if (lists[0].length >= r.count) ms.parentNode.remove();
@@ -789,7 +813,7 @@ $('#libView').onclick = e => {
   const r = e.target.closest('[data-t]'); if (r) act(lists[+r.dataset.l], 'play', +r.dataset.t);   // 押した曲から続けて
 };
 setMode(mode);
-if (KEY) { libRender(); loadPlaylists(); }
+if (KEY) { libRender(); loadPlaylists(); loadKinds(); }
 </script>
 </body>
 </html>

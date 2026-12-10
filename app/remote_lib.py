@@ -13,13 +13,41 @@ def norm(s):
     return unicodedata.normalize('NFKC', str(s or '')).lower().strip()
 
 
-def tracks(lib):
+def _all(lib):
     """全部の曲（20 秒だけ覚えておく。5 万曲でも続けて探すときに重くならないように）"""
     with _lock:
         if time.time() - _cache['at'] > 20:
             _cache['tracks'] = lib.all()
             _cache['at'] = time.time()
         return _cache['tracks']
+
+
+def forget():
+    """種類を変えたときなど、すぐ読み直す"""
+    with _lock:
+        _cache['at'] = 0
+
+
+_local = threading.local()
+
+
+def use_kind(kind):
+    """この問い合わせで見る種類（ミュージック・ポッドキャスト・ASMR など）"""
+    _local.kind = kind or 'music'
+
+
+def tracks(lib):
+    """いま見ている種類の曲だけ（プレイリスト・フォルダは種類に関係なく全部）"""
+    k = getattr(_local, 'kind', 'music')
+    return [t for t in _all(lib) if t.get('kind', 'music') == k]
+
+
+def kinds(lib, names):
+    """曲がある種類と、その曲の数（ミュージックはいつも先頭）"""
+    n = {}
+    for t in _all(lib):
+        n[t.get('kind', 'music')] = n.get(t.get('kind', 'music'), 0) + 1
+    return [{'kind': k, 'name': v, 'count': n.get(k, 0)} for k, v in names.items() if k == 'music' or n.get(k)]
 
 
 def a_artist(t):
@@ -152,7 +180,7 @@ def playlist(lib, pid):
     p = next((p for p in lib.playlists() if p['id'] == pid), None)
     if not p:
         return {'name': '', 'tracks': []}
-    by = {t['id']: t for t in tracks(lib)}
+    by = {t['id']: t for t in _all(lib)}
     return {'name': p['name'], 'tracks': [item(by[i]) for i in p['ids'] if i in by]}
 
 
@@ -271,7 +299,7 @@ def _drive_label(path):
 def folder(lib, path=''):
     """フォルダをたどる。path が空なら、読み込むフォルダ（いちばん上）の一覧。曲と MV の数も"""
     import os
-    ts, vs = tracks(lib), _videos()
+    ts, vs = _all(lib), _videos()
     if not path:
         out = []
         for r in [f for f in lib.get_setting('folders', []) if f]:
