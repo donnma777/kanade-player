@@ -44,7 +44,14 @@
   .nav button { display: block; width: 100%; text-align: left; background: transparent; padding: 11px 12px; font-size: 15px; border-radius: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .nav button.on { background: var(--bg3); color: var(--text); font-weight: 600; }
   .nav-sec { font-size: 12px; color: var(--muted); padding: 14px 12px 4px; }
-  .right .seg { margin: 0 4px 10px; flex: none; }
+  /* 鳴らす場所：1 つのボタンで PC ⇄ この機械 を切り替える */
+  .mode-btn { display: flex; align-items: center; gap: 10px; width: calc(100% - 8px); margin: 0 4px 10px; text-align: left; padding: 10px 12px; background: var(--bg3); }
+  .mode-btn .ic { display: flex; color: var(--accent); flex: none; }
+  .mode-btn b { display: block; font-size: 14px; }
+  .mode-btn small { display: block; font-size: 11px; color: var(--muted); }
+  .full-head .mode-btn { width: auto; margin: 0; flex: 1; justify-content: center; background: transparent; padding: 4px 8px; }
+  .full-head .mode-btn > span:last-child { text-align: left; }
+  .hd #btnL { display: flex; color: var(--muted); }
   .right .list { padding: 0 0 10px; }
   /* 広い画面（タブレット・PC のブラウザ）：左はいつも出す。もっと広ければ右も */
   @media (min-width: 900px) {
@@ -112,7 +119,7 @@
 </style>
 </head>
 <body>
-<header class="hd"><button id="btnL" title="メニュー">☰</button><b id="viewTitle">アルバム</b><button id="btnR" class="qbtn" title="鳴らす場所・キュー">キュー</button></header>
+<header class="hd"><button id="btnL" title="左のメニューを出す・隠す"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button><b id="viewTitle">アルバム</b><button id="btnR" title="キュー・鳴らす場所を出す・隠す">☰</button></header>
 <!-- 左：PC と同じメニュー -->
 <aside class="drawer left" id="left">
   <div class="nav-ttl">Kanade</div>
@@ -128,13 +135,13 @@
 <!-- 右：鳴らす場所の切り替えとキュー -->
 <aside class="drawer right" id="right">
   <div class="nav-ttl">鳴らす場所</div>
-  <div class="seg"><button data-mode="remote">PC で鳴らす</button><button data-mode="local">この機械で聴く</button></div>
+  <button class="mode-btn" data-mode-toggle></button>
   <div class="nav-ttl" style="padding-top:6px">キュー</div>
   <div id="queueView" class="list"></div>
 </aside>
 <div class="scrim" id="scrim" hidden></div>
 <div class="full" id="full" hidden>
-<div class="full-head"><button id="fullClose" title="閉じる">﹀</button><span id="fullMode"></span><button id="fullQueue" title="キューを見る">☰</button></div>
+<div class="full-head"><button id="fullClose" title="閉じる">﹀</button><button class="mode-btn" data-mode-toggle></button><button id="fullQueue" title="キューを見る">☰</button></div>
 <div class="now">
   <div class="art" id="art">♪</div>
   <div class="t" id="title">Kanade</div>
@@ -186,11 +193,16 @@ let seeking = false;
 
 function setMode(m) {
   mode = m; localStorage.setItem('kanade.mode', m);
-  document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  // 今どちらで鳴らしているかを出し、押すともう一方へ
+  document.querySelectorAll('[data-mode-toggle]').forEach(b => {
+    b.innerHTML = m === 'remote' ? '<span class="ic"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg></span><span><b>PC で鳴らしています</b><small>押すと、この機械で聴く</small></span>'
+      : '<span class="ic"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg></span><span><b>この機械で聴いています</b><small>押すと、PC で鳴らす</small></span>';
+    b.title = m === 'remote' ? '押すと、この機械で聴く' : '押すと、PC で鳴らす';
+  });
   if (m === 'remote') audio.pause();
   render();
 }
-document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+document.querySelectorAll('[data-mode-toggle]').forEach(b => b.onclick = () => setMode(mode === 'remote' ? 'local' : 'remote'));
 // 左のメニュー・右（鳴らす場所とキュー）：狭い画面では押すと横から出す
 const wideL = matchMedia('(min-width: 900px)'), wideR = matchMedia('(min-width: 1250px)');
 function drawer(side, on) {
@@ -223,7 +235,6 @@ function render() {
   $('#mArt').style.backgroundImage = art ? `url("${art}")` : ''; $('#mArt').textContent = art ? '' : '♪';
   $('#mTitle').textContent = $('#title').textContent; $('#mArtist').textContent = t.artist || '';
   $('#mPlay').textContent = playing ? '❚❚' : '▶';
-  $('#fullMode').textContent = mode === 'remote' ? 'PC で鳴らしています' : 'この機械で聴いています';
   $('#shuffle').classList.toggle('on', mode === 'remote' && !!ST.shuffle); $('#repeat').classList.toggle('on', mode === 'remote' && ST.repeat && ST.repeat !== 'off');
   $('#repeat').textContent = mode === 'remote' && ST.repeat === 'one' ? '↻¹' : '↻';
   $('#shuffle').style.visibility = $('#repeat').style.visibility = mode === 'remote' ? '' : 'hidden';
