@@ -9205,6 +9205,13 @@ ${r.moved}` : 'タグを保存しました');
   } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
 };
 $('#videoFull').onclick = () => { const el = $('#videoEl'); document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen().catch(() => {}); };
+// 画面の部品の全画面（動画など）は、Kanade のウィンドウの中いっぱいになるだけ。ウィンドウも一緒に全画面にする
+// （Esc などで戻ったら、ウィンドウも戻す。大きく表示の全画面のときはそのまま）
+document.addEventListener('fullscreenchange', () => {
+  const on = !!document.fullscreenElement;
+  if (!on && S.bigFull) return;
+  api('/api/window/fullscreen', { on }).catch(() => {});
+});
 $('#videoEl').addEventListener('error', () => {
   if ($('#videoView').hidden) return;
   toast('この動画は再生できませんでした（MKV などは、中の形式によっては再生できません）', true);
