@@ -572,6 +572,7 @@ function updateChrome() {
     : b.dataset.nav === 'library' ? musicNavGrouped && (lib || mv) : !lib && !mv && b.dataset.nav === S.view));
   $('#nowplayingNav [data-nav="nowplaying"]').classList.toggle('on', S.view === 'nowplaying');
   $('#listeningNav [data-nav="listening"]').classList.toggle('on', S.view === 'listening');
+  requestAnimationFrame(dockVideo);   // 描き終わったあと、再生中の画面なら MV をジャケットの場所へ
   const setMode = S.view === 'organize' || S.view === 'settings';
   $('#btnSettings').classList.toggle('on', setMode);
   // 設定・整理を開いているあいだは、左を設定のメニューに
@@ -5457,11 +5458,11 @@ function showNowPlaying(c) {
   if (!t) { c.innerHTML = '<div class="empty-msg">再生している曲はありません。</div>'; return; }
   c.innerHTML = `<div class="now-view">
     <div class="np-left">
-      <div class="np-art">${trackArt(t) ? `<img src="${trackArt(t, 'cover')}" alt="">` : '♪'}</div>
+      ${t.vid ? '<div class="np-art np-video" id="npVideoSlot"></div>' : `<div class="np-art">${trackArt(t) ? `<img src="${trackArt(t, 'cover')}" alt="">` : '♪'}</div>`}
       <div>
         <div class="np-title">${esc(tTitle(t))}</div>
         <div class="np-sub">${esc(tArtist(t) || '不明なアーティスト')}<br>${esc(t.album || '')}${t.year ? ' · ' + esc(String(t.year).slice(0, 4)) : ''}<br>
-        <span style="font-size:12px">${esc(t.format.toUpperCase())} · ${fmtSize(t.size)}${t.genre ? ' · ' + esc(t.genre) : ''}</span></div>
+        <span style="font-size:12px">${t.vid ? '動画' :`${esc((t.format || '').toUpperCase())} · ${fmtSize(t.size)}`}${t.genre ? ' · ' + esc(t.genre) : ''}</span></div>
         ${S.videoByTrack?.get(t.id) ? `<div class="mv-btns">${S.videosByTrack.get(t.id).map((v, i) => `<button class="mv-btn" onclick="openVideo('${v.id}')" title="${esc(v.path)}">▶ ${S.videosByTrack.get(t.id).length > 1 ? esc(vLabel(v)) : 'ミュージックビデオを見る'}</button>`).join('')}</div>` : ''}
       </div>
     </div>
@@ -9256,6 +9257,21 @@ function setVideoMini(on) {
   localStorage.setItem('mp.videoMini', on ? '1' : '0');
 }
 $('#videoMini').onclick = () => setVideoMini(!$('#videoView').classList.contains('mini'));
+// 再生中の画面では、MV をジャケットの場所（#npVideoSlot）に重ねて出す。右のキュー・歌詞・基本情報が見えるように
+// （video を別の場所へ移すと止まることがあるので、動かさずに位置と大きさだけ合わせる）
+function dockVideo() {
+  const vv = $('#videoView'), slot = $('#npVideoSlot');
+  const on = !!slot && S.view === 'nowplaying' && !vv.hidden && !document.fullscreenElement;
+  vv.classList.toggle('docked', on);
+  if (!on) return;
+  const r = slot.getBoundingClientRect();
+  vv.style.setProperty('--dl', r.left + 'px'); vv.style.setProperty('--dt', r.top + 'px');
+  vv.style.setProperty('--dw', r.width + 'px'); vv.style.setProperty('--dh', r.height + 'px');
+}
+window.addEventListener('resize', dockVideo);
+document.addEventListener('fullscreenchange', () => setTimeout(dockVideo, 50));
+$('#content').addEventListener('scroll', dockVideo, { passive: true });
+new ResizeObserver(dockVideo).observe($('#content'));   // 右のパネル・左のメニューを出し入れしたとき
 $('#videoPip').onclick = () => {
   const el = $('#videoEl');
   (document.pictureInPictureElement ? document.exitPictureInPicture() : el.requestPictureInPicture()).catch(e => toast('ピクチャーインピクチャーにできませんでした: ' + e.message, true));
@@ -9263,7 +9279,7 @@ $('#videoPip').onclick = () => {
 // 小窓をつまんで動かす（上の帯をドラッグ）
 $('#videoView .video-bar').addEventListener('mousedown', e => {
   const vv = $('#videoView');
-  if (!vv.classList.contains('mini') || e.target.closest('button')) return;
+  if (!vv.classList.contains('mini') || vv.classList.contains('docked') || e.target.closest('button')) return;
   e.preventDefault();
   const r = vv.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
   const move = ev => {
@@ -9280,7 +9296,7 @@ onAudio('play', () => { const v = $('#videoEl'); if (!$('#videoView').hidden && 
   const ve = $('#videoEl');
   ve.addEventListener('timeupdate', () => { if (onVideo()) onProgress(ve.currentTime, ve.duration || 0); });
   ve.addEventListener('durationchange', () => { if (!onVideo()) return; renderTimeDisplay(ve.currentTime || 0, ve.duration || 0); const it = curItem(); if (it && ve.duration) it.duration = ve.duration; });
-  ve.addEventListener('play', () => { if (onVideo()) { setPlayingUI(true); $('#videoView').hidden = false; } });
+  ve.addEventListener('play', () => { if (onVideo()) { setPlayingUI(true); $('#videoView').hidden = false; dockVideo(); } });
   ve.addEventListener('pause', () => { if (onVideo()) { setPlayingUI(false); saveState(); } });
   ve.addEventListener('ended', () => { if (onVideo() && !sleepAfterTrack()) next(true); });
 })();
@@ -9357,7 +9373,7 @@ $('#videoEl').addEventListener('error', () => {
   toast('この動画は再生できませんでした（MKV などは、中の形式によっては再生できません）', true);
 });
 // Esc で閉じるのは大きいときだけ（小窓のときは、ほかの画面の Esc を邪魔しない）
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#videoView').hidden && !$('#videoView').classList.contains('mini') && !document.fullscreenElement) closeVideo(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#videoView').hidden && !$('#videoView').classList.contains('mini') && !$('#videoView').classList.contains('docked') && !document.fullscreenElement) closeVideo(); });
 loadVideos();
 
 // ---------- CD の取り込み ----------

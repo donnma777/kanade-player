@@ -1085,6 +1085,13 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .video-view.mini .video-bar b { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .video-view.mini #videoSub, .video-view.mini #videoSong { display: none; }
 .video-view.mini .video-bar button { padding: 3px 7px; font-size: 12px; }
+/* 再生中の画面：ジャケットの場所に重ねる（小窓の位置・大きさより優先） */
+.video-view.docked { inset: auto !important; left: var(--dl) !important; top: var(--dt) !important; width: var(--dw) !important; height: var(--dh) !important;
+  min-width: 0; min-height: 0; max-width: none; max-height: none; resize: none; border-radius: 10px; overflow: hidden; box-shadow: 0 10px 40px #000a; border: 0; z-index: 30; }
+.video-view.docked .video-bar { cursor: default; padding: 4px 8px; gap: 6px; font-size: 12px; }
+.video-view.docked .video-bar b, .video-view.docked #videoSub, .video-view.docked #videoSong, .video-view.docked #videoMini { display: none; }
+.video-view.docked .video-bar button { padding: 3px 7px; font-size: 12px; }
+.np-art.np-video { aspect-ratio: 16 / 9; background: #000; }
 .q-mv { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 5px; margin-right: 5px; border-radius: 4px; background: var(--accent); color: #fff; vertical-align: 1px; }
 
 /* アーティスト：アルバムアーティスト／曲のアーティストの切り替え */
