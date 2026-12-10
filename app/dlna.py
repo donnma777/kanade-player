@@ -165,15 +165,35 @@ def _videos():
     return sorted(vs, key=lambda v: (remote_lib.norm(vt(v).get('artist') or ''), remote_lib.norm(vt(v).get('title') or v['name'])))
 
 
+_vlen = {}
+
+
+def _vlength(v):
+    """動画の長さ（秒）。MP4 の仲間だけ（長さがないと並べないテレビがある）"""
+    key = (v['path'], v.get('mtime'), v.get('size'))
+    if key not in _vlen:
+        n = 0
+        if v['format'] in ('mp4', 'm4v', 'mov'):
+            try:
+                from mutagen.mp4 import MP4
+                n = MP4(v['path']).info.length or 0
+            except Exception:
+                n = 0
+        _vlen[key] = n
+    return _vlen[key]
+
+
 def _vitem(v, parent, base):
     tg = v.get('tags') or {}
+    ln = _vlength(v)
     mime = VIDEO_TYPES.get(v['format'], 'application/octet-stream')
     art = f'<upnp:albumArtURI dlna:profileID="JPEG_TN">{base}/dlna/vart/{v["id"]}.jpg</upnp:albumArtURI>' if tg.get('has_cover') else ''
     return (f'<item id="v:{v["id"]}" parentID={quoteattr(parent)} restricted="1">'
             f'{_t("dc:title", tg.get("title") or v["name"])}{_t("dc:creator", tg.get("artist"))}{_t("upnp:artist", tg.get("artist"))}'
             f'{_t("upnp:album", tg.get("album"))}{_t("upnp:genre", tg.get("genre"))}{art}'
-            f'<upnp:class>object.item.videoItem.musicVideoClip</upnp:class>'
-            f'<res protocolInfo={quoteattr(f"http-get:*:{mime}:{FLAGS}")} size="{int(v.get("size") or 0)}">'
+            f'<upnp:class>object.item.videoItem</upnp:class>'   # musicVideoClip だと動画と見ないテレビがある（REGZA）
+            f'<res protocolInfo={quoteattr(f"http-get:*:{mime}:{FLAGS}")} size="{int(v.get("size") or 0)}"'
+            f'{f" duration={chr(34)}{_dur(ln)}{chr(34)}" if ln else ""}>'
             f'{base}/dlna/video/{v["id"]}.{v["format"]}</res></item>')
 
 
