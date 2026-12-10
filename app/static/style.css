@@ -427,7 +427,7 @@ kbd { display: inline-block; min-width: 1.4em; padding: 0 5px; border: 1px solid
 .gitem small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 再生中 */
-.now-view { display: grid; grid-template-columns: minmax(240px, 420px) minmax(260px, 1fr); gap: 28px; padding: 10px 24px 24px; height: 100%; min-height: 0; }
+.now-view { display: grid; grid-template-columns: minmax(160px, min(420px, 34%)) minmax(300px, 1fr); gap: 24px;   /* 狭いときはジャケットを小さく、右（キューなど）を広く */ padding: 10px 24px 24px; height: 100%; min-height: 0; }
 .np-left { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .np-art { aspect-ratio: 1; border-radius: 10px; background: var(--bg3); overflow: hidden; display: grid; place-items: center; font-size: 80px; color: var(--muted); box-shadow: 0 10px 40px #000a; }
 .np-art img { width: 100%; height: 100%; object-fit: cover; }
