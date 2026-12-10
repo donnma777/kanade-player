@@ -440,6 +440,8 @@ async function loadTracks() {
   S.aliasGroups = toAliasGroups(settings.artist_aliases);
   S.aliasMarks = settings.alias_marks || { ignored: [], dismissed: [] };
   S.byId = new Map(S.tracks.map(t => [t.id, t]));
+  // ミュージックビデオもキューに入れられるように残す（読み直すたびに消えて、MV を選んでも流れなくなっていた）
+  for (const v of S.videos || []) S.byId.set('v:' + v.id, videoItem(v));
   S.pls = p.playlists;
   const cur = S.queue[S.qi];
   S.queue = S.queue.filter(id => S.byId.has(id));
