@@ -4253,6 +4253,7 @@ function pushRemote(force = false) {
       // スマホの画面のイコライザー：オン・オフと、選べる設定（自分で名前を付けたものも）
       eq_on: !!PB.eqOn, eq_preset: PB.eqPreset, eq_name: eqPresetInfo(PB.eqPreset)?.name || '手で調整',
       eq_presets: [...Object.entries(EQ_PRESETS).map(([k, [l]]) => [k, l]), ...PB.eqUser.map(u => ['u:' + u.id, u.name])],
+      lyrics_online: PB.lyricsOnline !== false,   // スマホの歌詞もネットから探してよいか
     };
     const key = JSON.stringify({ ...st, pos: 0 });
     if (!force && key === remoteLast) return;
@@ -4290,6 +4291,26 @@ function remoteCmd(cmd, arg) {
     if (info) { PB.eqPreset = arg.preset; PB.eq = info.eq.slice(); PB.eqOn = true; PB.eqFrom = null; }
     else if (typeof arg.on === 'boolean') PB.eqOn = arg.on;
     savePB(); applyEq(); renderEqPanel(); pushRemote();
+  }
+  else if (['queue_remove', 'queue_move', 'queue_clear_after'].includes(cmd)) {
+    // スマホからキューを変える。i と id がずれていたら（その間に変わった）何もしない
+    const i = +arg?.i;
+    const ok = cmd === 'queue_clear_after' || (Number.isInteger(i) && i >= 0 && i < S.queue.length && String(S.queue[i]) === String(arg?.id));
+    if (!ok) return;
+    if (cmd === 'queue_clear_after') S.queue = S.queue.slice(0, S.qi + 1);
+    else if (cmd === 'queue_remove') { if (i === S.qi) return; S.queue.splice(i, 1); if (i < S.qi) S.qi--; }
+    else {
+      const to = Math.max(0, Math.min(S.queue.length - 1, +arg.to));
+      const [x] = S.queue.splice(i, 1);
+      S.queue.splice(to, 0, x);
+      // 今の曲の位置を合わせる（同じ曲が 2 回入っていても合うように、番号で数える）
+      let q = S.qi;
+      if (i === q) q = to; else { if (i < q) q--; if (to <= q) q++; }
+      S.qi = q;
+    }
+    if (S.panel === 'queue') renderPanel();
+    if (S.view === 'nowplaying') render();
+    saveState();
   }
   else if (cmd === 'rate' && Number.isFinite(+arg)) setRate(+arg);
   else if (cmd === 'karaoke') setKaraoke(typeof arg === 'boolean' ? arg : undefined);

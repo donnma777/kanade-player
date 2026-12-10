@@ -37,7 +37,8 @@ def order(t):
 def item(t):
     import os
     return {'id': t['id'], 'title': t.get('title') or os.path.splitext(t.get('file') or '')[0],
-            'artist': t.get('artist') or t.get('albumartist') or '', 'album': t.get('album') or '', 'duration': t.get('duration') or 0}
+            'artist': t.get('artist') or t.get('albumartist') or '', 'album': t.get('album') or '', 'duration': t.get('duration') or 0,
+            'rating': t.get('rating') or 0}
 
 
 def _albums_of(ts):

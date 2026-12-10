@@ -81,6 +81,20 @@
   .ctl .mode.on { color: var(--accent); background: transparent; }
   .rates { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
   .rates button { padding: 4px 9px; font-size: 12px; border-radius: 12px; }
+  /* 歌詞（ジャケットの場所に出す） */
+  .lyr { width: min(80vw, 360px); aspect-ratio: 1; overflow-y: auto; border-radius: 12px; background: var(--bg2); padding: 40% 14px; text-align: center; scroll-behavior: smooth; scrollbar-width: none; }
+  .lyr p { margin: 0; padding: 6px 0; color: var(--muted); font-size: 16px; line-height: 1.5; transition: color .2s; }
+  .lyr p.on { color: var(--text); font-weight: 700; font-size: 18px; }
+  .lyr.plain { padding: 16px 14px; text-align: left; }
+  .lyr.plain p { color: var(--text); white-space: pre-wrap; padding: 2px 0; }
+  /* 評価の★ */
+  .stars { display: flex; gap: 2px; justify-content: center; margin-top: 6px; }
+  .stars button { background: transparent; padding: 2px 4px; font-size: 22px; color: #4a4f5e; line-height: 1; }
+  .stars button.on { color: #ffcc4d; background: transparent; }
+  .sheet .stars { justify-content: flex-start; margin: 0; }
+  .row .rt { color: #ffcc4d; font-size: 11px; margin-left: 4px; }
+  .q-foot { display: flex; gap: 6px; padding: 8px 4px; }
+  .q-foot button { flex: 1; font-size: 13px; padding: 8px 6px; }
   /* イコライザー・スリープタイマー */
   .extras { display: flex; gap: 8px; margin-top: 10px; justify-content: center; flex-wrap: wrap; }
   .extras button { padding: 7px 14px; font-size: 13px; border-radius: 16px; max-width: 46vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -151,8 +165,10 @@
 <div class="full-head"><button id="fullClose" title="閉じる">﹀</button><button class="mode-btn" data-mode-toggle></button><button id="fullQueue" title="キューを見る">☰</button></div>
 <div class="now">
   <div class="art" id="art">♪</div>
+  <div class="lyr" id="lyr" hidden></div>
   <div class="t" id="title">Kanade</div>
   <div class="a" id="artist"></div>
+  <div class="stars" id="nowStars"></div>
   <div class="seek"><span id="cur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0"><span id="dur">0:00</span></div>
   <div class="ctl">
     <button class="mode" id="shuffle" title="シャッフル">⤮</button>
@@ -162,7 +178,7 @@
     <button class="mode" id="repeat" title="リピート">↻</button>
   </div>
   <div class="rates" id="rates"></div>
-  <div class="extras"><button id="eqBtn" title="イコライザー">EQ</button><button id="sleepBtn" title="スリープタイマー">⏾ スリープ</button></div>
+  <div class="extras"><button id="lyrBtn" title="歌詞を出す・隠す">歌詞</button><button id="eqBtn" title="イコライザー">EQ</button><button id="sleepBtn" title="スリープタイマー">⏾ スリープ</button></div>
   <div class="vol"><span>🔈</span><input type="range" id="vol" min="0" max="100" value="80"><span>🔊</span></div>
 </div>
 </div>
@@ -252,6 +268,10 @@ function render() {
   const rate = mode === 'remote' ? (+ST.rate || 1) : (+localStorage.getItem('kanade.rate') || 1);
   $('#rates').innerHTML = RATES.map(r => `<button data-rate="${r}" class="${Math.abs(r - rate) < 0.001 ? 'on' : ''}">${r}×</button>`).join('')
     + (mode === 'remote' ? `<button data-kara class="${ST.karaoke ? 'on' : ''}">カラオケ</button>` : '');
+  // 評価（今の曲）
+  const rating = mode === 'remote' ? ST.rating || 0 : t.rating || 0;
+  $('#nowStars').innerHTML = t.id ? starsHtml(rating) : '';
+  loadLyrics(t.id);
   // イコライザー（PC で鳴らすときだけ）・スリープタイマー
   $('#eqBtn').hidden = mode !== 'remote' || !ST.eq_presets;
   $('#eqBtn').textContent = `EQ ${ST.eq_on ? ST.eq_name || '' : 'オフ'}`;
@@ -277,17 +297,22 @@ function progress() {
   $('#cur').textContent = fmt(Math.min(pos, dur || pos)); $('#dur').textContent = fmt(dur);
   if (!seeking) $('#seek').value = dur ? Math.round(Math.min(pos, dur) / dur * 1000) : 0;
   $('#mProg').style.width = dur ? (Math.min(pos, dur) / dur * 100).toFixed(2) + '%' : '0';
+  syncLyrics(pos);
 }
 setInterval(progress, 500);
 function renderQueue() {
   const items = mode === 'remote' ? (ST.queue || []) : L.queue.map((t, i) => ({ ...t, i }));
   const cur = mode === 'remote' ? ST.qi : L.qi;
   $('#queueView').innerHTML = items.length
-    ? items.map(t => `<div class="row${t.i === cur ? ' cur' : ''}" data-i="${t.i}"><span class="n">${t.i + 1}</span><div class="m"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></div><span class="n">${t.duration ? fmt(t.duration) : ''}</span></div>`).join('')
+    ? items.map(t => `<div class="row${t.i === cur ? ' cur' : ''}" data-i="${t.i}"><span class="n">${t.i + 1}</span><div class="m"><b>${esc(t.title)}</b><small>${esc(t.artist)}${t.rating ? `<span class="rt">${'★'.repeat(t.rating)}</span>` : ''}</small></div><span class="n">${t.duration ? fmt(t.duration) : ''}</span><button class="more" data-qm="${t.i}">⋯</button></div>`).join('')
       + (mode === 'remote' && ST.queue_len > items.length ? `<div class="msg">ほか ${ST.queue_len - items.length}曲</div>` : '')
+      + (cur >= 0 && cur < (mode === 'remote' ? ST.queue_len : L.queue.length) - 1 ? '<div class="q-foot"><button data-qclear>次からを消す</button></div>' : '')
     : `<div class="msg">${mode === 'remote' ? 'PC のキューは空です。左のメニューや検索から曲を選ぶと足せます' : '左のメニューや検索から曲を選ぶと、この機械で鳴らします'}</div>`;
 }
 $('#queueView').onclick = e => {
+  const qm = e.target.closest('[data-qm]');
+  if (qm) { queueSheet(+qm.dataset.qm); return; }
+  if (e.target.closest('[data-qclear]')) { queueOp('clear'); return; }
   const r = e.target.closest('[data-i]'); if (!r) return;
   const i = +r.dataset.i;
   if (mode === 'remote') cmd('play_at', i); else playLocal(i);
@@ -369,6 +394,138 @@ $('#eqBtn').onclick = () => {
   ]);
 };
 
+// ---------- 評価（★） ----------
+const starsHtml = r => [1, 2, 3, 4, 5].map(n => `<button data-star="${n}" class="${n <= r ? 'on' : ''}" title="★${n}">★</button>`).join('');
+async function rate(t, n) {
+  if (!t?.id) return;
+  const v = (t.rating || 0) === n ? 0 : n;   // 同じ★をもう一度押すと 0 に
+  try {
+    await fetch('/r/rate', { method: 'POST', headers: { 'X-Kanade-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: t.id, rating: v }) });
+    t.rating = v;
+    if (mode === 'remote' && ST.id === t.id) ST.rating = v;
+    for (const q of [...(ST.queue || []), ...L.queue]) if (q.id === t.id) q.rating = v;
+    render();
+    toast(v ? `★${v} にしました` : '評価を消しました');
+  } catch { toast('評価を変えられませんでした'); }
+}
+$('#nowStars').onclick = e => { const b = e.target.closest('[data-star]'); if (b) rate(mode === 'remote' ? ST : nowItem(), +b.dataset.star); };
+
+// ---------- 歌詞 ----------
+// 時刻つき（[mm:ss.xx]）なら今の行を光らせて追いかける。時刻なしはそのまま出す
+const LY = { id: null, lines: null, plain: '', shown: localStorage.getItem('kanade.lyr') === '1', cur: -1 };
+function parseLrc(text) {
+  const out = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const tags = [...line.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)];
+    if (!tags.length) continue;
+    const words = line.replace(/\[[^\]]*\]/g, '').trim();
+    for (const m of tags) out.push({ t: +m[1] * 60 + parseFloat(m[2].replace(':', '.')), text: words });
+  }
+  return out.length ? out.sort((a, b) => a.t - b.t) : null;
+}
+async function loadLyrics(id) {
+  showLyrics();
+  if (!LY.shown || !id || LY.id === id) return;
+  LY.id = id; LY.lines = null; LY.plain = ''; LY.cur = -1;
+  $('#lyr').className = 'lyr plain'; $('#lyr').innerHTML = '<p style="color:var(--muted)">歌詞を探しています…</p>';
+  try {
+    const r = await get('/r/lyrics/' + id);
+    if (LY.id !== id) return;
+    LY.lines = parseLrc(r.text); LY.offset = +r.offset || 0;
+    LY.plain = LY.lines ? '' : r.text || '';
+  } catch { LY.plain = ''; }
+  if (LY.id !== id) return;
+  const box = $('#lyr');
+  box.className = 'lyr' + (LY.lines ? '' : ' plain');
+  box.innerHTML = LY.lines ? LY.lines.map((l, i) => `<p data-l="${i}">${esc(l.text) || '♪'}</p>`).join('')
+    : LY.plain ? `<p>${esc(LY.plain)}</p>` : '<p style="color:var(--muted)">歌詞が見つかりませんでした</p>';
+  syncLyrics(null);
+}
+function syncLyrics(pos) {
+  if (!LY.shown || !LY.lines) return;
+  if (pos == null) pos = mode === 'remote' ? (ST.pos || 0) + (ST.playing ? (Date.now() - (ST._at || Date.now())) / 1000 : 0) : audio.currentTime;
+  pos += LY.offset || 0;
+  let i = -1;
+  for (let k = 0; k < LY.lines.length && LY.lines[k].t <= pos + 0.2; k++) i = k;
+  if (i === LY.cur) return;
+  LY.cur = i;
+  const box = $('#lyr');
+  box.querySelectorAll('p.on').forEach(p => p.classList.remove('on'));
+  const p = box.querySelector(`[data-l="${i}"]`);
+  if (p) { p.classList.add('on'); box.scrollTop = p.offsetTop - box.clientHeight / 2 + p.offsetHeight / 2; }
+}
+function showLyrics() {
+  $('#lyr').hidden = !LY.shown; $('#art').hidden = LY.shown;
+  $('#lyrBtn').classList.toggle('lit', LY.shown);
+}
+$('#lyrBtn').onclick = () => {
+  LY.shown = !LY.shown; localStorage.setItem('kanade.lyr', LY.shown ? '1' : '0');
+  LY.id = null; render();
+};
+
+// ---------- プレイリストに足す ----------
+async function addToPlaylist(ts) {
+  ts = ts.filter(t => t?.id);
+  if (!ts.length) return;
+  let pls = [];
+  try { pls = (await get('/r/lib/playlists')).playlists; } catch (e) { toast(e.message); return; }
+  const send = async body => {
+    const r = await fetch('/r/playlist-add', { method: 'POST', headers: { 'X-Kanade-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ids: ts.map(t => t.id) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.error || '足せませんでした'); return; }
+    toast(body.name ? `「${body.name}」を作って ${ts.length}曲 入れました` : j.added ? `${j.added}曲 足しました` : 'もう入っています');
+    loadPlaylists();
+  };
+  pickSheet(ts.length === 1 ? `「${ts[0].title}」をプレイリストへ` : `${ts.length}曲をプレイリストへ`, [
+    { label: '＋ 新しいプレイリストを作る', fn: () => { const n = prompt('プレイリストの名前', ''); if (n && n.trim()) send({ name: n.trim() }); } },
+    ...pls.map(p => ({ label: `${p.name}（${p.count}曲）`, fn: () => send({ pid: p.id }) })),
+  ]);
+}
+
+// ---------- キューの操作 ----------
+function queueOp(op, i, to) {
+  if (mode === 'remote') {
+    const t = (ST.queue || []).find(x => x.i === i);
+    if (op === 'clear') cmd('queue_clear_after');
+    else if (op === 'remove') cmd('queue_remove', { i, id: t?.id });
+    else cmd('queue_move', { i, id: t?.id, to });
+    return;
+  }
+  if (op === 'clear') L.queue = L.queue.slice(0, L.qi + 1);
+  else if (op === 'remove') { if (i === L.qi) return; L.queue.splice(i, 1); if (i < L.qi) L.qi--; }
+  else {
+    const [x] = L.queue.splice(i, 1); L.queue.splice(to, 0, x);
+    let q = L.qi; if (i === q) q = to; else { if (i < q) q--; if (to <= q) q++; } L.qi = q;
+  }
+  render();
+}
+function queueSheet(i) {
+  const items = mode === 'remote' ? ST.queue || [] : L.queue.map((t, k) => ({ ...t, i: k }));
+  const t = items.find(x => x.i === i); if (!t) return;
+  const cur = mode === 'remote' ? ST.qi : L.qi, len = mode === 'remote' ? ST.queue_len || items.length : L.queue.length;
+  const sh = document.createElement('div'); sh.className = 'sheet';
+  const opts = [
+    ['play', i === cur ? '最初から再生' : 'ここから再生'],
+    ...(i !== cur && i !== cur + 1 ? [['next', '次に再生する（今の曲のすぐあとへ）']] : []),
+    ...(i > 0 ? [['up', '↑ 1 つ上へ']] : []), ...(i < len - 1 ? [['down', '↓ 1 つ下へ']] : []),
+    ...(i !== cur ? [['remove', 'キューから外す']] : []),
+    ...(t.id ? [['pl', 'プレイリストに足す']] : []),
+  ];
+  sh.innerHTML = `<div class="ttl">${esc(t.title)}</div>${t.id ? `<div class="stars">${starsHtml(t.rating || 0)}</div>` : ''}${opts.map(([k, l]) => `<button data-h="${k}">${l}</button>`).join('')}<button data-h="x" style="background:transparent">やめる</button>`;
+  sh.onclick = ev => {
+    const st = ev.target.closest('[data-star]');
+    if (st) { sh.remove(); rate(t, +st.dataset.star); return; }
+    const h = ev.target.closest('[data-h]')?.dataset.h; if (!h) return; sh.remove();
+    if (h === 'play') { if (mode === 'remote') cmd('play_at', i); else playLocal(i); }
+    else if (h === 'next') queueOp('move', i, i < cur ? cur : cur + 1);
+    else if (h === 'up') queueOp('move', i, i - 1);
+    else if (h === 'down') queueOp('move', i, i + 1);
+    else if (h === 'remove') queueOp('remove', i);
+    else if (h === 'pl') addToPlaylist([t]);
+  };
+  document.body.append(sh);
+}
+
 // ---------- この機械で聴く ----------
 function playLocal(i) {
   if (i < 0 || i >= L.queue.length) { audio.pause(); render(); return; }
@@ -417,7 +574,7 @@ function albumCards(al) {
 function artistRows(ar) {
   return ar.map(a => `<div class="row" data-artist="${esc(a.name)}"><div class="thumb" style="${thumb(a.art)};border-radius:50%"></div><div class="m"><b>${esc(a.name)}</b><small>${a.count}曲</small></div></div>`).join('');
 }
-const listActs = n => `<div class="acts"><button data-la="${n}:play">▶ 全部再生</button><button data-la="${n}:shuffle">⤮ シャッフル</button><button data-la="${n}:queue">＋ キューへ</button></div>`;
+const listActs = n => `<div class="acts"><button data-la="${n}:play">▶ 全部再生</button><button data-la="${n}:shuffle">⤮ シャッフル</button><button data-la="${n}:queue">＋ キューへ</button><button data-la="${n}:pl">プレイリストへ</button></div>`;
 async function libRender() {
   const box = $('#libView');
   const top = LIB.stack[LIB.stack.length - 1];
@@ -545,10 +702,13 @@ function act(ts, how, start = 0) {
 }
 function sheet(t, list, i) {
   const sh = document.createElement('div'); sh.className = 'sheet';
-  sh.innerHTML = `<div class="ttl">${esc(t.title)}</div><button data-h="from">ここから続けて再生</button><button data-h="one">この曲だけ再生</button><button data-h="next">次に再生</button><button data-h="queue">キューの最後に足す</button>`
+  sh.innerHTML = `<div class="ttl">${esc(t.title)}</div><div class="stars">${starsHtml(t.rating || 0)}</div><button data-h="from">ここから続けて再生</button><button data-h="one">この曲だけ再生</button><button data-h="next">次に再生</button><button data-h="queue">キューの最後に足す</button><button data-h="pl">プレイリストに足す</button>`
     + (t.album ? '<button data-h="album">アルバムを開く</button>' : '') + (t.artist ? '<button data-h="artist">アーティストを開く</button>' : '') + '<button data-h="x" style="background:transparent">やめる</button>';
   sh.onclick = async ev => {
+    const st = ev.target.closest('[data-star]');
+    if (st) { sh.remove(); rate(t, +st.dataset.star); return; }
     const h = ev.target.closest('[data-h]')?.dataset.h; if (!h) return; sh.remove();
+    if (h === 'pl') { addToPlaylist([t]); return; }
     if (h === 'from') act(list, 'play', i);
     else if (h === 'one') act([t], 'play');
     else if (h === 'next' || h === 'queue') act([t], h);
@@ -575,7 +735,7 @@ $('#libView').onclick = e => {
   const vi = e.target.closest('[data-video]');
   if (vi) { if (mode === 'remote') { cmd('play_video', vi.dataset.video); toast('PC で MV を流します'); } else toast('MV は PC で流します。右の「鳴らす場所」を PC にしてください'); return; }
   const fo = e.target.closest('[data-folder]'); if (fo) { libOpen({ kind: 'folder', path: fo.dataset.folder, title: fo.dataset.name }); return; }
-  const la = e.target.closest('[data-la]'); if (la) { const [n, how] = la.dataset.la.split(':'); act(lists[+n] || [], how); return; }
+  const la = e.target.closest('[data-la]'); if (la) { const [n, how] = la.dataset.la.split(':'); if (how === 'pl') addToPlaylist(lists[+n] || []); else act(lists[+n] || [], how); return; }
   const mo = e.target.closest('[data-more]'); if (mo) { const [n, i] = mo.dataset.more.split(':').map(Number); sheet(lists[n][i], lists[n], i); return; }
   const al = e.target.closest('[data-album]'); if (al) { libOpen({ kind: 'album', key: al.dataset.album, title: al.querySelector('b')?.textContent || 'アルバム' }); return; }
   const ar = e.target.closest('[data-artist]'); if (ar) { e.preventDefault(); libOpen({ kind: 'artist', name: ar.dataset.artist, title: ar.dataset.artist }); return; }

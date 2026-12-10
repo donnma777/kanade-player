@@ -145,6 +145,7 @@ REMOTE_CMDS = {'play', 'pause', 'toggle', 'next', 'prev', 'stop', 'seek', 'volum
                'play_ids', 'queue_ids',   # play_ids・queue_ids：AI（MCP）・スマホから曲を再生・キューへ
                'play_video',              # スマホのフォルダから MV を PC で流す
                'eq',                      # スマホからイコライザー
+               'queue_remove', 'queue_move', 'queue_clear_after',   # スマホからキューを外す・動かす・次からを消す
                'play_at', 'time_display', # play_at：キューのその場所から再生 / time_display：時間表示を切替
                'rate',                    # rate：再生の速さ（0.5〜2）
                'karaoke'}                 # karaoke：ボーカルを消す（arg が true / false、なければ切り替え）
@@ -1780,7 +1781,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'ok': True, 'ignored': True})
             st = {k: body.get(k) for k in ('id', 'title', 'artist', 'album', 'art', 'playing', 'pos', 'dur',
                                             'volume', 'has_prev', 'has_next', 'casting', 'timeDisplay', 'lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track', 'shuffle', 'repeat', 'rate', 'karaoke',
-                                            'eq_on', 'eq_preset', 'eq_name', 'eq_presets')}
+                                            'eq_on', 'eq_preset', 'eq_name', 'eq_presets', 'lyrics_online')}
             st['at'] = time.time()
             # キュー（スマホ・ほかの PC の画面で出す）。ミニプレイヤーには送らない
             q = body.get('queue')
@@ -3162,6 +3163,9 @@ class RemoteHandler(Handler):
             return self.dlna_get(path)
         if path == '/r/search':
             return self._json({'tracks': remote_search((q.get('q') or [''])[0])})
+        m = re.fullmatch(r'/r/lyrics/(\d+)', path)
+        if m:
+            return self._json(remote_lyrics(m.group(1)))
         if path == '/r/phone':
             return self.phone(q)
         if re.fullmatch(r'/audio/\d+', path) or re.fullmatch(r'/(cover|thumb)/\d+', path):
@@ -3337,6 +3341,32 @@ class RemoteHandler(Handler):
             return self.dlna_post(path)
         if path.startswith('/rest/'):
             return self.subsonic(path, q)
+        if path == '/r/rate':
+            # 評価（★0〜5）。PC の画面にも知らせて読み直してもらう
+            b = self._body()
+            tid = int(b.get('id') or 0)
+            if not lib.get(tid):
+                raise ApiError(404, '曲が見つかりません')
+            lib.set_user([tid], {'rating': max(0, min(5, int(b.get('rating') or 0)))})
+            EVENTS.publish('subsonic', {}, to='main')
+            return self._json({'ok': True})
+        if path == '/r/playlist-add':
+            # プレイリストに足す（name があれば新しく作る）
+            b = self._body()
+            ids = [int(i) for i in (b.get('ids') or []) if str(i).isdigit() and lib.get(int(i))][:5000]
+            if not ids:
+                raise ApiError(400, '曲がありません')
+            name = str(b.get('name') or '').strip()[:200]
+            if name:
+                lib.create_playlist(name, ids)
+                added = len(ids)
+            else:
+                p = next((p for p in lib.playlists() if p['id'] == int(b.get('pid') or 0) and not p['rule']), None)
+                if not p:
+                    raise ApiError(404, 'プレイリストが見つかりません')
+                added = lib.add_playlist_items(p['id'], ids)
+            EVENTS.publish('subsonic', {}, to='main')
+            return self._json({'ok': True, 'added': added})
         if path == '/r/cmd':
             b = self._body()
             cmd = b.get('cmd')
@@ -3357,7 +3387,40 @@ def remote_state_lean():
 
 def _remote_track(t):
     return {'id': t['id'], 'title': t.get('title') or os.path.splitext(t.get('file') or '')[0], 'artist': t.get('artist') or t.get('albumartist') or '',
-            'album': t.get('album') or '', 'duration': t.get('duration') or 0}
+            'album': t.get('album') or '', 'duration': t.get('duration') or 0, 'rating': t.get('rating') or 0}
+
+
+def remote_lyrics(tid):
+    """スマホの画面の歌詞：タグの歌詞・同じ名前の .lrc（時刻つきを先に）。なければ、PC でネットを使う設定ならネットから"""
+    t = lib.get(int(tid))
+    if not t or not os.path.isfile(t['path']):
+        return {'text': ''}
+    cands = []
+    try:
+        cands.append(tags.read_extra(t['path']).get('lyrics') or '')
+    except Exception:
+        pass
+    p = os.path.splitext(t['path'])[0] + '.lrc'
+    if os.path.isfile(p):
+        raw = open(p, 'rb').read()
+        for enc in ('utf-8-sig', 'cp932'):
+            try:
+                cands.append(raw.decode(enc))
+                break
+            except UnicodeDecodeError:
+                continue
+    cands = [c for c in cands if c.strip()]
+    synced = [c for c in cands if re.search(r'\[\d+:\d+', c)]
+    text = (synced or cands or [''])[0]
+    if not text and (REMOTE['state'] or {}).get('lyrics_online') is not False:
+        try:
+            o = LYRICS.lookup(t)
+            if o.get('found'):
+                text = o.get('synced') or o.get('plain') or ''
+        except Exception:
+            pass
+    offset = float(t.get('lyrics_offset') or 0)
+    return {'text': text, 'offset': offset}
 
 
 def remote_view_state():
@@ -3372,6 +3435,8 @@ def remote_view_state():
         items.append({'i': n, **(_remote_track(t) if t else {'id': None, 'title': 'ミュージックビデオ', 'artist': '', 'album': '', 'duration': 0})})
     for k in ('lyric', 'lyric_next', 'has_lyrics'):
         st.pop(k, None)
+    cur = lib.get(int(st['id'])) if str(st.get('id') or '').isdigit() else None
+    st['rating'] = (cur or {}).get('rating') or 0
     # スリープタイマー：あと何秒か（スマホの時計がずれていても合うように、この PC の時計で数える）
     st['sleep_left'] = max(0, round((st.pop('sleep_at', 0) or 0) - time.time())) if st.get('sleep_at') else 0
     return {**st, 'queue': items, 'queue_len': len(ids)}
