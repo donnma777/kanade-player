@@ -541,7 +541,9 @@ const goBack = () => goHistory(-1), goForward = () => goHistory(1);
 function closeSettingsByBack(back) {
   const open = [...document.querySelectorAll('dialog[open]')];
   if (!open.length || open.some(d => d.id !== 'settings')) return open.length > 0;
-  if (back) $('#settings').close();
+  if (!back) return true;
+  if (PB.setBack !== 'close' && S.setHist?.length) showSettingsTab(S.setHist.pop(), true);   // 1 つ前に見ていたタブへ
+  else $('#settings').close();
   return true;
 }
 // マウスの「戻る」(button 3)・「進む」(button 4)。WebView2 自身のページ移動は止める
@@ -4447,6 +4449,7 @@ async function renderPlaybackSettings() {
   $('#lyricsOnline').checked = PB.lyricsOnline !== false;
 }
 $('#mouseSide').onchange = e => { PB.mouseSide = e.target.value; savePB(); };
+$('#setBack').onchange = e => { PB.setBack = e.target.value; savePB(); };
 $('#lyricsOnline').onchange = e => { PB.lyricsOnline = e.target.checked; savePB(); lyrCache.clear(); S.lyr = null; };
 $('#tagQuickEditLock').onchange = e => {
   PB.tagQuickEditLock = e.target.checked;
@@ -6684,11 +6687,16 @@ async function openSettings(tab) {
   $('#patternInput').value = (r.exclude_patterns || []).join('\n');
   $$('.folder-box').forEach(renderFolderBox);
   // フォルダがまだなければライブラリから
+  if (!$('#settings').open) S.setHist = [];   // 設定の中で見たタブ（「戻る」で戻る）。開くたびに空から
   showSettingsTab(typeof tab === 'string' ? tab : !SET.folders.length ? 'lib' : (S.setTab || 'org'));
   $('#settings').showModal();
 }
 
-function showSettingsTab(tab) {
+function showSettingsTab(tab, fromBack = false) {
+  if (!fromBack && $('#settings').open && S.setTab && tab !== S.setTab) {
+    (S.setHist ||= []).push(S.setTab);
+    if (S.setHist.length > 50) S.setHist.shift();
+  }
   S.setTab = tab;
   $$('#setTabs button').forEach(b => b.classList.toggle('on', b.dataset.st === tab));
   $$('#settings section').forEach(s => { s.hidden = s.dataset.sec !== tab; });
@@ -6700,7 +6708,7 @@ function showSettingsTab(tab) {
   if (tab === 'lib') renderDiscogs();
   if (tab === 'lib') renderAcoustid();
   if (tab === 'play') renderPlaybackSettings();
-  if (tab === 'ops' || tab === 'view') { $('#mouseSide').value = PB.mouseSide || 'nav'; $('#tagQuickEditLock').checked = !!PB.tagQuickEditLock; }
+  if (tab === 'ops' || tab === 'view') { $('#mouseSide').value = PB.mouseSide || 'nav'; $('#setBack').value = PB.setBack || 'tab'; $('#tagQuickEditLock').checked = !!PB.tagQuickEditLock; }
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
   if (tab === 'ops' || tab === 'view') { renderAutoStart(); renderNavOpts(); renderPort(); }
   if (tab === 'ops' || tab === 'view') { $('#showAlbumArtist').checked = localStorage.getItem('mp.showAlbumArtist') !== '0'; $('#showTrackArtist').checked = localStorage.getItem('mp.showTrackArtist') !== '0'; $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
