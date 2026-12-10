@@ -49,6 +49,12 @@ input[type=range] { accent-color: var(--accent); padding: 0; border: 0; backgrou
 .listen-rank { display: flex; align-items: baseline; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .listen-rank > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .listen-rank small { display: block; font-size: 11px; }
+.listen-rank.go { cursor: pointer; border-radius: 6px; }
+.listen-rank.go:hover { background: var(--bg3); }
+.listen-rank.go:hover > span { color: var(--accent, #8fa6ff); }
+.listen-day-song { cursor: pointer; color: var(--text); text-decoration: underline dotted; }
+.listen-day-song:hover { color: var(--accent, #8fa6ff); }
+.listen-columns h3 .mini { margin-left: 6px; font-size: 11px; vertical-align: middle; }
 .listen-calendar { display: grid; grid-template-columns: repeat(7, minmax(32px, 1fr)); gap: 5px; max-width: 560px; }
 .listen-calendar > b { color: var(--muted); text-align: center; padding: 5px; }
 .listen-calendar > i { min-height: 38px; }

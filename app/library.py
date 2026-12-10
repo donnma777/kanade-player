@@ -304,12 +304,13 @@ class Library:
 
     def listening_summary(self, start, end):
         with self.lock:
-            rows = self.conn.execute('''SELECT e.played_at, e.seconds, t.title, t.artist, t.albumartist, t.album, t.genre
+            rows = self.conn.execute('''SELECT e.played_at, e.seconds, t.id, t.title, t.artist, t.albumartist, t.album, t.genre
                 FROM listening_events e LEFT JOIN tracks t ON t.id=e.track_id
-                WHERE e.played_at>=? AND e.played_at<?''', (start, end)).fetchall()
+                WHERE e.played_at>=? AND e.played_at<? ORDER BY e.played_at''', (start, end)).fetchall()
         import datetime
         hours = [0] * 24
         artists, albums, songs, genres, days, months = {}, {}, {}, {}, {}, {}
+        ids = {}   # 項目 → その項目の曲の id（画面で曲を流す・アルバムやアーティストを開くのに使う。いちばん最近のもの）
         seconds = 0
         for r in rows:
             at = datetime.datetime.fromtimestamp(r['played_at'])
@@ -332,12 +333,15 @@ class Library:
             genre = r['genre'] or 'ジャンルなし'
             genres[genre] = genres.get(genre, 0) + 1
             days[day]['songs'][song] = days[day]['songs'].get(song, 0) + 1
-        top = lambda d: [{'name': (k if isinstance(k, str) else k[0]), 'detail': ('' if isinstance(k, str) else k[1]), 'plays': v}
-                         for k, v in sorted(d.items(), key=lambda x: (-x[1], str(x[0])))[:10]]
+            if r['id'] is not None:
+                for k in (('a', artist), ('al', album), ('s', song), ('g', genre)): ids[k] = r['id']
+        top = lambda d, kind: [{'name': (k if isinstance(k, str) else k[0]), 'detail': ('' if isinstance(k, str) else k[1]), 'plays': v,
+                                'id': ids.get((kind, k))}
+                               for k, v in sorted(d.items(), key=lambda x: (-x[1], str(x[0])))[:10]]
         day_rows = [{'date': d, 'plays': v['plays'], 'seconds': round(v['seconds']),
-                     'songs': top(v['songs'])[:5]} for d, v in sorted(days.items())]
+                     'songs': top(v['songs'], 's')[:5]} for d, v in sorted(days.items())]
         return {'plays': len(rows), 'seconds': round(seconds), 'hours': hours,
-                'artists': top(artists), 'albums': top(albums), 'songs': top(songs), 'genres': top(genres),
+                'artists': top(artists, 'a'), 'albums': top(albums, 'al'), 'songs': top(songs, 's'), 'genres': top(genres, 'g'),
                 'days': day_rows, 'months': [{'month': m, **v} for m, v in sorted(months.items())]}
 
     # ---------- 読み込み ----------

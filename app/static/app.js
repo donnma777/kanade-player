@@ -658,14 +658,16 @@ async function showListeningSummary(c) {
   $('#viewTitle').textContent = '聴いた記録';
   const now = new Date();
   const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const keep = S.listenSel || {};
   c.innerHTML = `<div class="listen-report">
-    <div class="row"><select id="listenPeriod"><option value="month">今月</option><option value="year">今年</option></select>
-      <input id="listenMonth" type="month" value="${ym}"><button id="listenLoad" class="primary">表示</button>
+    <div class="row"><select id="listenPeriod"><option value="month">今月</option><option value="year"${keep.period === 'year' ? ' selected' : ''}>今年</option></select>
+      <input id="listenMonth" type="month" value="${keep.month || ym}"><button id="listenLoad" class="primary">表示</button>
       <button id="listenImage" disabled>まとめ画像を保存</button></div>
     <div id="listenStats" class="muted">読み込み中…</div>
   </div>`;
   const load = async () => {
     const period = $('#listenPeriod').value;
+    S.listenSel = { period, month: $('#listenMonth').value || ym };
     const [year, month] = ($('#listenMonth').value || ym).split('-').map(Number);
     const start = period === 'year' ? new Date(year, 0, 1) : new Date(year, month - 1, 1);
     const end = period === 'year' ? new Date(year + 1, 0, 1) : new Date(year, month, 1);
@@ -675,7 +677,9 @@ async function showListeningSummary(c) {
     const prev = await api(`/api/listening-summary?from=${prevStart.getTime() / 1000}&to=${prevEnd.getTime() / 1000}`);
     const label = period === 'year' ? `${year}年` : `${year}年${month}月`;
     const totalHours = Math.floor(r.seconds / 3600), mins = Math.floor(r.seconds % 3600 / 60);
-    const rank = (title, rows) => `<section><h3>${title}</h3>${rows.length ? rows.map((x, i) => `<div class="listen-rank"><b>${i + 1}.</b><span>${esc(x.name)}${x.detail ? `<small>${esc(x.detail)}</small>` : ''}</span><b>${x.plays}回</b></div>`).join('') : '<p class="muted">記録がありません</p>'}</section>`;
+    // 押すと：曲は流す、アーティスト・アルバム・ジャンルは開く（ライブラリにもうない曲は押せない）
+    const has = x => x.id != null && S.byId.has(x.id);
+    const rank = (title, rows, kind, extra = '') => `<section><h3>${title}${extra}</h3>${rows.length ? rows.map((x, i) => `<div class="listen-rank${has(x) && !(kind === 'genre' && x.name === 'ジャンルなし') ? ' go' : ''}" data-lk="${kind}" data-li="${i}" ${has(x) ? `title="${kind === 'song' ? '押すと再生（右クリックでメニュー）' : '押すと開く'}"` : ''}><b>${i + 1}.</b><span>${esc(x.name)}${x.detail ? `<small>${esc(x.detail)}</small>` : ''}</span><b>${x.plays}回</b></div>`).join('') : '<p class="muted">記録がありません</p>'}</section>`;
     const diffTime = (a, b) => `${a >= b ? '+' : '−'}${fmt(Math.abs(a - b))}`;
     const diffCount = (a, b) => `${a >= b ? '+' : '−'}${Math.abs(a - b).toLocaleString()}`;
     const genreMap = new Map(prev.genres.map(g => [g.name, g.plays]));
@@ -683,7 +687,7 @@ async function showListeningSummary(c) {
     const genreCompare = [...allGenres.keys()].sort((a, b) => (r.genres.find(g => g.name === b)?.plays || 0) - (r.genres.find(g => g.name === a)?.plays || 0)).slice(0, 10);
     const genreRows = genreCompare.map((name, i) => {
       const current = r.genres.find(g => g.name === name)?.plays || 0, before = genreMap.get(name) || 0;
-      return `<div class="listen-rank"><b>${i + 1}.</b><span>${esc(name)}<small>前${period === 'year' ? '年' : '月'} ${before}回</small></span><b>${current}回 ${current >= before ? '↑' : '↓'}${Math.abs(current - before)}</b></div>`;
+      return `<div class="listen-rank${name !== 'ジャンルなし' ? ' go' : ''}" data-lk="genreName" data-ln="${esc(name)}" title="押すと開く"><b>${i + 1}.</b><span>${esc(name)}<small>前${period === 'year' ? '年' : '月'} ${before}回</small></span><b>${current}回 ${current >= before ? '↑' : '↓'}${Math.abs(current - before)}</b></div>`;
     }).join('');
     let calendar = '';
     if (period === 'month') {
@@ -697,19 +701,42 @@ async function showListeningSummary(c) {
     $('#listenStats').innerHTML = `<div class="listen-cards"><div><small>再生回数</small><strong>${r.plays.toLocaleString()}回</strong></div><div><small>聴いた時間</small><strong>${totalHours}時間 ${mins}分</strong></div><div><small>よく聴いた時間帯</small><strong>${r.hours.some(Boolean) ? `${r.hours.indexOf(Math.max(...r.hours))}時台` : '—'}</strong></div></div>
       <p class="muted">前${period === 'year' ? '年' : '月'}比：再生 ${diffCount(r.plays, prev.plays)}回・聴取時間 ${diffTime(r.seconds, prev.seconds)}</p>
       ${calendar}<section><h3>時間帯</h3><div class="listen-hours">${r.hours.map((n, i) => `<div title="${i}時: ${n}回" style="height:${Math.max(3, n / Math.max(1, ...r.hours) * 100)}%"><small>${i % 3 === 0 ? i : ''}</small></div>`).join('')}</div></section>
-      <div class="listen-columns">${rank('よく聴いた曲', r.songs)}${rank('よく聴いたアーティスト', r.artists)}${rank('よく聴いたアルバム', r.albums)}<section><h3>ジャンルの変化</h3>${genreRows || '<p class="muted">記録がありません</p>'}</section></div>
+      <div class="listen-columns">${rank('よく聴いた曲', r.songs, 'song', r.songs.some(has) ? ' <button class="ghost mini" data-lplay title="よく聴いた曲を上から順に再生">▶ 再生</button>' : '')}${rank('よく聴いたアーティスト', r.artists, 'artist')}${rank('よく聴いたアルバム', r.albums, 'album')}<section><h3>ジャンルの変化</h3>${genreRows || '<p class="muted">記録がありません</p>'}</section></div>
       <p class="muted">${label}の記録です。記録機能を追加する前の再生は回数と最終再生日のみのため、聴取時間・時間帯には含まれません。</p>`;
+    let daySongs = [];
+    const lists = { song: r.songs, artist: r.artists, album: r.albums, day: daySongs };
+    const rowOf = el => el.dataset.lk === 'genreName' ? null : lists[el.dataset.lk]?.[+el.dataset.li];
+    const openRow = el => {
+      const k = el.dataset.lk;
+      if (k === 'genreName') { if (el.dataset.ln !== 'ジャンルなし') navigate('group', { type: 'genre', value: el.dataset.ln }); return; }
+      const x = rowOf(el), t = x && S.byId.get(x.id);
+      if (!t) { toast('この曲はライブラリにありません', true); return; }
+      if (k === 'song' || k === 'day') playQueue([t.id], 0);
+      else if (k === 'album') navigate('album', albumKey(t));
+      else if (k === 'artist') navigate('group', { type: 'artist', value: GROUPERS.artist(t) });
+    };
     $('#listenStats').onclick = e => {
+      if (e.target.closest('[data-lplay]')) { playQueue(r.songs.filter(has).map(x => x.id), 0); return; }
+      const row = e.target.closest('.listen-rank.go, .listen-day-song');
+      if (row) { openRow(row); return; }
       const b = e.target.closest('[data-day]'); if (!b) return;
       const day = r.days.find(x => +x.date.slice(-2) === +b.dataset.day);
-      $('#listenDayDetail').innerHTML = day ? `${day.date} · ${day.plays}回 · ${fmt(day.seconds)}<br>${day.songs.map(s => `${esc(s.name)} (${s.plays}回)`).join('、')}` : '';
+      daySongs.length = 0; if (day) daySongs.push(...day.songs);
+      $('#listenDayDetail').innerHTML = day ? `${day.date} · ${day.plays}回 · ${fmt(day.seconds)}<br>${day.songs.map((s, i) => has(s) ? `<a class="listen-day-song" data-lk="day" data-li="${i}" title="押すと再生">${esc(s.name)}</a> (${s.plays}回)` : `${esc(s.name)} (${s.plays}回)`).join('、')}` : '';
+    };
+    $('#listenStats').oncontextmenu = e => {
+      const row = e.target.closest('.listen-rank.go[data-lk="song"], .listen-day-song');
+      const x = row && rowOf(row);
+      if (!x || !S.byId.has(x.id)) return;
+      e.preventDefault();
+      showMenu(e.clientX, e.clientY, trackMenu([x.id], { editTags: async () => { S.sel = new Set([x.id]); await openPanel('tags'); } }));
     };
     $('#listenImage').disabled = !r.plays;
     $('#listenImage').onclick = () => saveListeningImage(label, r);
   };
   $('#listenLoad').onclick = () => load().catch(e => toast(e.message, true));
   $('#listenPeriod').onchange = () => { $('#listenMonth').hidden = $('#listenPeriod').value === 'year'; };
-  $('#listenMonth').hidden = false;
+  $('#listenMonth').hidden = $('#listenPeriod').value === 'year';
   await load().catch(e => { $('#listenStats').textContent = e.message; });
 }
 
