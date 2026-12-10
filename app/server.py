@@ -3180,7 +3180,9 @@ class RemoteHandler(Handler):
 
     def _dlna_on(self):
         import dlna
+        import videos
         dlna.AUDIO_TYPES = AUDIO_TYPES
+        dlna.VIDEOS_FN = lambda: videos.find(lib)
         c = LAN_REMOTE.conf()
         if not c.get('dlna'):
             raise ApiError(404, 'not found')
@@ -3208,6 +3210,20 @@ class RemoteHandler(Handler):
         if path == '/dlna/icon.png':
             with open(os.path.join(STATIC, 'icon.png'), 'rb') as f:
                 return self._send(200, f.read(), 'image/png')
+        m = re.fullmatch(r'/dlna/(video|vart)/([0-9a-f]{16})\.(\w+)', path)
+        if m:
+            # ミュージックビデオ（動画そのもの・タグのジャケット）
+            import videos
+            v = next((x for x in videos.find(lib) if x['id'] == m.group(2)), None)
+            if not v:
+                raise ApiError(404, 'not found')
+            if m.group(1) == 'video':
+                self._dlna_media = dlna.FLAGS
+                return self.audio({'path': v['path'], 'format': v['format']})
+            c = tags.read_cover(v['path']) if v.get('taggable') else None
+            if not c:
+                raise ApiError(404, 'not found')
+            return self._send(200, c[0], c[1] or 'image/jpeg')
         m = re.fullmatch(r'/dlna/(audio|art)/(\d+)\.(\w+)', path)
         if m:
             t = self._track(m.group(2))

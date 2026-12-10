@@ -4,7 +4,7 @@
 SSDP（239.255.255.250:1900）で「ここにメディアサーバーがあります」と知らせ、探しに来た機器に返事をする。
 DLNA には合言葉のしくみがないので、オンのあいだは同じ家のネットの機器ならどれでも曲を聴ける（見るだけ。変えることはできない）。
 
-フォルダの形：アルバム／アーティスト → アルバム／ジャンル → アルバム／プレイリスト／最近追加したアルバム／全曲
+フォルダの形：アルバム／アーティスト → アルバム／ジャンル → アルバム／プレイリスト／最近追加したアルバム／全曲／ミュージックビデオ（あるときだけ）
 """
 import email.utils
 import hashlib
@@ -17,9 +17,11 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 
 import remote_lib
+from videos import VIDEO_TYPES
 import subsonic
 
 AUDIO_TYPES = {}     # server から入れる
+VIDEOS_FN = None     # server から入れる：ミュージックビデオの一覧（videos.find の形）
 SSDP_ADDR = ('239.255.255.250', 1900)
 DEV_TYPE = 'urn:schemas-upnp-org:device:MediaServer:1'
 CDS = 'urn:schemas-upnp-org:service:ContentDirectory:1'
@@ -154,6 +156,27 @@ def _item(t, parent, base):
             f'<res protocolInfo={quoteattr(protocol(fmt))}{res_attr}>{base}/dlna/audio/{t["id"]}.{fmt or "bin"}</res></item>')
 
 
+def _videos():
+    try:
+        vs = VIDEOS_FN() if VIDEOS_FN else []
+    except Exception:
+        vs = []
+    vt = lambda v: (v.get('tags') or {})
+    return sorted(vs, key=lambda v: (remote_lib.norm(vt(v).get('artist') or ''), remote_lib.norm(vt(v).get('title') or v['name'])))
+
+
+def _vitem(v, parent, base):
+    tg = v.get('tags') or {}
+    mime = VIDEO_TYPES.get(v['format'], 'application/octet-stream')
+    art = f'<upnp:albumArtURI dlna:profileID="JPEG_TN">{base}/dlna/vart/{v["id"]}.jpg</upnp:albumArtURI>' if tg.get('has_cover') else ''
+    return (f'<item id="v:{v["id"]}" parentID={quoteattr(parent)} restricted="1">'
+            f'{_t("dc:title", tg.get("title") or v["name"])}{_t("dc:creator", tg.get("artist"))}{_t("upnp:artist", tg.get("artist"))}'
+            f'{_t("upnp:album", tg.get("album"))}{_t("upnp:genre", tg.get("genre"))}{art}'
+            f'<upnp:class>object.item.videoItem.musicVideoClip</upnp:class>'
+            f'<res protocolInfo={quoteattr(f"http-get:*:{mime}:{FLAGS}")} size="{int(v.get("size") or 0)}">'
+            f'{base}/dlna/video/{v["id"]}.{v["format"]}</res></item>')
+
+
 def _album_c(al, parent, base):
     art = _art(base, al['art'])
     return _container('al:' + al['id'], parent, al['name'], len(al['tracks']), 'object.container.album.musicAlbum',
@@ -188,7 +211,12 @@ def children(lib, oid, base):
     if oid == '0':
         counts = {'albums': len(ix['albums']), 'artists': len(ix['artists']), 'genres': len(_genres(ix)),
                   'playlists': len([p for p in lib.playlists() if not p['rule']]), 'recent': min(100, len(ix['albums'])), 'all': len(ix['songs'])}
-        return '-1', [(lambda k=k, n=n: _container(k, '0', n, counts[k])) for k, n in ROOT]
+        vs = _videos()
+        root = ROOT + ([('videos', 'ミュージックビデオ')] if vs else [])
+        counts['videos'] = len(vs)
+        return '-1', [(lambda k=k, n=n: _container(k, '0', n, counts[k])) for k, n in root]
+    if oid == 'videos':
+        return '0', [(lambda v=v: _vitem(v, 'videos', base)) for v in _videos()]
     if oid == 'albums':
         return '0', [(lambda a=a: _album_c(a, 'albums', base)) for a in _alsort(ix['albums'].values())]
     if oid == 'recent':
@@ -240,6 +268,9 @@ def metadata(lib, oid, base):
         if not t:
             return None
         return _item(t, 'al:' + subsonic._hid('al-', remote_lib.album_key(t) if t.get('album') else f'\x1e{os.path.dirname(t["path"]).lower()}'), base)
+    if oid.startswith('v:'):
+        v = next((v for v in _videos() if v['id'] == oid[2:]), None)
+        return _vitem(v, 'videos', base) if v else None
     if oid.startswith('al:') and oid[3:] in ix['albums']:
         al = ix['albums'][oid[3:]]
         return _album_c(al, 'ar:' + al['artistId'], base)
@@ -247,7 +278,7 @@ def metadata(lib, oid, base):
     if c is None:
         return None
     parent, kids = c
-    title = dict(ROOT).get(oid) or ('Kanade' if oid == '0' else '')
+    title = dict(ROOT + [('videos', 'ミュージックビデオ')]).get(oid) or ('Kanade' if oid == '0' else '')
     if oid.startswith('ar:'):
         title = ix['artists'][oid[3:]]['name']
     elif oid.startswith('g:'):
