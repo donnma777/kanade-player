@@ -500,12 +500,13 @@ async function pollStatus() {
 // ---------- 画面の切り替え ----------
 
 // push=true：今の画面を「戻る」の履歴に積む（ブラウザのように。進む履歴は消える）。同じ画面へは積まない
-async function navigate(view, arg = null, push = true, scroll = 0, settingsTab = '') {
+async function navigate(view, arg = null, push = true, scroll = 0, setStack = null) {
   if (!(await confirmDiscard())) return;
-  if (push && view === S.view && arg === S.arg && !settingsTab) push = false;
+  const fromSet = Array.isArray(setStack) && setStack.length > 0;
+  if (push && view === S.view && arg === S.arg && !fromSet) push = false;
   if (push) {
-    // settingsTab：設定から開いた画面。「戻る」で設定（そのタブ）に戻れるように覚える
-    S.history.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop, ...(settingsTab ? { settings: settingsTab } : {}) });
+    // setStack：設定から開いた画面で、その前に見ていた設定のタブ（「戻る」で最後のタブに戻る）
+    S.history.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop, ...(fromSet ? { settings: setStack.slice() } : {}) });
     if (S.history.length > 100) S.history.shift();
     S.fwd = [];
   }
@@ -533,7 +534,12 @@ function goHistory(dir) {
   while ((h = from.pop()) && !historyOk(h));
   if (!h) return;
   to.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop });
-  navigate(h.view, h.arg, false, h.scroll).then(() => { if (h.settings && dir < 0) openSettings(h.settings); });
+  navigate(h.view, h.arg, false, h.scroll).then(async () => {
+    if (!h.settings?.length || dir > 0) return;
+    const st = h.settings.slice(), tab = st.pop();
+    await openSettings(tab);
+    S.setHist = st;   // その前のタブへも、続けて戻れるように
+  });
 }
 const goBack = () => goHistory(-1), goForward = () => goHistory(1);
 // 設定を開いているときの「戻る」（マウスの横のボタン・Alt+←）：設定を閉じて、元の画面へ。
@@ -3639,6 +3645,7 @@ function togglePlay() {
 
 function setPlayingUI(playing) {
   $('#btnPlay').textContent = playing ? '❚❚' : '▶';
+  if ($('#setNowPlay')) $('#setNowPlay').textContent = playing ? '❚❚' : '▶';
   const b = $('#bigPlay');
   if (b) b.textContent = playing ? '❚❚' : '▶';
   if (typeof pushRemote === 'function') pushRemote();
@@ -3671,6 +3678,13 @@ function updateNow() {
   const cu = trackArt(t);
   img.hidden = !cu; $('#nowCoverEmpty').hidden = !!cu;
   if (cu) img.src = cu;
+  // 設定の左下にも（設定は画面いっぱいで、下の再生バーが見えないので）
+  $('#setNow').hidden = !t;
+  if (t) {
+    $('#setNowTitle').textContent = tTitle(t);
+    $('#setNowSub').textContent = tArtist(t) || '';
+    $('#setNowCover').src = cu || '/static/icon.png';
+  }
   document.title = t ? `${tTitle(t)} - Kanade` : 'Kanade';
   if ('mediaSession' in navigator && t) {
     navigator.mediaSession.metadata = new MediaMetadata({
@@ -6844,6 +6858,8 @@ function renderFolderBox(box) {
   $('input', box).onkeydown = e => { if (e.key === 'Enter') add(e.target.value); };
 }
 $('#btnSettings').onclick = openSettings;
+$('#setNowPlay').onclick = () => $('#btnPlay').click();
+$('#setNowNext').onclick = () => $('#btnNext').click();
 // ---------- アーティストの名義 ----------
 async function saveAliases(groups) {
   try {
@@ -7330,14 +7346,15 @@ async function renderOrgCards() {
     if (!b) return;
     $('#settings').close();
     ORG.tab = b.dataset.org;
-    navigate('organize', b.dataset.org, true, 0, 'org');
+    // 「整理」の画面は設定の「整理」と同じ見た目なので、戻るときは「整理」より前に見ていたタブへ（なければ設定を開く前の画面へ）
+    navigate('organize', b.dataset.org, true, 0, (S.setHist || []).filter(t => t !== 'org'));
   };
 }
 // 「並べ方を変える…」のボタン（設定のライブラリ・取り込みの画面）：「整理」→「ファイル名の整理」を開く
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-go-rename]');
   if (!b) return;
-  const fromSet = $('#settings').open ? S.setTab : '';
+  const fromSet = $('#settings').open ? [...(S.setHist || []), S.setTab].filter(t => t !== 'org') : null;
   for (const id of ['#settings', '#importDlg']) if ($(id)?.open) $(id).close();
   ORG.tab = 'rename';
   ORG.rnKind = b.dataset.goRename === 'mv' ? 'mv' : 'track';
