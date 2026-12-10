@@ -143,6 +143,7 @@ def phone_set(title='', artist='', app=''):
     EVENTS.publish('phone', phone_now(), to='obs')
 REMOTE_CMDS = {'play', 'pause', 'toggle', 'next', 'prev', 'stop', 'seek', 'volume', 'open_main', 'lyrics', 'sleep', 'shuffle', 'repeat', 'mute',
                'play_ids', 'queue_ids',   # play_ids・queue_ids：AI（MCP）・スマホから曲を再生・キューへ
+               'play_video',              # スマホのフォルダから MV を PC で流す
                'play_at', 'time_display', # play_at：キューのその場所から再生 / time_display：時間表示を切替
                'rate',                    # rate：再生の速さ（0.5〜2）
                'karaoke'}                 # karaoke：ボーカルを消す（arg が true / false、なければ切り替え）
@@ -3108,6 +3109,7 @@ class RemoteHandler(Handler):
             # ライブラリを見る・探す（アルバム・アーティスト・プレイリスト・よく聴く・最近追加・検索）
             import remote_lib
             remote_lib.GROUPS_FN = alias_groups
+            remote_lib.VIDEOS_FN = lambda: __import__('videos').find(lib)
             arg = lambda k, d='': (q.get(k) or [d])[0]
             what = path[len('/r/lib/'):]
             if what == 'search':

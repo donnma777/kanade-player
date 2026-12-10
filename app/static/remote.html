@@ -343,7 +343,11 @@ function trackRows(ts, listNo, base = 0) {
     <button class="more" data-more="${listNo}:${i}">⋯</button></div>`; }).join('');
 }
 // ジャンル・年・フォルダの行
-const groupRows = (gs, attr, unit = '曲') => gs.map(g => `<div class="row" ${attr}="${esc(g.path ?? g.name)}" data-name="${esc(g.name)}"><div class="thumb" style="${g.art ? thumb(g.art) : ''}">${g.art ? '' : '📁'}</div><div class="m"><b>${esc(g.name)}</b><small>${g.count}${unit}</small></div></div>`).join('');
+// フォルダは MV の数と、いちばん上ならどこにあるか（C ドライブ・場所）も
+const groupRows = (gs, attr, unit = '曲') => gs.map(g => `<div class="row" ${attr}="${esc(g.path ?? g.name)}" data-name="${esc(g.name)}"><div class="thumb" style="${g.art ? thumb(g.art) : ''}">${g.art ? '' : '📁'}</div><div class="m"><b>${esc(g.name)}</b>`
+  + (g.where ? `<small>${esc([g.drive, g.where].filter(Boolean).join('　'))}</small>` : '')
+  + `<small>${[g.count || !g.videos ? `${g.count}${unit}` : '', g.videos ? `MV ${g.videos}本` : ''].filter(Boolean).join(' · ')}</small></div></div>`).join('');
+const videoRows = vs => vs.map(v => `<div class="row" data-video="${esc(v.id)}"><div class="thumb" style="display:grid;place-items:center">🎬</div><div class="m"><b>${esc(v.name)}</b><small>MV · 押すと PC で流します</small></div></div>`).join('');
 const groupPage = (back, a, icon) => back + `<div class="head"><div class="ph" style="${thumb(a.tracks[0]?.id)}">${a.tracks[0] ? '' : icon}</div><div><div class="ttl">${esc(a.name)}</div><small>${a.count}曲${a.albums.length ? ` · アルバム ${a.albums.length}枚` : ''}</small></div></div>`
   + listActs(0) + (a.albums.length ? '<div class="sec">アルバム</div>' + albumCards(a.albums) : '') + '<div class="sec">曲</div>' + trackRows(a.tracks, 0);
 const VIEWS = { songs: '曲', albums: 'アルバム', artists: 'アーティスト', genres: 'ジャンル', years: '年', folders: 'フォルダ', top: 'よく聴く', recent: '最近追加' };
@@ -387,7 +391,9 @@ async function libRender() {
       } else if (top.kind === 'folder') {
         const f = await get('/r/lib/folder?path=' + encodeURIComponent(top.path));
         lists[0] = f.tracks;
-        box.innerHTML = back + groupRows(f.folders, 'data-folder') + (f.tracks.length ? listActs(0) + trackRows(f.tracks, 0) : '');
+        box.innerHTML = back + groupRows(f.folders, 'data-folder') + (f.tracks.length ? listActs(0) + trackRows(f.tracks, 0) : '')
+          + (f.videos.length ? '<div class="sec">ミュージックビデオ</div>' + videoRows(f.videos) : '')
+          || back + '<div class="msg">何もありません</div>';
       }
       return;
     }
@@ -506,6 +512,8 @@ $('#libView').onclick = e => {
   }
   const ge = e.target.closest('[data-genre]'); if (ge) { libOpen({ kind: 'genre', name: ge.dataset.genre, title: ge.dataset.genre }); return; }
   const ye = e.target.closest('[data-year]'); if (ye) { libOpen({ kind: 'year', name: ye.dataset.year, title: ye.dataset.year + '年' }); return; }
+  const vi = e.target.closest('[data-video]');
+  if (vi) { if (mode === 'remote') { cmd('play_video', vi.dataset.video); toast('PC で MV を流します'); } else toast('MV は PC で流します。右の「鳴らす場所」を PC にしてください'); return; }
   const fo = e.target.closest('[data-folder]'); if (fo) { libOpen({ kind: 'folder', path: fo.dataset.folder, title: fo.dataset.name }); return; }
   const la = e.target.closest('[data-la]'); if (la) { const [n, how] = la.dataset.la.split(':'); act(lists[+n] || [], how); return; }
   const mo = e.target.closest('[data-more]'); if (mo) { const [n, i] = mo.dataset.more.split(':').map(Number); sheet(lists[n][i], lists[n], i); return; }

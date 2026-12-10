@@ -1832,6 +1832,8 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
   // 作曲者・作詞者は設定で出さないこともできる（出さないものを選んでいたらアルバムアーティストに戻す）
   // アルバムアーティスト・曲のアーティストも出さないことができる（出さないものを選んでいたら、出ているうちの最初に戻す）
   const ABV = artistTabVis(), showAA = ABV.album, showT = ABV.track, showC = ABV.composer, showL = ABV.lyricist, showA = ABV.alias;
+  // フォルダ：「フォルダをたどる」（エクスプローラーのように）を選んでいたら、そちらで出す
+  if (type === 'folder' && !onPick && localStorage.getItem('mp.folderView') === 'tree') return showFolderTree(c);
   if (artistTab) { const av = { album: showAA && 'artist', track: showT && 'tartist', alias: showA && 'alias', composer: showC && 'composer', lyricist: showL && 'lyricist' }; type = av[localStorage.getItem('mp.artistBy')] || Object.values(av).find(Boolean) || 'artist'; }
   $('#viewTitle').textContent = 'ミュージック';
   const m = new Map();
@@ -1870,14 +1872,16 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
   }
   c.oncontextmenu =e => { if (!e.target.closest('.gitem')) { e.preventDefault(); albSortMenu(e.clientX, e.clientY); } };
   const toggle = artistTab ? `<div class="g-toggle"><div class="seg">${showAA ? `<button data-ab="album" class="${type === 'artist' ? 'on' : ''}" title="アルバムのアーティストで分ける（コンピレーションは「Various Artists」などにまとまる）">アルバムアーティスト</button>` : ''}${showT ? `<button data-ab="track" class="${type === 'tartist' ? 'on' : ''}" title="曲ごとのアーティストで分ける（コンピレーション・ゲストの曲もそのアーティストに入る）">曲のアーティスト</button>` : ''}${showA ? `<button data-ab="alias" class="${type === 'alias' ? 'on' : ''}" title="登録したアーティスト名義でまとめる（整理の「アーティスト名義」で登録）">名義ごと</button>` : ''}${showC ? `<button data-ab="composer" class="${type === 'composer' ? 'on' : ''}" title="作曲者のタグで分ける">作曲者</button>` : ''}${showL ? `<button data-ab="lyricist" class="${type === 'lyricist' ? 'on' : ''}" title="作詞者のタグで分ける">作詞者</button>` : ''}</div><span class="muted">${list.length}人</span></div>` : '';
+  const toggleF = type === 'folder' && !onPick ? folderViewToggle(`${list.length}フォルダ`) : '';
   const bindToggle = () => {
     const tg = $('.g-toggle', c);
     if (tg) tg.onclick = e => {
+      if (bindFolderView(e)) return;
       const b = e.target.closest('[data-ab]'); if (!b) return; localStorage.setItem('mp.artistBy', b.dataset.ab); render();
     };
   };
   if (!list.length) {
-    c.innerHTML = toggle + '<div class="empty-msg">見つかりませんでした。</div>';
+    c.innerHTML = (toggle || toggleF) + '<div class="empty-msg">見つかりませんでした。</div>';
     bindToggle();
     return;
   }
@@ -1898,7 +1902,7 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
   const ghc = (k, l, num) => { const can = sortable && GSORT_LABEL[S.view][k], on = can && st.by === k;
     return `<span data-gsort="${k}" class="${can ? 'can' : ''}${on ? ' on' : ''}${num ? ' num' : ''}">${l}${on ? (st.rev ? ' ▼' : ' ▲') : ''}</span>`; };
   const ghead = asList ? `<div class="glist-head">${ghc('art', '')}${ghc(nameKey, GROUP_NAMES[type] || '名前')}${GRP_OPT.filter(o => gc.includes(o[0])).map(([k, l, , num]) => ghc(k, l, num)).join('')}<button class="ghost cols-btn" data-cols title="出す列を選ぶ（見出しの右クリックでも）">⋯</button></div>` : '';
-  c.innerHTML = toggle + `<div class="glist${seps ? ' has-sep' : ''}${asList ? ' as-list' : ''}"${asList ? ` style="--gcols:${colTemplate(['40px', 'minmax(180px, 3fr)'], GRP_OPT, gc)}"` : ''}>${ghead}${list.map((g, i) => {
+  c.innerHTML = (toggle || toggleF) + `<div class="glist${seps ? ' has-sep' : ''}${asList ? ' as-list' : ''}"${asList ? ` style="--gcols:${colTemplate(['40px', 'minmax(180px, 3fr)'], GRP_OPT, gc)}"` : ''}>${ghead}${list.map((g, i) => {
     const name = g.name;
     const sub = type === 'folder' ? (seps ? '' : dirname(g.value)) : `アルバム ${g.albums.size}枚 · ${g.tracks.length}曲`;
     return `${sepHtml(g)}<button class="gitem" data-i="${i}" title="${esc(type === 'folder' ? g.value : name)}">
@@ -1932,6 +1936,95 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
     const ids = list[+b.dataset.i].tracks.slice().sort(byAlbumOrder).map(t => t.id);
     showMenu(e.clientX, e.clientY, trackMenu(ids, { noTags: true }));
   };
+}
+
+// ---------- フォルダをたどる（エクスプローラーのように、読み込むフォルダから下へ） ----------
+// フォルダのタブの上の切り替え：「一覧」（曲の入ったフォルダを全部並べる）と「フォルダをたどる」
+function folderViewToggle(count) {
+  const tree = localStorage.getItem('mp.folderView') === 'tree';
+  return `<div class="g-toggle"><div class="seg"><button data-fv="list" class="${tree ? '' : 'on'}" title="曲の入ったフォルダを全部並べる">一覧</button><button data-fv="tree" class="${tree ? 'on' : ''}" title="エクスプローラーのように、読み込むフォルダから下へたどる">フォルダをたどる</button></div><span class="muted">${esc(count)}</span></div>`;
+}
+function bindFolderView(e) {
+  const b = e.target.closest('[data-fv]');
+  if (!b) return false;
+  localStorage.setItem('mp.folderView', b.dataset.fv);
+  if (S.arg) navigate('folders', null, false); else render();
+  return true;
+}
+const driveLabel = p => (/^\\\\/.test(p) ? 'ネットワーク' : /^[a-z]:/i.test(p) ? `${p[0].toUpperCase()} ドライブ` : '');
+const underDir = (p, dir) => p.toLowerCase().startsWith(dir.replace(/[\\/]+$/, '').toLowerCase() + '\\') || p.toLowerCase().startsWith(dir.replace(/[\\/]+$/, '').toLowerCase() + '/');
+async function showFolderTree(c) {
+  S.mode = 'groups';
+  $('#viewTitle').textContent = 'ミュージック';
+  if (!S.rootFolders) {   // 読み込むフォルダ（いちばん上）。設定から 1 回だけ読む
+    c.innerHTML = '<div class="empty-msg">読み込んでいます…</div>';
+    try { S.rootFolders = (await api('/api/settings')).folders || []; } catch { S.rootFolders = []; }
+    if (S.view === 'folders') render();
+    return;
+  }
+  const path = S.arg || '';
+  const tracks = S.tracks.filter(matches), vids = S.videos || [];
+  // 今のフォルダの中：下のフォルダ（中の曲・MV の数）と、ここにじかにある曲・MV
+  const subs = new Map(), here = [], vhere = [];
+  const put = (x, isV) => {
+    const rest = x.path.slice(path.replace(/[\\/]+$/, '').length + 1), i = rest.search(/[\\/]/);
+    if (i < 0) { (isV ? vhere : here).push(x); return; }
+    const name = rest.slice(0, i);
+    let g = subs.get(name);
+    if (!g) subs.set(name, g = { name, path: path.replace(/[\\/]+$/, '') + '\\' + name, tracks: [], videos: 0 });
+    if (isV) g.videos++; else g.tracks.push(x);
+  };
+  let rows;
+  if (!path) {
+    rows = S.rootFolders.map(r => ({ name: basename(r.replace(/[\\/]+$/, '')) || r, path: r, where: `${driveLabel(r)}${driveLabel(r) ? '　' : ''}${r}`,
+      tracks: tracks.filter(t => underDir(t.path, r)), videos: vids.filter(v => underDir(v.path, r)).length }));
+  } else {
+    tracks.forEach(t => underDir(t.path, path) && put(t, false));
+    vids.forEach(v => underDir(v.path, path) && put(v, true));
+    rows = [...subs.values()].sort((a, b) => collator.compare(a.name, b.name));
+  }
+  // 上のパンくず：フォルダ › 読み込むフォルダ › … › 今のフォルダ
+  const root = path && S.rootFolders.find(r => path.toLowerCase() === r.toLowerCase() || underDir(path, r));
+  const crumbs = [{ label: 'フォルダ', path: '' }];
+  if (root) {
+    crumbs.push({ label: basename(root.replace(/[\\/]+$/, '')) || root, path: root });
+    let p = root.replace(/[\\/]+$/, '');
+    for (const seg of path.slice(p.length).split(/[\\/]/).filter(Boolean)) { p += '\\' + seg; crumbs.push({ label: seg, path: p }); }
+  }
+  const count = (n, v) => [n || !v ? `${n}曲` : '', v ? `MV ${v}本` : ''].filter(Boolean).join(' · ');
+  here.sort((a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0) || collator.compare(a.file || a.path, b.file || b.path));
+  const ids = here.map(t => t.id);
+  c.innerHTML = folderViewToggle(path ? `${rows.length}フォルダ · ${count(here.length, vhere.length)}` : `${rows.length}フォルダ`)
+    + `<div class="detail${here.length ? ' fill' : ''} ftree">
+      <div class="ftree-crumb">${crumbs.map((x, i) => i === crumbs.length - 1 ? `<b>${esc(x.label)}</b>` : `<button class="ghost" data-fpath="${esc(x.path)}">${esc(x.label)}</button><span class="muted">›</span>`).join('')}
+        <span class="sp"></span>${path ? `${ids.length ? '<button data-fact="play">▶ 再生</button>' : ''}<button class="ghost" data-fact="open" title="エクスプローラーで開く">エクスプローラーで開く</button>` : ''}</div>
+      ${rows.length ? `<div class="glist ftree-dirs${here.length ? ' has-tracks' : ''}">${rows.map((g, i) => `<button class="gitem" data-fi="${i}" title="${esc(g.path)}">
+        <span class="gthumb">${g.tracks.length && albumArt(g.tracks) ? `<img loading="lazy" src="${albumArt(g.tracks)}" alt="">` : '📁'}</span>
+        <span class="gtext"><b>${esc(g.name)}</b>${g.where ? `<small>${esc(g.where)}</small>` : ''}<small>${count(g.tracks.length, g.videos)}</small></span></button>`).join('')}</div>` : ''}
+      ${vhere.length ? `<div class="ftree-sec muted">ミュージックビデオ</div><div class="glist">${vhere.map(v => `<button class="gitem" data-fv-id="${esc(v.id)}" title="${esc(v.path)}"><span class="gthumb">🎬</span><span class="gtext"><b>${esc(v.name)}</b><small>MV · ${fmtSize(v.size || 0)}</small></span></button>`).join('')}</div>` : ''}
+      ${!rows.length && !here.length && !vhere.length ? `<div class="empty-msg">${path ? '何もありません。' : '読み込むフォルダがありません。設定の「ライブラリ」で選んでください。'}</div>` : ''}
+    </div>`;
+  const d = $('.ftree', c);
+  if (here.length) renderList(d, sorted(here), { numMode: 'track' });
+  $('.g-toggle', c).onclick = bindFolderView;
+  d.addEventListener('click', e => {
+    const fp = e.target.closest('[data-fpath]');
+    if (fp) { navigate('folders', fp.dataset.fpath || null); return; }
+    const fi = e.target.closest('[data-fi]');
+    if (fi) { navigate('folders', rows[+fi.dataset.fi].path); return; }
+    const fv = e.target.closest('[data-fv-id]');
+    if (fv) { openVideo(fv.dataset.fvId); return; }
+    const a = e.target.closest('[data-fact]')?.dataset.fact;
+    if (a === 'play') playQueue(ids, 0);
+    else if (a === 'open') { const t = here[0] || rows[0]?.tracks[0]; if (t) reveal(t.id); else toast('このフォルダには曲がありません'); }
+  });
+  d.addEventListener('contextmenu', e => {   // フォルダの右クリック：中の曲を全部
+    const fi = e.target.closest('[data-fi]');
+    if (!fi) return;
+    e.preventDefault();
+    const tids = rows[+fi.dataset.fi].tracks.slice().sort(byAlbumOrder).map(t => t.id);
+    if (tids.length) showMenu(e.clientX, e.clientY, trackMenu(tids, { noTags: true }));
+  });
 }
 
 // その人（名義のまとまり、なければその名前）の合作・参加の曲か：タグにその人の名前かユニット名が入っている
@@ -4179,6 +4272,7 @@ function remoteCmd(cmd, arg) {
     const who = arg.from === 'remote' ? 'スマホから' : 'AI が';
     toast(cmd === 'play_ids' ? `${who} ${ids.length}曲を再生しました` : `${who} ${ids.length}曲を${arg.next ? '次に再生' : 'キューに追加'}しました`);
   }
+  else if (cmd === 'play_video' && S.byId.has('v:' + arg)) { openVideo(String(arg)); toast('スマホから MV を再生しました'); }
   else if (cmd === 'rate' && Number.isFinite(+arg)) setRate(+arg);
   else if (cmd === 'karaoke') setKaraoke(typeof arg === 'boolean' ? arg : undefined);
   else if (cmd === 'play_at' && Number.isInteger(+arg) && +arg >= 0 && +arg < S.queue.length) { S.qi = +arg; playCurrent(true); }
@@ -7420,6 +7514,7 @@ $('#btnSettingsSave').onclick = async () => {
       exclude_patterns: $('#patternInput').value.split('\n').map(s => s.trim()).filter(Boolean),
     });
     SET.folders = r.folders; SET.auto = r.auto_folders || [];
+    S.rootFolders = null;   // フォルダをたどる：いちばん上を読み直す
     closeSettings();
     S.wasScanning = true;
     pollStatus();

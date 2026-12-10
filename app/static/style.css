@@ -1214,6 +1214,14 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 /* アーティスト一覧の切り替え（アルバムアーティスト・曲のアーティスト…）はスクロールしても上に残す。「A」などの見出しはその下に止める */
 .g-toggle { position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 10px 20px 8px; }
 .g-toggle + .glist .gsep { top: 46px; }
+/* フォルダをたどる */
+.ftree-crumb { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 6px 20px 8px; }
+.ftree-crumb button.ghost { padding: 3px 8px; }
+.ftree-crumb b { padding: 3px 8px; }
+.ftree-crumb .sp { flex: 1; }
+.ftree-dirs.has-tracks { flex: none; max-height: 38%; overflow-y: auto; }
+.ftree-sec { padding: 8px 22px 0; font-size: 12px; }
+.ftree .gthumb { font-size: 22px; }
 
 /* アンインストールの画面：長い場所は折り返す */
 #uninstPlan code { word-break: break-all; }

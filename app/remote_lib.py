@@ -248,31 +248,55 @@ def year(lib, y):
     return _albums_and_tracks(y, [t for t in tracks(lib) if str(t.get('year') or '')[:4] == y])
 
 
-def folder(lib, path=''):
-    """フォルダをたどる。path が空なら、読み込むフォルダ（いちばん上）の一覧"""
+VIDEOS_FN = None   # MV の一覧（server から入れる）
+
+
+def _videos():
+    try:
+        return VIDEOS_FN() if VIDEOS_FN else []
+    except Exception:
+        return []
+
+
+def _drive_label(path):
+    """「C ドライブ」のように、どこにあるかを短く"""
     import os
-    ts = tracks(lib)
+    d = os.path.splitdrive(path)[0]
+    if d.startswith('\\\\'):
+        return 'ネットワーク'
+    return f'{d[0].upper()} ドライブ' if d[:1].isalpha() else ''
+
+
+def folder(lib, path=''):
+    """フォルダをたどる。path が空なら、読み込むフォルダ（いちばん上）の一覧。曲と MV の数も"""
+    import os
+    ts, vs = tracks(lib), _videos()
     if not path:
-        roots = [f for f in lib.get_setting('folders', []) if f]
         out = []
-        for r in roots:
+        for r in [f for f in lib.get_setting('folders', []) if f]:
             pre = os.path.normcase(os.path.join(r, ''))
-            n = sum(1 for t in ts if os.path.normcase(t['path']).startswith(pre))
-            out.append({'path': r, 'name': os.path.basename(r.rstrip('\\/')) or r, 'count': n})
-        return {'path': '', 'name': 'フォルダ', 'folders': out, 'tracks': []}
+            out.append({'path': r, 'name': os.path.basename(r.rstrip('\\/')) or r, 'where': r, 'drive': _drive_label(r),
+                        'count': sum(1 for t in ts if os.path.normcase(t['path']).startswith(pre)),
+                        'videos': sum(1 for v in vs if os.path.normcase(v['path']).startswith(pre))})
+        return {'path': '', 'name': 'フォルダ', 'folders': out, 'tracks': [], 'videos': []}
     pre = os.path.normcase(os.path.join(path, ''))
-    subs, here = {}, []
-    for t in ts:
-        p = t['path']
-        if not os.path.normcase(p).startswith(pre):
-            continue
-        rest = p[len(pre):]
-        parts = re.split(r'[\\/]', rest)
-        if len(parts) == 1:
-            here.append(t)
-        else:
-            e = subs.setdefault(parts[0], {'path': os.path.join(path, parts[0]), 'name': parts[0], 'count': 0})
-            e['count'] += 1
-    here.sort(key=lambda t: norm(os.path.basename(t['path'])))
+    subs, here, vhere = {}, [], []
+
+    def walk(items, key):
+        for x in items:
+            p = x['path']
+            if not os.path.normcase(p).startswith(pre):
+                continue
+            parts = re.split(r'[\\/]', p[len(pre):])
+            if len(parts) == 1:
+                (here if key == 'count' else vhere).append(x)
+            else:
+                e = subs.setdefault(parts[0], {'path': os.path.join(path, parts[0]), 'name': parts[0], 'count': 0, 'videos': 0})
+                e[key] += 1
+    walk(ts, 'count')
+    walk(vs, 'videos')
+    here.sort(key=lambda t: (t.get('disc') or 1, t.get('track') or 0, norm(os.path.basename(t['path']))))
+    vhere.sort(key=lambda v: norm(v['name']))
     return {'path': path, 'name': os.path.basename(path.rstrip('\\/')) or path,
-            'folders': sorted(subs.values(), key=lambda f: norm(f['name'])), 'tracks': [item(t) for t in here]}
+            'folders': sorted(subs.values(), key=lambda f: norm(f['name'])), 'tracks': [item(t) for t in here],
+            'videos': [{'id': v['id'], 'name': v['name']} for v in vhere]}
