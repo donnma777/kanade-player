@@ -1079,7 +1079,10 @@ function renderObs() {
     <li>「デスクトップ音声」も入れていると Kanade の音が 2 回入るので、デスクトップ音声はミュートにするか、Kanade のほうを別の機器（ヘッドホンなど）で聴いてください</li>
   </ol>
   <div class="row"><input id="obsAudioUrl" readonly value="${location.origin}/obs-audio" style="flex:1"><button id="obsAudioCopy" class="ghost">URL をコピー</button></div>
-  <p class="muted" style="font-size:12px">Kanade の音量・イコライザー・クロスフェードは通りません（元の音のまま）。ミュージックビデオの音は入りません。</p>`;
+  <p class="muted" style="font-size:12px">Kanade の音量・イコライザー・クロスフェードは通りません（元の音のまま）。ミュージックビデオの音は入りません。</p>
+  <h4 style="margin:22px 0 6px">アプリケーション音声キャプチャで取る（試し）</h4>
+  <label class="check"><input type="checkbox" id="obsAppAudio"> OBS の「アプリケーション音声キャプチャ」で Kanade の音を取れるようにする</label>
+  <p class="muted" style="font-size:12px" id="obsAppAudioNote">Kanade の画面の部品は、ふだん音を囲われた別の処理で鳴らしているので、OBS で Kanade のウィンドウを選んでも取れません。オンにすると Kanade の中で鳴らします（Kanade を開き直すと効きます）。取れると、Kanade の音量・イコライザーを通った音がそのまま入ります。</p>`;
   const save = () => { localStorage.setItem('mp.obs', JSON.stringify(OBS)); };
   const refresh = (full) => {
     save();
@@ -1104,6 +1107,11 @@ function renderObs() {
       refresh(true);
     }
   };
+  api('/api/obs-app-audio').then(r => {
+    $('#obsAppAudio').checked = r.on;
+    if (r.on !== r.running) $('#obsAppAudioNote').insertAdjacentHTML('beforeend', '<br><b>Kanade を開き直すと切り替わります。</b>');
+  }).catch(() => {});
+  $('#obsAppAudio').onchange = e => api('/api/obs-app-audio', { on: e.target.checked }).then(() => { toast('Kanade を開き直すと切り替わります'); renderObs(); }).catch(err => toast(err.message, true));
   $('#obsAudioCopy').onclick = () => navigator.clipboard.writeText($('#obsAudioUrl').value).then(() => toast('URL をコピーしました。OBS のブラウザソースの「URL」に貼ってください'), () => { $('#obsAudioUrl').select(); toast('コピーできませんでした。Ctrl+C でコピーしてください', true); });
   $('#obsCopy').onclick = async () => {
     try { await navigator.clipboard.writeText(obsUrl()); toast('URL をコピーしました。OBS のブラウザソースの「URL」に貼ってください'); }
