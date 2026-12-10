@@ -69,7 +69,7 @@
   .seg button { flex: 1; background: transparent; padding: 8px 6px; font-size: 13px; }
   .seg button.on { background: var(--accent); }
   .now { display: flex; flex-direction: column; align-items: center; padding: 6px 16px 10px; }
-  .art { width: min(80vw, 360px); aspect-ratio: 1; border-radius: 12px; background: var(--bg3) center / cover no-repeat; box-shadow: 0 8px 30px #0008; display: grid; place-items: center; font-size: 60px; color: var(--muted); }
+  .art { width: min(80vw, 360px, 40vh); aspect-ratio: 1; border-radius: 12px; background: var(--bg3) center / cover no-repeat; box-shadow: 0 8px 30px #0008; display: grid; place-items: center; font-size: 60px; color: var(--muted); }
   .t { font-size: 19px; font-weight: 700; margin-top: 14px; text-align: center; }
   .a { color: var(--muted); font-size: 14px; margin-top: 4px; text-align: center; }
   .seek { width: 100%; max-width: 420px; margin-top: 14px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -82,7 +82,7 @@
   .rates { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
   .rates button { padding: 4px 9px; font-size: 12px; border-radius: 12px; }
   /* 歌詞（ジャケットの場所に出す） */
-  .lyr { width: min(80vw, 360px); aspect-ratio: 1; overflow-y: auto; border-radius: 12px; background: var(--bg2); padding: 40% 14px; text-align: center; scroll-behavior: smooth; scrollbar-width: none; }
+  .lyr { width: min(80vw, 360px, 40vh); aspect-ratio: 1; overflow-y: auto; border-radius: 12px; background: var(--bg2); padding: 40% 14px; text-align: center; scroll-behavior: smooth; scrollbar-width: none; }
   .lyr p { margin: 0; padding: 6px 0; color: var(--muted); font-size: 16px; line-height: 1.5; transition: color .2s; }
   .lyr p.on { color: var(--text); font-weight: 700; font-size: 18px; }
   .lyr.plain { padding: 16px 14px; text-align: left; }
@@ -96,8 +96,17 @@
   .q-foot { display: flex; gap: 6px; padding: 8px 4px; }
   .q-foot button { flex: 1; font-size: 13px; padding: 8px 6px; }
   /* イコライザー・スリープタイマー */
-  .extras { display: flex; gap: 8px; margin-top: 10px; justify-content: center; flex-wrap: wrap; }
-  .extras button { padding: 7px 14px; font-size: 13px; border-radius: 16px; max-width: 46vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .extras { display: flex; gap: 6px; margin-top: 10px; justify-content: center; flex-wrap: wrap; max-width: 440px; }
+  .extras button { padding: 6px 11px; font-size: 12.5px; border-radius: 16px; max-width: 40vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #rates { display: none; }   /* 速さは「1.0×」のボタン 1 つにまとめた */
+  .now .t { margin-top: 10px; }
+  .now .seek { margin-top: 8px; }
+  .now .ctl { margin-top: 4px; }
+  .stars { margin-top: 2px; }
+  .stars button { font-size: 19px; }
+  /* 下から出す選ぶ画面：外を押すと閉じる */
+  .sheet-bg { position: fixed; inset: 0; z-index: 10; background: #0007; }
+  .sheet { z-index: 11 !important; }
   .extras button.lit { background: #33406b; color: #fff; }
   .sheet .opt { text-align: left; background: var(--bg3); }
   .sheet .opt.on { background: var(--accent); color: #fff; }
@@ -178,7 +187,7 @@
     <button class="mode" id="repeat" title="リピート">↻</button>
   </div>
   <div class="rates" id="rates"></div>
-  <div class="extras"><button id="lyrBtn" title="歌詞を出す・隠す">歌詞</button><button id="eqBtn" title="イコライザー">EQ</button><button id="sleepBtn" title="スリープタイマー">⏾ スリープ</button></div>
+  <div class="extras"><button id="lyrBtn" title="歌詞を出す・隠す">歌詞</button><button id="rateBtn" title="再生の速さ">1.0×</button><button id="karaBtn" title="カラオケ（歌声を小さく）">カラオケ</button><button id="eqBtn" title="イコライザー">EQ</button><button id="sleepBtn" title="スリープタイマー">⏾ スリープ</button><button id="plBtn" title="今の曲をプレイリストに足す">＋ プレイリスト</button></div>
   <div class="vol"><span>🔈</span><input type="range" id="vol" min="0" max="100" value="80"><span>🔊</span></div>
 </div>
 </div>
@@ -268,6 +277,11 @@ function render() {
   const rate = mode === 'remote' ? (+ST.rate || 1) : (+localStorage.getItem('kanade.rate') || 1);
   $('#rates').innerHTML = RATES.map(r => `<button data-rate="${r}" class="${Math.abs(r - rate) < 0.001 ? 'on' : ''}">${r}×</button>`).join('')
     + (mode === 'remote' ? `<button data-kara class="${ST.karaoke ? 'on' : ''}">カラオケ</button>` : '');
+  $('#rateBtn').textContent = `${Number.isInteger(rate) ? rate.toFixed(1) : rate}×`;
+  $('#rateBtn').classList.toggle('lit', Math.abs(rate - 1) > 0.001);
+  $('#karaBtn').hidden = mode !== 'remote';
+  $('#karaBtn').classList.toggle('lit', !!ST.karaoke);
+  $('#plBtn').hidden = !t.id;
   // 評価（今の曲）
   const rating = mode === 'remote' ? ST.rating || 0 : t.rating || 0;
   $('#nowStars').innerHTML = t.id ? starsHtml(rating) : '';
@@ -283,6 +297,12 @@ function render() {
   renderQueue();
 }
 const RATES = [0.75, 1, 1.25, 1.5, 2];
+$('#rateBtn').onclick = () => {
+  const cur = mode === 'remote' ? (+ST.rate || 1) : (+localStorage.getItem('kanade.rate') || 1);
+  pickSheet('再生の速さ', RATES.map(r => ({ label: `${r}×${r === 1 ? '（ふつう）' : ''}`, on: Math.abs(r - cur) < 0.001, fn: () => $('#rates').querySelector(`[data-rate="${r}"]`)?.click() })));
+};
+$('#karaBtn').onclick = () => { cmd('karaoke', !ST.karaoke); ST.karaoke = !ST.karaoke; render(); };
+$('#plBtn').onclick = () => { const t = mode === 'remote' ? ST : nowItem(); if (t.id) addToPlaylist([t]); };
 $('#rates').onclick = e => {
   if (e.target.closest('[data-kara]')) { cmd('karaoke', !ST.karaoke); ST.karaoke = !ST.karaoke; render(); return; }
   const b = e.target.closest('[data-rate]'); if (!b) return;
@@ -291,8 +311,15 @@ $('#rates').onclick = e => {
   else { localStorage.setItem('kanade.rate', r); audio.defaultPlaybackRate = audio.playbackRate = r; audio.preservesPitch = true; }
   render();
 };
+// PC の今の位置：PC が測った位置（pos）＋ 測ってからの経過 × 速さ。
+// 経過は「PC が送った時刻 → スマホが受け取った時刻（PC の時計）」＋「受け取ってから（スマホの時計）」で数える
+function remotePos() {
+  if (!ST.playing) return ST.pos || 0;
+  const age = Math.max(0, (ST.now && ST.at ? ST.now - ST.at : 0)) + (Date.now() - (ST._at || Date.now())) / 1000;
+  return (ST.pos || 0) + age * (+ST.rate || 1);
+}
 function progress() {
-  const pos = mode === 'remote' ? (ST.pos || 0) + (ST.playing ? (Date.now() - (ST._at || Date.now())) / 1000 : 0) : audio.currentTime;
+  const pos = mode === 'remote' ? remotePos() : audio.currentTime;
   const dur = mode === 'remote' ? ST.dur || 0 : audio.duration || nowItem().duration || 0;
   $('#cur').textContent = fmt(Math.min(pos, dur || pos)); $('#dur').textContent = fmt(dur);
   if (!seeking) $('#seek').value = dur ? Math.round(Math.min(pos, dur) / dur * 1000) : 0;
@@ -343,12 +370,20 @@ $('#seek').oninput = () => { seeking = true; };
 $('#seek').onchange = e => {
   seeking = false;
   const k = +e.target.value / 1000;
-  if (mode === 'remote') { if (ST.dur) { cmd('seek', k * ST.dur); ST.pos = k * ST.dur; ST._at = Date.now(); } }
+  if (mode === 'remote') { if (ST.dur) { cmd('seek', k * ST.dur); ST.pos = k * ST.dur; ST._at = Date.now(); ST.at = ST.now = 0; } }
   else if (audio.duration) audio.currentTime = k * audio.duration;
 };
 $('#vol').oninput = e => { volTouch = Date.now(); clearTimeout(volTouch.t); };
 $('#vol').onchange = e => { volTouch = Date.now(); cmd('volume', +e.target.value); };
 
+// 下から出す画面を開く。後ろを暗くして、外を押したら閉じる
+function showSheet(sh) {
+  const bg = document.createElement('div'); bg.className = 'sheet-bg';
+  bg.onclick = () => sh.remove();
+  const rm = sh.remove.bind(sh);
+  sh.remove = () => { rm(); bg.remove(); };
+  document.body.append(bg, sh);
+}
 // ---------- イコライザー・スリープタイマー ----------
 // 選ぶものを下から出す（items：{label, on, fn}）
 function pickSheet(title, items) {
@@ -359,7 +394,7 @@ function pickSheet(title, items) {
     sh.remove();
     if (b.dataset.i !== undefined) items[+b.dataset.i].fn();
   };
-  document.body.append(sh);
+  showSheet(sh);
 }
 // この機械で聴くときのスリープタイマー（PC のときは PC のタイマーを使う）
 const LS = { at: 0, track: false, timer: 0 };
@@ -443,7 +478,7 @@ async function loadLyrics(id) {
 }
 function syncLyrics(pos) {
   if (!LY.shown || !LY.lines) return;
-  if (pos == null) pos = mode === 'remote' ? (ST.pos || 0) + (ST.playing ? (Date.now() - (ST._at || Date.now())) / 1000 : 0) : audio.currentTime;
+  if (pos == null) pos = mode === 'remote' ? remotePos() : audio.currentTime;
   pos += LY.offset || 0;
   let i = -1;
   for (let k = 0; k < LY.lines.length && LY.lines[k].t <= pos + 0.2; k++) i = k;
@@ -523,7 +558,7 @@ function queueSheet(i) {
     else if (h === 'remove') queueOp('remove', i);
     else if (h === 'pl') addToPlaylist([t]);
   };
-  document.body.append(sh);
+  showSheet(sh);
 }
 
 // ---------- この機械で聴く ----------
@@ -715,7 +750,7 @@ function sheet(t, list, i) {
     else if (h === 'album') { const r = await get('/r/lib/search?q=' + encodeURIComponent(t.album)); const a = r.albums.find(a => a.album === t.album) || r.albums[0]; if (a) libOpen({ kind: 'album', key: a.key, title: a.album }); }
     else if (h === 'artist') libOpen({ kind: 'artist', name: t.artist, title: t.artist });
   };
-  document.body.append(sh);
+  showSheet(sh);
 }
 $('#libView').onclick = e => {
   if (e.target.closest('[data-back]')) { history.back(); return; }

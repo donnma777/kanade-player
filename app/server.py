@@ -3435,6 +3435,7 @@ def remote_view_state():
         items.append({'i': n, **(_remote_track(t) if t else {'id': None, 'title': 'ミュージックビデオ', 'artist': '', 'album': '', 'duration': 0})})
     for k in ('lyric', 'lyric_next', 'has_lyrics'):
         st.pop(k, None)
+    st['now'] = time.time()   # 位置（pos）を測った時刻 at からの経過を、スマホの時計に関係なく数えられるように
     cur = lib.get(int(st['id'])) if str(st.get('id') or '').isdigit() else None
     st['rating'] = (cur or {}).get('rating') or 0
     # スリープタイマー：あと何秒か（スマホの時計がずれていても合うように、この PC の時計で数える）
