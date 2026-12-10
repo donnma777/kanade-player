@@ -615,8 +615,8 @@ function render() {
   if (S.view === 'settings') {
     $('#rail').hidden = true; $('#viewTitle').textContent = '設定';
     // 作り直すのはタブが変わったとき・開き直したときだけ（ほかの理由の描き直しで、入力の途中が消えないように）
-    if (S.setShown !== (S.arg || 'org') || S.setForce) showSettingsTab(S.arg || 'org');
-    S.setShown = S.arg || 'org'; S.setForce = false;
+    if (S.setShown !== (S.arg || 'top') || S.setForce) showSettingsTab(S.arg || 'top');
+    S.setShown = S.arg || 'top'; S.setForce = false;
     if (S.setQuery) renderSetSearch();
   } else if (!S.tracks.length && !['nowplaying', 'playlist', 'organize', 'listening', 'label-list', 'rating-list'].includes(S.view)) {
     $('#viewTitle').textContent = 'ミュージック';
@@ -6851,7 +6851,7 @@ async function openSettings(tab) {
   $('#patternInput').value = (r.exclude_patterns || []).join('\n');
   $$('.folder-box').forEach(renderFolderBox);
   // フォルダがまだなければライブラリから。設定はふつうの画面の 1 つ（タブを移るのも画面の移動。「戻る」で戻れる）
-  const t = typeof tab === 'string' ? tab : !SET.folders.length ? 'lib' : (S.setTab || 'org');
+  const t = typeof tab === 'string' ? tab : !SET.folders.length ? 'lib' : 'top';   // ふつうはトップ（一覧）から
   S.setForce = true;   // 開くたびに中身を読み直す
   if (S.setQuery) { S.setQuery = ''; $('#search').value = ''; $('#setResults').hidden = true; }   // タブを選んだら、設定の検索はやめる
   if (S.view === 'settings' && S.arg === t) render();
@@ -6875,7 +6875,7 @@ function setSearchIndex() {
     const page = $(`[data-tool-page="${b.dataset.toolTab}"]`);
     out.push({ tab: 'tools', tool: b.dataset.toolTab, where: '便利機能', title: b.textContent.trim(), body: page?.querySelector('p')?.textContent || '' });
   }
-  for (const sec of $$('#settings section[data-sec]')) {
+  for (const sec of $$('#settings section[data-sec]:not([data-sec="top"])')) {
     const tab = sec.dataset.sec, hs = [...sec.querySelectorAll('h3, h4')];
     hs.forEach((h, i) => {
       if (h.textContent.trim() === tabName(tab)) return;   // タブの名前と同じ見出し（左のメニューで足りる）
@@ -6914,10 +6914,10 @@ const setNorm = s => String(s || '').normalize('NFKC').toLowerCase();
 function renderSetSearch() {
   const box = $('#setResults'), q = S.setQuery || '';
   const secs = $$('#settings section[data-sec]');
-  $$('#setSide [data-ss]').forEach(b => b.classList.toggle('on', !q && b.dataset.ss === (S.arg || 'org')));   // 探しているあいだは、どのタブも選ばない
+  $$('#setSide [data-ss]').forEach(b => b.classList.toggle('on', !q && b.dataset.ss === (S.arg || 'top')));   // 探しているあいだは、どのタブも選ばない
   if (!q) {
     box.hidden = true; box.innerHTML = '';
-    secs.forEach(s => { s.hidden = s.dataset.sec !== (S.arg || 'org'); });
+    secs.forEach(s => { s.hidden = s.dataset.sec !== (S.arg || 'top'); });
     return;
   }
   secs.forEach(s => { s.hidden = true; });
@@ -6959,6 +6959,7 @@ function showSettingsTab(tab) {
   S.setTab = tab;
   $$('#setTabs button').forEach(b => b.classList.toggle('on', b.dataset.st === tab));
   $$('#settings section').forEach(s => { s.hidden = s.dataset.sec !== tab; });
+  if (tab === 'top') renderSetTop();
   if (tab === 'org') renderOrgCards();
   if (tab === 'tools') renderConvenienceTools();
   if (tab === 'lib') renderManaged();
@@ -6974,6 +6975,26 @@ function showSettingsTab(tab) {
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
 }
+// 設定のトップ：タブごとのカード。説明は、そのタブの見出しを並べて作る（見出しを足せば自動で増える）
+function renderSetTop() {
+  const strip = s => s.replace(/（[^）]*）/g, '').trim();
+  const items = $$('#setSide [data-ss]').filter(b => !['top', 'close'].includes(b.dataset.ss)).map(b => {
+    const k = b.dataset.ss;
+    let parts;
+    if (k === 'org') parts = ORG_TABS.map(([, l]) => l);
+    else if (k === 'tools') parts = $$('#toolTabs [data-tool-tab]').map(x => x.textContent.trim());
+    else {
+      const sec = $(`#settings section[data-sec="${k}"]`);
+      parts = sec ? [...sec.querySelectorAll('h3, h4')].filter(h => !h.closest('[hidden]:not(section)')).map(h => strip(h.textContent)) : [];
+      if (k === 'about') parts = [S.version ? `バージョン ${S.version}` : '', 'アップデートの確認', ...parts];
+    }
+    const name = b.firstChild.textContent.trim(), cnt = b.querySelector('.cnt')?.textContent || '';
+    parts = [...new Set(parts.filter(p => p && p !== name))];
+    return `<button class="org-card" data-top="${k}"><b>${esc(name)}${cnt ? `<span class="cnt warn">${esc(cnt)}</span>` : ''}</b><span class="muted">${esc(parts.join('・'))}</span></button>`;
+  });
+  $('#setTopCards').innerHTML = items.join('');
+}
+$('#setTopCards').onclick = e => { const b = e.target.closest('[data-top]'); if (b) openSettings(b.dataset.top); };
 $('#setTabs').onclick = e => { const b = e.target.closest('[data-st]'); if (b) openSettings(b.dataset.st); };
 $('#toolTabs').onclick = e => {
   const b = e.target.closest('[data-tool-tab]');
@@ -9946,7 +9967,7 @@ $('#search').addEventListener('input', () => {
   if (document.body.classList.contains('set-search')) {
     searchTimer = setTimeout(() => {
       S.setQuery = $('#search').value.trim();
-      if (S.view !== 'settings') navigate('settings', S.setTab || 'org');   // 整理の画面から打ったとき
+      if (S.view !== 'settings') navigate('settings', S.setTab || 'top');   // 整理の画面から打ったとき
       else renderSetSearch();
     }, 120);
     return;

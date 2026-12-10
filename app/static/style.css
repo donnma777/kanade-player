@@ -1039,7 +1039,8 @@ dialog code { background: var(--bg); border: 1px solid var(--line); border-radiu
 /* 整理を開いているあいだの左のメニュー（設定と同じ並び） */
 .set-side { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; height: 100%; }
 .set-side[hidden] { display: none; }
-.set-side-title { font-size: 18px; font-weight: 700; margin: 4px 10px 12px; }
+.set-side .set-side-title { font-size: 18px; font-weight: 700; margin: 0 0 8px; padding: 4px 12px; }
+.set-top-cards .muted { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .set-side button { text-align: left; padding: 9px 12px; font-size: 14px; border-radius: 8px; background: transparent; border-color: transparent; }
 .set-side button.on { background: var(--sel); }
 .set-side .set-side-close { margin-top: auto; text-align: center; }

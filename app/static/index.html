@@ -13,7 +13,7 @@
   <aside class="side">
     <!-- 整理を開いているあいだは、左を設定と同じメニューにする -->
     <nav id="setSide" class="set-side" hidden>
-      <div class="set-side-title">設定</div>
+      <button data-ss="top" class="set-side-title" title="設定のトップ（一覧）">設定</button>
       <button data-ss="org" class="on">整理<span class="cnt" id="orgSideCnt"></span></button>
       <button data-ss="tools">便利機能</button>
       <button data-ss="play">再生</button>
@@ -88,6 +88,10 @@
     <a class="set-browser" href="/" target="_blank" data-open-browser title="いつものブラウザ（Chrome・Edge など）で同じ画面を開く">ブラウザで開く ↗</a>
     <button class="ghost set-close" data-close title="閉じる（Esc）">✕ 閉じる</button>
   </div>
+
+  <section data-sec="top" hidden>
+    <div id="setTopCards" class="org-cards set-top-cards"></div>
+  </section>
 
   <section data-sec="org" hidden>
     <h3>整理</h3>
