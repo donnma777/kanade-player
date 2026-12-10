@@ -282,6 +282,13 @@
           </table>
           <p class="muted" style="font-size:12px">アプリで「Subsonic」か「Navidrome」のサーバーを足して、上の 3 つを入れます。曲はそのままの形式（FLAC など）で送ります。家の外から使うときは Tailscale の場所を選んでください。<button id="ssNewPass" class="ghost small">パスワードを作り直す</button></p>
         </div>
+        <h4 style="margin:18px 0 6px">テレビなどから使う（DLNA）</h4>
+        <p class="muted" style="font-size:12px">テレビ・レコーダー・VLC・スマホの DLNA アプリ（BubbleUPnP など）の「メディアサーバー」の一覧に Kanade が出て、アルバム・アーティスト・ジャンル・プレイリストから選んで聴けます。場所は家のネット（192.168… など）を選んでください（Tailscale では見つかりません）。</p>
+        <label class="check"><input type="checkbox" id="dlnaOn"> テレビなどから使えるようにする</label>
+        <div id="dlnaBox" hidden>
+          <p style="font-size:13px">機器の一覧に <b id="dlnaName"></b> と出ます。出ないときは、機器の「メディアサーバー」「ホームネットワーク」などをもう一度開いてください。</p>
+          <p class="err-text" id="dlnaErr"></p>
+        </div>
       </div>
     </div>
     <div data-tool-page="obs" class="tool-page" hidden>

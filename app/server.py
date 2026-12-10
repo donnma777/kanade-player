@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import threading
+import uuid as uuid_mod
 import time
 import wave
 import webbrowser
@@ -3035,11 +3036,14 @@ class RemoteHandler(Handler):
     """家のネット（とTailscale）から使う窓口。出すのは操作の画面・再生の様子・操作・検索・曲の音・ジャケットだけ。
     操作の画面のほかは、合言葉（k）がないと何も返さない。Kanade のふつうの画面・API は出さない"""
     def _check(self, write):
+        self._dlna_media = self._dlna_server = False   # 同じつながりで続けて来るので、毎回もどす
         url = urlparse(self.path)
         if not write and url.path in ('/', '/remote', '/remote.webmanifest', '/static/icon.png'):
             return
         if url.path.startswith('/rest/'):
             return   # Subsonic 互換：中で自分の合言葉（ユーザー名・パスワード）を確かめる。オフなら 404
+        if url.path.startswith('/dlna/'):
+            return   # DLNA：合言葉のしくみがない。オンのときだけ（中で確かめる）。見るだけで変えることはできない
         key = self.headers.get('X-Kanade-Key') or (parse_qs(url.query).get('k') or [''])[0]
         tok = LAN_REMOTE.conf()['token']
         if not tok or not secrets.compare_digest(str(key), tok):
@@ -3085,6 +3089,8 @@ class RemoteHandler(Handler):
                 return self._json({'tracks': remote_lib.recent(lib)})
         if path.startswith('/rest/'):
             return self.subsonic(path, q)
+        if path.startswith('/dlna/'):
+            return self.dlna_get(path)
         if path == '/r/search':
             return self._json({'tracks': remote_search((q.get('q') or [''])[0])})
         if re.fullmatch(r'/audio/\d+', path) or re.fullmatch(r'/(cover|thumb)/\d+', path):
@@ -3132,7 +3138,81 @@ class RemoteHandler(Handler):
             EVENTS.publish('subsonic', {'what': name}, to='main')   # 本体の画面に読み直してもらう
         return send(subsonic.render(out, fmt))
 
+    # ---------- DLNA（テレビなどから） ----------
+
+    def _dlna_on(self):
+        import dlna
+        dlna.AUDIO_TYPES = AUDIO_TYPES
+        c = LAN_REMOTE.conf()
+        if not c.get('dlna'):
+            raise ApiError(404, 'not found')
+        return dlna, c
+
+    def end_headers(self):
+        if getattr(self, '_dlna_media', False):
+            self.send_header('transferMode.dlna.org', 'Streaming')
+            self.send_header('contentFeatures.dlna.org', self._dlna_media)
+        if getattr(self, '_dlna_server', False):
+            import dlna
+            self.send_header('Server', dlna.SERVER_HDR)
+        super().end_headers()
+
+    def dlna_get(self, path):
+        dlna, c = self._dlna_on()
+        self._dlna_server = True
+        xml = 'text/xml; charset="utf-8"'
+        if path == '/dlna/desc.xml':
+            return self._send(200, dlna.description(c['dlna_uuid'], LAN_REMOTE.dlna_name(), f"http://{c['host']}:{c['port']}").encode('utf-8'), xml)
+        if path == '/dlna/cds.xml':
+            return self._send(200, dlna.CDS_XML.encode('utf-8'), xml)
+        if path == '/dlna/cm.xml':
+            return self._send(200, dlna.CM_XML.encode('utf-8'), xml)
+        if path == '/dlna/icon.png':
+            with open(os.path.join(STATIC, 'icon.png'), 'rb') as f:
+                return self._send(200, f.read(), 'image/png')
+        m = re.fullmatch(r'/dlna/(audio|art)/(\d+)\.(\w+)', path)
+        if m:
+            t = self._track(m.group(2))
+            if m.group(1) == 'audio':
+                self._dlna_media = dlna.protocol(t['format']).split(':', 3)[3]
+                return self.audio(t)
+            self._dlna_media = 'DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=01;DLNA.ORG_FLAGS=00f00000000000000000000000000000'
+            return self.art(t, 'auto', small=True)
+        raise ApiError(404, 'not found')
+
+    def dlna_post(self, path):
+        dlna, c = self._dlna_on()
+        self._dlna_server = True
+        m = re.fullmatch(r'/dlna/(cds|cm)/control', path)
+        if not m:
+            raise ApiError(404, 'not found')
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 256 * 1024:
+            raise ApiError(413, 'too large')
+        body = self.rfile.read(n)
+        xml = 'text/xml; charset="utf-8"'
+        try:
+            out = dlna.soap(lib, m.group(1), self.headers.get('SOAPACTION') or self.headers.get('SOAPAction'), body,
+                            f"http://{c['host']}:{c['port']}")
+        except dlna.SoapError as e:
+            return self._send(500, dlna.fault(e.code, str(e)), xml)
+        return self._send(200, out, xml)
+
+    def do_SUBSCRIBE(self):
+        # 変化のお知らせ（イベント）は送らないが、断ると止まる機器があるので受けたことにする
+        try:
+            self._dlna_on()
+        except ApiError:
+            return self._send(404)
+        sid = self.headers.get('SID') or f'uuid:{uuid_mod.uuid4()}'
+        self._send(200, b'', 'text/plain', {'SID': sid, 'TIMEOUT': 'Second-1800'})
+
+    def do_UNSUBSCRIBE(self):
+        self._send(200, b'', 'text/plain')
+
     def route_post(self, path, q):
+        if path.startswith('/dlna/'):
+            return self.dlna_post(path)
         if path.startswith('/rest/'):
             return self.subsonic(path, q)
         if path == '/r/cmd':
@@ -3194,11 +3274,33 @@ class LanRemote:
     def __init__(self):
         self.server = None
         self.error = ''
+        self.ssdp = None
+        self.dlna_error = ''
         self.lock = threading.Lock()
 
     def conf(self):
         return {'on': False, 'host': '', 'port': 8767, 'token': '', 'subsonic': False, 'ss_user': 'kanade', 'ss_pass': '',
-                **(lib.get_setting('lan_remote') or {})}
+                'dlna': False, 'dlna_uuid': '', **(lib.get_setting('lan_remote') or {})}
+
+    @staticmethod
+    def dlna_name():
+        return f'Kanade（{socket.gethostname()}）'
+
+    def sync_dlna(self):
+        """DLNA の「見つけてもらう」を、設定と窓口に合わせて始める・止める"""
+        import dlna
+        c = self.conf()
+        want = bool(self.server and c.get('dlna') and c.get('dlna_uuid'))
+        cur = self.ssdp
+        if cur and (not want or (cur.host, cur.port) != (c['host'], int(c['port']))):
+            cur.stop()
+            self.ssdp = cur = None
+        if want and not cur:
+            sd = dlna.Ssdp(c['host'], int(c['port']), c['dlna_uuid'])
+            self.dlna_error = '' if sd.start() else sd.error
+            self.ssdp = sd if sd.alive else None
+        if not want:
+            self.dlna_error = ''
 
     @staticmethod
     def addresses():
@@ -3226,7 +3328,8 @@ class LanRemote:
         return {'on': c['on'], 'host': c['host'], 'port': c['port'], 'running': self.server is not None, 'error': self.error,
                 'addresses': self.addresses(), 'url': url,
                 'subsonic': c['subsonic'], 'ss_user': c['ss_user'], 'ss_pass': c['ss_pass'],
-                'ss_url': f"http://{c['host']}:{c['port']}" if c['host'] else ''}
+                'ss_url': f"http://{c['host']}:{c['port']}" if c['host'] else '',
+                'dlna': c['dlna'], 'dlna_name': self.dlna_name(), 'dlna_running': bool(self.ssdp), 'dlna_error': self.dlna_error}
 
     def start(self):
         with self.lock:
@@ -3248,8 +3351,12 @@ class LanRemote:
                 return
             self.error = ''
             threading.Thread(target=self.server.serve_forever, daemon=True).start()
+            self.sync_dlna()
 
     def stop_locked(self):
+        if self.ssdp:
+            self.ssdp.stop()
+            self.ssdp = None
         if self.server:
             s, self.server = self.server, None
             threading.Thread(target=lambda: (s.shutdown(), s.server_close()), daemon=True).start()
@@ -3274,6 +3381,10 @@ class LanRemote:
             c['token'] = secrets.token_urlsafe(18)
         if 'subsonic' in body:
             c['subsonic'] = bool(body['subsonic'])
+        if 'dlna' in body:
+            c['dlna'] = bool(body['dlna'])
+        if c['dlna'] and not c['dlna_uuid']:
+            c['dlna_uuid'] = str(uuid_mod.uuid4())
         if body.get('ss_new_pass') or (c['subsonic'] and not c['ss_pass']):
             # 打ちやすいように、まぎらわしい字（0・O・1・l など）を使わない 12 文字
             abc = 'abcdefghjkmnpqrstuvwxyz23456789'
@@ -3289,6 +3400,9 @@ class LanRemote:
             self.stop()
         elif (c['on'], c['host'], c['port'], c['token']) != before or not self.server:
             self.start()
+        else:
+            with self.lock:
+                self.sync_dlna()
         return self.status()
 
 

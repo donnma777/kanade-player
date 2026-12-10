@@ -9883,10 +9883,21 @@ async function renderLan(r = null) {
   $('#ssUrl').textContent = r.ss_url || '（場所を選んでください）';
   $('#ssUser').textContent = r.ss_user;
   $('#ssPass').textContent = r.ss_pass;
+  // テレビなどから使う（DLNA）
+  $('#dlnaOn').checked = r.dlna;
+  $('#dlnaBox').hidden = !r.dlna;
+  $('#dlnaName').textContent = r.dlna_name;
+  $('#dlnaErr').textContent = r.dlna_error || (r.dlna && r.running && !r.dlna_running ? '機器探しに返事できていません' : '');
 }
 const lanSet = async body => { try { renderLan(await api('/api/lan-remote', body)); } catch (e) { toast(e.message, true); renderLan(); } };
 $('#lanOn').onchange = e => lanSet({ on: e.target.checked });
 $('#ssOn').onchange = e => lanSet({ subsonic: e.target.checked });
+$('#dlnaOn').onchange = async e => {
+  if (e.target.checked && !await ask('DLNA には合言葉のしくみがないので、オンのあいだは同じ家のネット（Wi-Fi）につないだ機器なら、どれでも Kanade の曲を見て聴けます（変えることはできません）。オンにしますか？', 'オンにする')) {
+    e.target.checked = false; return;
+  }
+  lanSet({ dlna: e.target.checked });
+};
 $('#ssNewPass').onclick = async () => { if (await ask('パスワードを作り直しますか？ アプリに入れたパスワードは使えなくなります。', '作り直す')) lanSet({ ss_new_pass: true }); };
 $('#ssBox').addEventListener('click', e => {
   const b = e.target.closest('[data-ss-copy]');
