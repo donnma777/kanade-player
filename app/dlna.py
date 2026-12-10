@@ -9,6 +9,7 @@ DLNA には合言葉のしくみがないので、オンのあいだは同じ家
 import email.utils
 import hashlib
 import os
+import re
 import socket
 import struct
 import threading
@@ -118,8 +119,13 @@ def _dur(sec):
     return f'{int(h)}:{int(m):02d}:{s:06.3f}'
 
 
+# XML に入れられない文字（タグに紛れ込んだ NUL など）。1 文字でもあると、機器は一覧まるごと読めずに捨てる
+BAD_XML = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')
+
+
 def _t(tag, v):
-    return f'<{tag}>{escape(str(v))}</{tag}>' if v not in (None, '') else ''
+    v = BAD_XML.sub('', str(v)).strip() if v is not None else ''
+    return f'<{tag}>{escape(v)}</{tag}>' if v else ''
 
 
 def _container(oid, parent, title, count, cls='object.container.storageFolder', extra=''):
@@ -183,28 +189,9 @@ def _vlength(v):
     return _vlen[key]
 
 
-_vpn = {}
-
-
 def _vprofile(v):
-    """テレビ向けの細かい種類（DLNA.ORG_PN）。H.264 の MP4 だけ（中に avc1 があるか）。ないと動画を並べないテレビがある"""
-    key = (v['path'], v.get('mtime'), v.get('size'))
-    if key not in _vpn:
-        pn = ''
-        if v['format'] in ('mp4', 'm4v'):
-            try:
-                size = os.path.getsize(v['path'])
-                with open(v['path'], 'rb') as f:
-                    b = f.read(4 << 20)
-                    if size > 8 << 20:
-                        f.seek(size - (4 << 20))
-                        b += f.read()
-                if b'avc1' in b or b'avc3' in b:
-                    pn = 'DLNA.ORG_PN=AVC_MP4_HP_HD_AAC;'
-            except OSError:
-                pass
-        _vpn[key] = pn
-    return _vpn[key]
+    """テレビ向けの細かい種類（DLNA.ORG_PN）。画質まで調べないと正しい値にならず、違う値だと断る機器があるので付けない"""
+    return ''
 
 
 def _vitem(v, parent, base):
@@ -410,7 +397,7 @@ def soap(lib, which, action_hdr, body, base):
         total = len(kids)
         page = kids[start:start + count] if count else kids[start:start + 5000]
         parts = [f() for f in page]
-    result = DIDL_HEAD + ''.join(parts) + '</DIDL-Lite>'
+    result = BAD_XML.sub('', DIDL_HEAD + ''.join(parts) + '</DIDL-Lite>')
     return _envelope(service, action, [('Result', result), ('NumberReturned', len(parts)), ('TotalMatches', total), ('UpdateID', update_id(lib))])
 
 

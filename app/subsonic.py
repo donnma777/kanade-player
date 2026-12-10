@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import threading
 import time
 import xml.sax.saxutils as sx
@@ -86,7 +87,8 @@ def render(body, fmt, status='ok'):
         return json.dumps({'subsonic-response': {**head, **body}}, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8'
     out = ['<?xml version="1.0" encoding="UTF-8"?>']
     _xml('subsonic-response', {'xmlns': 'http://subsonic.org/restapi', **head, **body}, out)
-    return ''.join(out).encode('utf-8'), 'text/xml; charset=utf-8'
+    # XML に入れられない文字（タグに紛れ込んだ NUL など）は外す。あるとアプリが返事まるごと読めない
+    return re.sub('[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]', '', ''.join(out)).encode('utf-8'), 'text/xml; charset=utf-8'
 
 
 def error(code, msg, fmt):

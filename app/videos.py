@@ -91,8 +91,9 @@ def read_tags(path):
         t = MP4(path).tags or {}
         for k, a in (('title', '\xa9nam'), ('artist', '\xa9ART'), ('album', '\xa9alb'), ('albumartist', 'aART'),
                      ('year', '\xa9day'), ('genre', '\xa9gen')):
-            if t.get(a):
-                out[k] = str(t[a][0])
+            v = str(t[a][0]).replace('\x00', '').strip() if t.get(a) else ''   # 中身が NUL だけのタグがある
+            if v:
+                out[k] = v
         out['has_cover'] = bool(t.get('covr'))
     except Exception:
         out = {}
