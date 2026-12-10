@@ -158,7 +158,7 @@
   <div class="vol"><span>🔈</span><input type="range" id="vol" min="0" max="100" value="80"><span>🔊</span></div>
 </div>
 </div>
-<div class="mini" id="mini"><div class="mprog"><i id="mProg"></i></div><div class="mthumb" id="mArt">♪</div><div class="mm"><b id="mTitle">Kanade</b><small id="mArtist"></small></div><button id="mPlay" title="再生・一時停止">▶</button><button id="mNext" title="次の曲">⏭</button></div>
+<div class="mini" id="mini"><div class="mprog"><i id="mProg"></i></div><div class="mthumb" id="mArt">♪</div><div class="mm"><b id="mTitle">Kanade</b><small id="mArtist"></small></div><button id="mPrev" title="前の曲">⏮</button><button id="mPlay" title="再生・一時停止">▶</button><button id="mNext" title="次の曲">⏭</button></div>
 <main id="main">
   <div class="lib-top">
     <div class="search"><input id="q" type="search" placeholder="曲名・アーティスト・アルバム・名義で探す" enterkeyhint="search" autocomplete="off"></div>
@@ -221,6 +221,7 @@ $('#fullClose').onclick = () => history.back();
 $('#fullQueue').onclick = () => { history.back(); setTimeout(() => drawer('right', true), 60); };
 $('#mPlay').onclick = () => $('#play').click();
 $('#mNext').onclick = () => $('#next').click();
+$('#mPrev').onclick = () => $('#prev').click();
 
 // ---------- 表示 ----------
 function nowItem() { return mode === 'remote' ? ST : (L.queue[L.qi] || {}); }
