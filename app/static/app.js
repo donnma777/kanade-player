@@ -493,12 +493,11 @@ function applyKind() {
   S.tracks = S.allTracks.filter(t => kindOf(t) === S.kind);
   renderKindNav();
 }
+// 左のメニュー：種類ごとの見出し（▸ で開く）。見ている種類の下に 曲・アルバム… を出す（ミュージックをまとめたときと同じ形）
 function renderKindNav() {
-  const n = kindCounts(), ks = Object.keys(S.kindNames).filter(k => k === 'music' || n[k]);
-  const nav = $('#kindNav');
-  nav.hidden = ks.length < 2;   // ミュージックだけなら出さない
-  nav.innerHTML = ks.map(k => `<button data-kind="${k}" class="${k === S.kind ? 'on' : ''}" title="${esc(kindName(k))}の曲だけを見る（アルバム・アーティスト・検索などがこの中だけになります）">${esc(kindName(k))}<span class="cnt">${(n[k] || 0).toLocaleString()}</span></button>`).join('');
+  if ($('#nav').dataset.ready) renderMusicNav();   // 読み込みの途中（メニューを作る前）は作らない
 }
+const kindList = () => { const n = kindCounts(); return { n, ks: Object.keys(S.kindNames).filter(k => k === 'music' || n[k]) }; };
 function setKind(k, quiet) {
   if (k === S.kind) return;
   S.kind = k;
@@ -512,7 +511,6 @@ function kindFallback(test) {
   const t = S.allTracks.find(test);
   if (t && kindOf(t) !== S.kind) setKind(kindOf(t), true);
 }
-$('#kindNav').onclick = e => { const b = e.target.closest('[data-kind]'); if (b) setKind(b.dataset.kind); };
 // 曲の種類を手で決める（右クリック）。null でフォルダ・ジャンルから決める
 async function setTracksKind(ids, kind) {
   try {
@@ -631,7 +629,7 @@ function updateChrome() {
   $('#btnBack').hidden = !S.history.length || localStorage.getItem('mp.showBack') !== '1';   // 戻るボタンは設定で出す
   $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab
     ? (lib || mv) && b.dataset.tab === (mv ? 'videos' : S.tab)
-    : b.dataset.nav === 'library' ? musicNavGrouped && (lib || mv) : !lib && !mv && b.dataset.nav === S.view));
+    : b.dataset.nav === 'library' ? (lib || mv) && (b.classList.contains('kind-head') ? !SIDE.music : musicNavGrouped) : !lib && !mv && b.dataset.nav === S.view));
   $('#nowplayingNav [data-nav="nowplaying"]').classList.toggle('on', S.view === 'nowplaying');
   $('#listeningNav [data-nav="listening"]').classList.toggle('on', S.view === 'listening');
   requestAnimationFrame(dockVideo);   // 描き終わったあと、再生中の画面なら MV をジャケットの場所へ
@@ -10102,11 +10100,18 @@ function applyNavHide() {
 function renderMusicNav() {
   const cdHidden = $('#navCd')?.hidden ?? true;
   const cdBadge = $('#cdBadge')?.textContent || '';
-  const tabs = MUSIC_NAV_ITEMS.map(([key, label, title]) => `<button data-tab="${key}"${title ? ` title="${title}"` : ''}>${label}</button>`).join('');
-  const grouped = musicNavGrouped
-    ? `<button data-nav="library"><span><i class="caret" data-subtoggle title="開く・たたむ">▸</i>ミュージック</span></button><div class="subnav" id="libSub">${tabs}</div>`
-    : tabs;
+  const tabs = MUSIC_NAV_ITEMS.filter(([key]) => key !== 'videos' || S.kind === 'music').map(([key, label, title]) => `<button data-tab="${key}"${title ? ` title="${title}"` : ''}>${label}</button>`).join('');
+  const { n, ks } = kindList();
+  // ポッドキャスト・ASMR などがあれば、種類ごとの見出しに。開くのは見ている種類だけ
+  const grouped = ks.length > 1
+    ? ks.map(k => k === S.kind
+      ? `<button data-nav="library" class="kind-head"><span><i class="caret" data-subtoggle title="開く・たたむ">▸</i>${esc(kindName(k))}</span><span class="n">${(n[k] || 0).toLocaleString()}</span></button><div class="subnav" id="libSub">${tabs}</div>`
+      : `<button data-kindhead="${k}" class="kind-head" title="${esc(kindName(k))}を開く（アルバム・アーティスト・検索などがこの中だけになります）"><span><i class="caret off">▸</i>${esc(kindName(k))}</span><span class="n">${(n[k] || 0).toLocaleString()}</span></button>`).join('')
+    : musicNavGrouped
+      ? `<button data-nav="library"><span><i class="caret" data-subtoggle title="開く・たたむ">▸</i>ミュージック</span></button><div class="subnav" id="libSub">${tabs}</div>`
+      : tabs;
   $('#nav').innerHTML = `${grouped}<button data-nav="cd" id="navCd"${cdHidden ? ' hidden' : ''} title="CD を取り込む">CD の取り込み <span class="badge cd-badge" id="cdBadge">${esc(cdBadge)}</span></button>`;
+  $('#nav').dataset.ready = '1';
   applyNavHide();
   updateChrome();
 }
@@ -10160,7 +10165,7 @@ const toggleSide = () => {
 narrowMQ.addEventListener('change', () => setDrawer(false));
 document.addEventListener('mousedown', e => { if ($('.app').classList.contains('side-open') && !e.target.closest('.side, #btnSide, .menu')) setDrawer(false); });
 $('.side').addEventListener('click', e => {
-  if (narrowMQ.matches && e.target.closest('button[data-nav], button[data-tab], #plNav button, #labelNav button, #ratingNav button, #devNav button, #nowplayingNav button, #listeningNav button')) setTimeout(() => setDrawer(false), 80);
+  if (narrowMQ.matches && e.target.closest('button[data-nav], button[data-tab], button[data-kindhead], #plNav button, #labelNav button, #ratingNav button, #devNav button, #nowplayingNav button, #listeningNav button')) setTimeout(() => setDrawer(false), 80);
 });
 $('#btnSide').onclick = toggleSide;
 document.addEventListener('keydown', e => {
@@ -10170,7 +10175,9 @@ renderMusicNav();
 applySide();
 
 $('#nav').onclick = async e => {
-  if (e.target.closest('[data-subtoggle]')) { SIDE.music = !SIDE.music; applySide(); return; }
+  if (e.target.closest('[data-subtoggle]')) { SIDE.music = !SIDE.music; applySide(); updateChrome(); return; }
+  const kh = e.target.closest('[data-kindhead]');
+  if (kh) { SIDE.music = true; applySide(); setKind(kh.dataset.kindhead); return; }
   const tab = e.target.closest('button[data-tab]');
   if (tab) { navigate(tab.dataset.tab); return; }
   const b = e.target.closest('button[data-nav]');
