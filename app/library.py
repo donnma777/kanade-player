@@ -286,6 +286,22 @@ class Library:
                               (max(0, min(86400, float(seconds or 0))), int(event_id)))
             self.conn.commit()
 
+    def related(self, tid, window=1800, limit=40):
+        """おすすめ用：この曲の前後（30 分以内）によく聴いた曲と、同じプレイリストに入っている曲"""
+        with self.lock:
+            # 2 回以上いっしょに聴いた曲だけ。よく聴く曲ばかりにならないよう、その曲の再生回数で割る
+            hist = self.conn.execute('''SELECT e2.track_id AS id, COUNT(DISTINCT e1.id) AS n,
+                (SELECT COUNT(*) FROM listening_events x WHERE x.track_id=e2.track_id) AS tot FROM listening_events e1
+                JOIN listening_events e2 ON e2.played_at BETWEEN e1.played_at - ? AND e1.played_at + ? AND e2.track_id != e1.track_id
+                WHERE e1.track_id=? GROUP BY e2.track_id HAVING n >= 2 ORDER BY n DESC LIMIT ?''', (window, window, tid, limit * 3)).fetchall()
+            pl = self.conn.execute('''SELECT b.track_id AS id, COUNT(DISTINCT b.playlist_id) AS n FROM playlist_items a
+                JOIN playlist_items b ON b.playlist_id=a.playlist_id AND b.track_id != a.track_id
+                WHERE a.track_id=? GROUP BY b.track_id ORDER BY n DESC LIMIT ?''', (tid, limit)).fetchall()
+        score = {}
+        for r in hist: score[r['id']] = score.get(r['id'], 0) + 2 * r['n'] / max(1, r['tot']) ** 0.5
+        for r in pl: score[r['id']] = score.get(r['id'], 0) + r['n']
+        return [{'id': k, 'score': v} for k, v in sorted(score.items(), key=lambda kv: -kv[1])[:limit]]
+
     def listening_summary(self, start, end):
         with self.lock:
             rows = self.conn.execute('''SELECT e.played_at, e.seconds, t.title, t.artist, t.albumartist, t.album, t.genre

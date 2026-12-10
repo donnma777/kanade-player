@@ -5600,7 +5600,7 @@ async function renderNowInfo(t, target = null) {
 
 function showNowPlaying(c) {
   S.mode = 'now';
-  if (!['queue', 'lyrics', 'info'].includes(S.npTab)) S.npTab = 'queue';
+  if (!['queue', 'lyrics', 'info', 'recs'].includes(S.npTab)) S.npTab = 'queue';
   $('#viewTitle').textContent = VIEW_TITLES.nowplaying;
   const t = S.byId.get(S.queue[S.qi]);
   if (!t) { c.innerHTML = '<div class="empty-msg">再生している曲はありません。</div>'; return; }
@@ -5615,13 +5615,15 @@ function showNowPlaying(c) {
       </div>
     </div>
     <div class="np-right">
-      <div class="np-tabs"><button data-np="queue" class="${S.npTab === 'queue' ? 'on' : ''}">キュー</button><button data-np="lyrics" class="${S.npTab === 'lyrics' ? 'on' : ''}">歌詞</button><button data-np="info" class="${S.npTab === 'info' ? 'on' : ''}">基本情報</button></div>
+      <div class="np-tabs"><button data-np="queue" class="${S.npTab === 'queue' ? 'on' : ''}">キュー</button><button data-np="lyrics" class="${S.npTab === 'lyrics' ? 'on' : ''}">歌詞</button><button data-np="info" class="${S.npTab === 'info' ? 'on' : ''}">基本情報</button><button data-np="recs" class="${S.npTab === 'recs' ? 'on' : ''}">おすすめ</button></div>
       <div id="npQueue" ${S.npTab === 'queue' ? '' : 'hidden'}></div>
       <div id="npLyrics" class="np-lyrics" ${S.npTab === 'lyrics' ? '' : 'hidden'}><span class="muted">読み込んでいます…</span></div>
       <div id="npInfo" class="np-info" ${S.npTab === 'info' ? '' : 'hidden'}><span class="muted">読み込んでいます…</span></div>
+      <div id="npRecs" class="np-recs" ${S.npTab === 'recs' ? '' : 'hidden'}></div>
     </div></div>`;
   renderQueueInto($('#npQueue'));
   if (S.npTab === 'info') renderNowInfo(t);
+  if (S.npTab === 'recs') renderRecs(t, $('#npRecs'));
   if (S.npTab === 'queue') renderQueueInto($('#npQueue'));
   $('.np-tabs', c).onclick = e => {
     const b = e.target.closest('[data-np]');
@@ -5632,8 +5634,10 @@ function showNowPlaying(c) {
     $('#npQueue').hidden = S.npTab !== 'queue';
     $('#npLyrics').hidden = S.npTab !== 'lyrics';
     $('#npInfo').hidden = S.npTab !== 'info';
+    $('#npRecs').hidden = S.npTab !== 'recs';
     if (S.npTab === 'queue') { delete $('.np-right', c).dataset.qcur; renderQueueInto($('#npQueue')); }
     if (S.npTab === 'info') renderNowInfo(t);
+    if (S.npTab === 'recs') renderRecs(t, $('#npRecs'));
     if (S.lrc) { S.lrc.cur = -2; updateLrc(curTime()); }
   };
   getLyrics(t).then(({ text, online }) => {
@@ -5641,6 +5645,91 @@ function showNowPlaying(c) {
     if (!el || S.queue[S.qi] !== t.id) return;
     renderLyrics(el, t.id, text, online);
   }).catch(() => {});
+}
+
+// ---------- おすすめ（この PC の中だけで選ぶ：聴いた記録・プレイリスト・同じアーティスト・ジャンルと年代） ----------
+const REC = { cache: new Map(), shuffle: 0 };
+const recYear = x => parseInt(String(x.year || '').slice(0, 4), 10) || 0;
+const recGenres = x => new Set(normStr(x.genre).split(/[\/;,、・|]+/).map(s => s.trim()).filter(Boolean));
+const recArtist = x => normStr(tArtist(x)).trim();
+async function renderRecs(t, el) {
+  if (!el) return;
+  if (!t) { el.innerHTML = '<div class="empty-msg">再生中の曲がありません。</div>'; return; }
+  let rel = REC.cache.get(t.id);
+  if (!rel) {
+    if (!el.firstChild) el.innerHTML = '<span class="muted">探しています…</span>';
+    try { rel = await api('/api/related/' + t.id); } catch { rel = { together: [] }; }
+    REC.cache.set(t.id, rel);
+    if (REC.cache.size > 50) REC.cache.delete(REC.cache.keys().next().value);
+  }
+  if (!el.isConnected || S.byId.get(S.queue[S.qi]) !== t) return;
+  const coming = new Set(S.queue.slice(S.qi));   // これから流れる曲は出さない
+  const seen = new Set();
+  const take = (arr, n) => {
+    const out = [];
+    for (const x of arr) {
+      if (out.length >= n) break;
+      if (!x || x.id === t.id || x.isVideo || x.vid || x.no_play || coming.has(x.id) || seen.has(x.id)) continue;
+      seen.add(x.id); out.push(x);
+    }
+    return out;
+  };
+  const pop = x => ((x.rating || 0) >= 4 ? 1 : 0) + Math.min(1.5, Math.log10(1 + (x.play_count || 0)));
+  const ar = recArtist(t);
+  // 同じ点数の中では「入れ替える」ごとに順番を変える（いつも同じ曲ばかりにならないように）
+  const jitter = x => (((x.id + 1) * 2654435761 + (t.id + REC.shuffle * 7919) * 40503) >>> 0) % 1000 / 1000;
+  const together = take(rel.together.map(r => S.byId.get(r.id)).filter(x => x && (!ar || recArtist(x) !== ar)), 8);   // 同じアーティストは下の欄で
+  const same = ar ? take(S.tracks.filter(x => recArtist(x) === ar)
+    .sort((a, b) => (a.album === t.album) - (b.album === t.album) || pop(b) + jitter(b) - pop(a) - jitter(a)), 8) : [];
+  const g0 = recGenres(t), y0 = recYear(t);
+  const similar = take(S.tracks.map(x => {
+    if (!x || recArtist(x) === ar) return null;
+    let s = 0;
+    for (const g of recGenres(x)) if (g0.has(g)) s += 3;
+    if (t.composer && x.composer && normStr(x.composer) === normStr(t.composer)) s += 3;
+    if (!s) return null;   // ジャンルか作曲者が同じ曲だけ
+    const y = recYear(x), d = y0 && y ? Math.abs(y - y0) : 99;
+    s += d <= 2 ? 2 : d <= 6 ? 1 : 0;
+    return [s + pop(x) + jitter(x) * 2, x];
+  }).filter(Boolean).sort((a, b) => b[0] - a[0]).map(p => p[1]), 12);
+  const why = [g0.size ? 'ジャンル' : '', t.composer ? '作曲者' : '', y0 ? '年代' : ''].filter(Boolean).join('・');
+  const sec = (key, title, note, list) => !list.length ? '' : `<div class="rec-sec" data-rec="${key}">
+      <div class="rec-head"><div><b>${esc(title)}</b><small>${esc(note)}</small></div>
+        <button class="ghost mini" data-rec-act="next" title="この ${list.length} 曲を、今の曲の次に入れる">次に再生</button>
+        <button class="ghost mini" data-rec-act="add" title="この ${list.length} 曲を、キューの最後に足す">キューに足す</button></div>
+      ${list.map(x => {
+        const art = trackArt(x);
+        return `<div class="qitem rec-item" data-id="${x.id}" title="押すとすぐ再生（右クリックでメニュー）">
+          ${art ? `<img class="q-art" src="${esc(art)}" alt="" loading="lazy" draggable="false">` : '<span class="q-art q-art-empty">♪</span>'}
+          <div class="qi"><div>${esc(tTitle(x))}</div><div class="a">${esc([tArtist(x), x.album].filter(Boolean).join(' — '))}</div></div>
+          <span class="muted">${fmt(x.duration)}</span>
+          <button class="ghost" data-rec-next title="次に再生">＋</button></div>`;
+      }).join('')}</div>`;
+  const html = sec('together', 'よく一緒に聴いている曲', 'ほかのアーティスト。この曲の前後に聴いた記録・同じプレイリストから', together)
+    + sec('same', `${tArtist(t) || 'このアーティスト'} のほかの曲`, 'ほかのアルバムを先に', same)
+    + sec('similar', '似ている曲', `${why || 'ジャンル'}が近いほかのアーティスト`, similar);
+  el.innerHTML = html ? html + '<div class="rec-foot"><button class="ghost" data-rec-act="shuffle" title="ほかの候補を出す">⟳ 入れ替える</button><span class="muted">この PC の中の曲・聴いた記録だけで選んでいます</span></div>'
+    : `<div class="empty-msg">おすすめを出せる曲が見つかりませんでした。<br><small class="muted">ジャンル・年・アーティストのタグや、聴いた記録が増えると出てきます。</small></div>`;
+  const lists = { together, same, similar };
+  el.onclick = e => {
+    const act = e.target.closest('[data-rec-act]')?.dataset.recAct;
+    if (act === 'shuffle') { REC.shuffle++; renderRecs(t, el); return; }
+    if (act) { addToQueue(lists[e.target.closest('[data-rec]').dataset.rec].map(x => x.id), act === 'next'); return; }
+    const row = e.target.closest('.rec-item');
+    if (!row) return;
+    const id = +row.dataset.id;
+    if (e.target.closest('[data-rec-next]')) { addToQueue([id], true); return; }
+    S.queue.splice(S.qi + 1, 0, id); S.qi++;   // すぐ再生（キューの今の曲の次に入れて進む）
+    playCurrent();
+    saveState();
+  };
+  el.oncontextmenu = e => {
+    const row = e.target.closest('.rec-item');
+    if (!row) return;
+    e.preventDefault();
+    const id = +row.dataset.id;
+    showMenu(e.clientX, e.clientY, trackMenu([id], { editTags: async () => { S.sel = new Set([id]); await openPanel('tags'); } }));
+  };
 }
 
 // ---------- 歌詞（LRC の時刻つきなら、今の行を光らせて送る） ----------
@@ -5904,6 +5993,11 @@ function renderQueueInto(el) {
       if (t) getLyrics(t).then(({ text, online }) => {
         if (lyricEl?.isConnected && S.queue[S.qi] === t.id) renderLyrics(lyricEl, t.id, text, online);
       });
+      return;
+    }
+    if (S.queueTab === 'recs') {
+      el.innerHTML = '<div id="queueRecs" class="np-recs"></div>';
+      renderRecs(S.byId.get(S.queue[S.qi]), $('#queueRecs'));
       return;
     }
     if (S.queueTab === 'info') {

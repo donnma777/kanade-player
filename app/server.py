@@ -1435,6 +1435,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(CAST.status())
         if path == '/api/cast/members':
             return self._json({'members': CAST.members()})
+        m = re.fullmatch(r'/api/related/(\d+)', path)   # 再生中の「おすすめ」
+        if m:
+            return self._json({'together': lib.related(int(m.group(1)))})
         m = re.fullmatch(r'/api/tracks/(\d+)/info', path)
         if m:
             t = self._track(m.group(1))
