@@ -500,11 +500,12 @@ async function pollStatus() {
 // ---------- 画面の切り替え ----------
 
 // push=true：今の画面を「戻る」の履歴に積む（ブラウザのように。進む履歴は消える）。同じ画面へは積まない
-async function navigate(view, arg = null, push = true, scroll = 0) {
+async function navigate(view, arg = null, push = true, scroll = 0, settingsTab = '') {
   if (!(await confirmDiscard())) return;
-  if (push && view === S.view && arg === S.arg) push = false;
+  if (push && view === S.view && arg === S.arg && !settingsTab) push = false;
   if (push) {
-    S.history.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop });
+    // settingsTab：設定から開いた画面。「戻る」で設定（そのタブ）に戻れるように覚える
+    S.history.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop, ...(settingsTab ? { settings: settingsTab } : {}) });
     if (S.history.length > 100) S.history.shift();
     S.fwd = [];
   }
@@ -532,7 +533,7 @@ function goHistory(dir) {
   while ((h = from.pop()) && !historyOk(h));
   if (!h) return;
   to.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop });
-  navigate(h.view, h.arg, false, h.scroll);
+  navigate(h.view, h.arg, false, h.scroll).then(() => { if (h.settings && dir < 0) openSettings(h.settings); });
 }
 const goBack = () => goHistory(-1), goForward = () => goHistory(1);
 // 設定を開いているときの「戻る」（マウスの横のボタン・Alt+←）：設定を閉じて、元の画面へ。
@@ -7321,18 +7322,19 @@ async function renderOrgCards() {
     if (!b) return;
     $('#settings').close();
     ORG.tab = b.dataset.org;
-    navigate('organize', b.dataset.org);
+    navigate('organize', b.dataset.org, true, 0, 'org');
   };
 }
 // 「並べ方を変える…」のボタン（設定のライブラリ・取り込みの画面）：「整理」→「ファイル名の整理」を開く
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-go-rename]');
   if (!b) return;
+  const fromSet = $('#settings').open ? S.setTab : '';
   for (const id of ['#settings', '#importDlg']) if ($(id)?.open) $(id).close();
   ORG.tab = 'rename';
   ORG.rnKind = b.dataset.goRename === 'mv' ? 'mv' : 'track';
   if (ORG.rnKind === 'mv') { ORG.mvPattern = null; ORG.mvRename = null; }   // 設定で選んでいる MV の並べ方から始める
-  navigate('organize', 'rename');
+  navigate('organize', 'rename', true, 0, fromSet);
 });
 const ORG_TABS = [
   ['cleanup', '片付け'], ['dupes', '重複かも'], ['variants', '表記ゆれ'],
