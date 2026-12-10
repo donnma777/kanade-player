@@ -1222,6 +1222,9 @@ body.org-mode .side > :not(#setSide) { display: none !important; }
 .ftree-dirs.has-tracks { flex: none; max-height: 38%; overflow-y: auto; }
 .ftree-sec { padding: 8px 22px 0; font-size: 12px; }
 .ftree .gthumb { font-size: 22px; }
+.ftree .glist.as-list { --gcols: 40px minmax(180px, 3fr) minmax(120px, 3fr) 64px 64px; }
+.ftree .glist.as-list .gthumb { display: grid; place-items: center; font-size: 20px; }
+.ftree .glist.as-list .gm .num, .ftree .glist.as-list .glist-head .num { text-align: right; }
 
 /* アンインストールの画面：長い場所は折り返す */
 #uninstPlan code { word-break: break-all; }

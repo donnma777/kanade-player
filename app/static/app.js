@@ -1942,9 +1942,12 @@ function showGroups(c, type, tracksIn = null, onPick = null) {   // tracksIn・o
 // フォルダのタブの上の切り替え：「一覧」（曲の入ったフォルダを全部並べる）と「フォルダをたどる」
 function folderViewToggle(count) {
   const tree = localStorage.getItem('mp.folderView') === 'tree';
-  return `<div class="g-toggle"><div class="seg"><button data-fv="list" class="${tree ? '' : 'on'}" title="曲の入ったフォルダを全部並べる">一覧</button><button data-fv="tree" class="${tree ? 'on' : ''}" title="エクスプローラーのように、読み込むフォルダから下へたどる">フォルダをたどる</button></div><span class="muted">${esc(count)}</span></div>`;
+  return `<div class="g-toggle"><div class="seg"><button data-fv="list" class="${tree ? '' : 'on'}" title="曲の入ったフォルダを全部並べる">一覧</button><button data-fv="tree" class="${tree ? 'on' : ''}" title="エクスプローラーのように、読み込むフォルダから下へたどる">フォルダをたどる</button></div><span class="muted">${esc(count)}</span>`
+    + (tree ? `<span class="sp" style="flex:1"></span><div class="seg"><button data-gv="tile" class="${grpView() === 'list' ? '' : 'on'}" title="タイル">▦</button><button data-gv="list" class="${grpView() === 'list' ? 'on' : ''}" title="一覧（1 行ずつ）">☰</button></div>` : '') + '</div>';
 }
 function bindFolderView(e) {
+  const gv = e.target.closest('[data-gv]');
+  if (gv) { localStorage.setItem('mp.grpView', gv.dataset.gv); render(); return true; }   // ▦／☰（ほかのタブの一覧と同じ設定）
   const b = e.target.closest('[data-fv]');
   if (!b) return false;
   localStorage.setItem('mp.folderView', b.dataset.fv);
@@ -1992,16 +1995,20 @@ async function showFolderTree(c) {
     for (const seg of path.slice(p.length).split(/[\\/]/).filter(Boolean)) { p += '\\' + seg; crumbs.push({ label: seg, path: p }); }
   }
   const count = (n, v) => [n || !v ? `${n}曲` : '', v ? `MV ${v}本` : ''].filter(Boolean).join(' · ');
+  const asList = grpView() === 'list';
+  // 1 行ずつ：名前・場所・曲・MV の列
+  const lhead = asList ? `<div class="glist-head"><span></span><span>名前</span><span>${path ? '' : '場所'}</span><span class="num">曲</span><span class="num">MV</span></div>` : '';
+  const lcells = (where, n, v) => asList ? `<span class="gm"><span title="${esc(where || '')}">${esc(where || '')}</span><span class="num">${n || ''}</span><span class="num">${v || ''}</span></span>` : '';
   here.sort((a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0) || collator.compare(a.file || a.path, b.file || b.path));
   const ids = here.map(t => t.id);
   c.innerHTML = folderViewToggle(path ? `${rows.length}フォルダ · ${count(here.length, vhere.length)}` : `${rows.length}フォルダ`)
     + `<div class="detail${here.length ? ' fill' : ''} ftree">
       <div class="ftree-crumb">${crumbs.map((x, i) => i === crumbs.length - 1 ? `<b>${esc(x.label)}</b>` : `<button class="ghost" data-fpath="${esc(x.path)}">${esc(x.label)}</button><span class="muted">›</span>`).join('')}
         <span class="sp"></span>${path ? `${ids.length ? '<button data-fact="play">▶ 再生</button>' : ''}<button class="ghost" data-fact="open" title="エクスプローラーで開く">エクスプローラーで開く</button>` : ''}</div>
-      ${rows.length ? `<div class="glist ftree-dirs${here.length ? ' has-tracks' : ''}">${rows.map((g, i) => `<button class="gitem" data-fi="${i}" title="${esc(g.path)}">
+      ${rows.length ? `<div class="glist ftree-dirs${here.length ? ' has-tracks' : ''}${asList ? ' as-list' : ''}">${lhead}${rows.map((g, i) => `<button class="gitem" data-fi="${i}" title="${esc(g.path)}">
         <span class="gthumb">${g.tracks.length && albumArt(g.tracks) ? `<img loading="lazy" src="${albumArt(g.tracks)}" alt="">` : '📁'}</span>
-        <span class="gtext"><b>${esc(g.name)}</b>${g.where ? `<small>${esc(g.where)}</small>` : ''}<small>${count(g.tracks.length, g.videos)}</small></span></button>`).join('')}</div>` : ''}
-      ${vhere.length ? `<div class="ftree-sec muted">ミュージックビデオ</div><div class="glist">${vhere.map(v => `<button class="gitem" data-fv-id="${esc(v.id)}" title="${esc(v.path)}"><span class="gthumb">🎬</span><span class="gtext"><b>${esc(v.name)}</b><small>MV · ${fmtSize(v.size || 0)}</small></span></button>`).join('')}</div>` : ''}
+        <span class="gtext"><b>${esc(g.name)}</b>${g.where ? `<small>${esc(g.where)}</small>` : ''}<small>${count(g.tracks.length, g.videos)}</small></span>${lcells(g.where, g.tracks.length, g.videos)}</button>`).join('')}</div>` : ''}
+      ${vhere.length ? `<div class="ftree-sec muted">ミュージックビデオ</div><div class="glist${asList ? ' as-list' : ''}">${vhere.map(v => `<button class="gitem" data-fv-id="${esc(v.id)}" title="${esc(v.path)}"><span class="gthumb">🎬</span><span class="gtext"><b>${esc(v.name)}</b><small>MV · ${fmtSize(v.size || 0)}</small></span>${asList ? `<span class="gm"><span>MV</span><span></span><span class="num">${fmtSize(v.size || 0)}</span></span>` : ''}</button>`).join('')}</div>` : ''}
       ${!rows.length && !here.length && !vhere.length ? `<div class="empty-msg">${path ? '何もありません。' : '読み込むフォルダがありません。設定の「ライブラリ」で選んでください。'}</div>` : ''}
     </div>`;
   const d = $('.ftree', c);
