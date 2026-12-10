@@ -3995,7 +3995,7 @@ $('#volume').addEventListener('input', () => {
     // キャスト中は機器の音量を変える
     S.volTouched = Date.now();
     clearTimeout(volTimer);
-    volTimer = setTimeout(() => castCtl('VOLUME', +$('#volume').value / 100), 120);
+    volTimer = setTimeout(() => castCtl('VOLUME', +$('#volume').value / 100).then(() => { if (S.cast?.group && !$('#castPop').hidden) setTimeout(loadZone, 700); }), 120);
     return;
   }
   setVolume(); saveState();
@@ -4213,10 +4213,11 @@ const EQ_PRESETS = {
   loudness: ['小さい音でも聴きやすく', [5, 4, 1, 0, -1, 0, -1, 0, 3, 5]],
 };
 const PB = Object.assign({ sinkId: '', sinkLabel: '', rg: 'off', rgPre: 0, eqOn: false, eqPreset: 'flat', eq: EQ_PRESETS.flat[1].slice(), eqUser: [], resume: false, xfade: 0, xfAlbum: true, rate: 1, karaoke: false,
-  fxMode: 'off', fxEffects: ['spectrum'], fxStyle: 'auto', tagQuickEditLock: false },
+  fxMode: 'off', fxEffects: ['spectrum'], fxStyle: 'auto', tagQuickEditLock: false, multi: [], mainVol: 1, mainDelay: 0 },
   JSON.parse(localStorage.getItem('mp.playback') || '{}'));
 const savePB = () => localStorage.setItem('mp.playback', JSON.stringify(PB));
 if (!Array.isArray(PB.eqUser)) PB.eqUser = [];
+if (!Array.isArray(PB.multi)) PB.multi = [];
 // プリセットの名前と帯（もとからあるもの・自分で名前を付けたもの〈u:番号〉）
 function eqPresetInfo(key) {
   if (EQ_PRESETS[key]) return { name: EQ_PRESETS[key][0], eq: EQ_PRESETS[key][1] };
@@ -4244,7 +4245,10 @@ function ensureGraph() {
     analyser.smoothingTimeConstant = 0.82;
     const inG = ctx.createGain(), outG = ctx.createGain(), pre = ctx.createGain();
     src.connect(inG); inG.connect(pre);
-    [...filters, gain, analyser, ctx.destination].reduce((a, b) => (a.connect(b), b));
+    [...filters, gain, analyser].reduce((a, b) => (a.connect(b), b));
+    // ここから先は機器ごと。いつもの機器（mainG → mainD → 再生機器）と、同時に鳴らすほかの機器（applyMulti）
+    const mainG = ctx.createGain(), mainD = ctx.createDelay(1);
+    analyser.connect(mainG); mainG.connect(mainD); mainD.connect(ctx.destination);
     // クロスフェードで終わりかけの曲を鳴らす（同じ EQ・音量・再生機器を通る）
     ctx.createMediaElementSource(AUDS[1]).connect(outG);
     outG.connect(pre);
@@ -4263,11 +4267,12 @@ function ensureGraph() {
     side.connect(hp); hp.connect(merge, 0, 0); hp.connect(merge, 0, 1);
     merge.connect(kOut); pre.connect(lp); lp.connect(kOut);
     kOut.connect(wet); wet.connect(filters[0]);
-    G = { ctx, filters, gain, analyser, inG, outG, dry, wet, gainOf: el => (el === AUDS[0] ? inG : outG) };
+    G = { ctx, filters, gain, analyser, inG, outG, dry, wet, mainG, mainD, extras: new Map(), gainOf: el => (el === AUDS[0] ? inG : outG) };
     applyKaraoke(true);
     applyEq();
     applyGain();
     applySink(true);
+    applyMulti();
   } catch (e) {
     console.error(e);
   }
@@ -4310,6 +4315,57 @@ async function applySink(quiet = false) {
     }
     return false;
   }
+}
+
+// 同時に鳴らす（このパソコンにつないだ別の機器。例：スピーカー＋Bluetooth のヘッドホン）
+// 同じ音（EQ・音量のあと）を MediaStream にして、機器ごとの <audio> から出す。機器ごとに音量と「遅らせる」を持つ
+const multiFail = new Set();   // 今は鳴らせない機器（抜かれた など）
+const multiOn = () => PB.multi.filter(m => m.id && m.id !== (PB.sinkId || ''));
+async function applyMulti() {
+  if (!G) return;
+  const t = G.ctx.currentTime, many = multiOn().length > 0;
+  G.mainG.gain.setTargetAtTime(many ? PB.mainVol : 1, t, 0.03);
+  G.mainD.delayTime.setTargetAtTime(many ? PB.mainDelay / 1000 : 0, t, 0.05);
+  const want = new Map(multiOn().filter(m => !multiFail.has(m.id)).map(m => [m.id, m]));
+  for (const [id, x] of G.extras) {
+    if (want.has(id)) continue;
+    x.el.pause(); x.el.srcObject = null; x.g.disconnect(); G.extras.delete(id);
+  }
+  for (const [id, m] of want) {
+    let x = G.extras.get(id);
+    if (!x) {
+      const g = G.ctx.createGain(), d = G.ctx.createDelay(1), dest = G.ctx.createMediaStreamDestination();
+      G.analyser.connect(g); g.connect(d); d.connect(dest);
+      const el = new Audio();
+      el.srcObject = dest.stream;
+      x = { g, d, el };
+      G.extras.set(id, x);
+      try { await el.setSinkId(id); } catch {
+        g.disconnect(); G.extras.delete(id); multiFail.add(id);
+        toast(`「${m.label || '機器'}」が見つからないので、同時に鳴らすのを休みます（つなぎ直すと戻ります）`, true);
+        continue;
+      }
+      el.play().catch(() => { /* 再生を始めたときにもう一度 */ });
+    }
+    x.g.gain.setTargetAtTime(m.vol ?? 1, t, 0.03);
+    x.d.delayTime.setTargetAtTime((m.delay || 0) / 1000, t, 0.05);
+  }
+}
+
+function renderMultiPane() {
+  const box = $('#multiPane');
+  if (!box) return;
+  const on = multiOn();
+  if (!on.length || casting()) { box.innerHTML = ''; return; }
+  const row = (key, name, vol, delay, extra) => `<div class="mp-row" data-mk="${esc(key)}">
+    <span class="nm" title="${esc(name)}">${esc(name)}</span>
+    <input type="range" min="0" max="100" step="1" value="${Math.round((vol ?? 1) * 100)}" data-mv title="この機器の音量">
+    <label class="mp-delay" title="この機器の音を遅らせる（ミリ秒）"><input type="number" min="0" max="1000" step="10" value="${delay || 0}" data-md>ms</label>
+    ${extra ? '<button class="ghost" data-mx title="同時に鳴らすのをやめる">✕</button>' : '<span class="mp-x"></span>'}</div>`;
+  box.innerHTML = '<div class="cast-sec">同時に鳴らす機器ごとの音量・遅らせる</div>' +
+    row('', PB.sinkId ? PB.sinkLabel : 'Windows の既定の機器', PB.mainVol, PB.mainDelay, false) +
+    on.map(m => row(m.id, (m.label || '機器') + (multiFail.has(m.id) ? '（つながっていません）' : ''), m.vol, m.delay, true)).join('') +
+    '<p class="muted cast-note">再生バーの音量は、全部の機器をまとめて上下します。Bluetooth は音が遅れて届くので、ずれて聞こえるときは<b>ほかの機器</b>の「ms」を増やしてそろえます（目安 100〜300）。</p>';
 }
 
 async function listOutputs(askNames) {
@@ -4561,8 +4617,10 @@ $('#lbToggle').onchange = e => scrobOp('toggle', { service: 'listenbrainz', on: 
 $('#xfSel').onchange = e => { PB.xfade = +e.target.value; savePB(); $('#xfAlbum').disabled = !PB.xfade; };
 $('#xfAlbum').onchange = e => { PB.xfAlbum = e.target.checked; savePB(); };
 $('#gapless').onchange = e => { PB.gapless = e.target.checked; savePB(); if (!PB.gapless) gapCancel(); };
-onAudio('play', () => { const g = ensureGraph(); g?.ctx.resume(); });
+onAudio('play', () => { const g = ensureGraph(); g?.ctx.resume(); for (const x of g?.extras.values() || []) if (x.el.paused) x.el.play().catch(() => {}); });
 navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
+  // 同時に鳴らす機器：つなぎ直されたらもう一度
+  if (multiFail.size) { multiFail.clear(); applyMulti().then(renderMultiPane); }
   // 選んでいた機器が抜かれたら既定に戻す
   if (!PB.sinkId) return;
   const outs = await listOutputs(false).catch(() => []);
@@ -4666,7 +4724,7 @@ function updateCastUI() {
   // スピーカーのボタン：このパソコンで鳴らす機器（既定以外を選んでいるときだけ名前を出す）
   const o = $('#btnOut');
   o.classList.toggle('dim', casting());
-  $('#outName').textContent = !casting() && PB.sinkId ? shortLabel(PB.sinkLabel) : '';
+  $('#outName').textContent = casting() ? '' : (PB.sinkId ? shortLabel(PB.sinkLabel) : '') + ((n => n ? ` ＋${n}` : '')(multiOn().filter(m => !multiFail.has(m.id)).length));
   o.title = `このパソコンで鳴らす機器：${PB.sinkId ? PB.sinkLabel : 'Windows の既定の機器'}${casting() ? '（今はキャスト中）' : ''}`;
   $('#bigCast').textContent = casting() ? `${S.cast.name}へキャスト中` : '';
   $('#btnEq').disabled = casting();  // イコライザー・音量をそろえるは、このパソコンで鳴らすときだけ
@@ -4684,8 +4742,10 @@ function renderOutList() {
   // このパソコンから鳴らす機器（スピーカー・HDMI のテレビ・Bluetooth の Echo など）
   $('#outList').innerHTML = [{ deviceId: '', label: 'Windows の既定の機器' }, ...localOuts].map((d, i) => {
     const on = (PB.sinkId || '') === d.deviceId;
-    return `<button data-local="${i}" class="${on ? 'on' : ''}"><span class="ic">${i ? outIcon(d.label) : '💻'}</span>
-      <span class="nm">${esc(d.label || `機器 ${i}`)}</span>${on ? '<span>✓</span>' : ''}</button>`;
+    const also = i && !on && !casting()
+      ? `<label class="out-also" title="いつもの機器といっしょに、この機器でも鳴らす"><input type="checkbox" data-also="${i}" ${PB.multi.some(m => m.id === d.deviceId) ? 'checked' : ''}>同時に</label>` : '';
+    return `<div class="out-row"><button data-local="${i}" class="${on ? 'on' : ''}"><span class="ic">${i ? outIcon(d.label) : '💻'}</span>
+      <span class="nm">${esc(d.label || `機器 ${i}`)}</span>${on ? '<span>✓</span>' : ''}</button>${also}</div>`;
   }).join('') + (casting() ? '<div class="muted" style="padding:6px 10px;font-size:12px">選ぶと、キャストをやめてこのパソコンで鳴らします。</div>' : '');
 }
 
@@ -4701,7 +4761,47 @@ function renderCastList() {
     }).join('')
       : '<div class="muted" style="padding:8px 10px">見つかりませんでした。機器の電源と、同じ Wi-Fi につながっているかを確かめてください。</div>';
   $('#castList').innerHTML = net + off;
+  renderZone();
 }
+
+// グループに流しているときの、中のスピーカーごとの音量（グループ全体は再生バーの音量）
+let zoneTouched = 0;
+function renderZone(force) {
+  const box = $('#zonePane');
+  const zone = casting() && S.cast.group ? (S.castZone || []) : [];
+  if (!zone.length) { box.innerHTML = ''; return; }
+  // つまみを動かしている間は書き直さない
+  if (!force && (Date.now() - zoneTouched < 1500 || box.contains(document.activeElement) && document.activeElement.type === 'range')) return;
+  box.innerHTML = '<div class="cast-sec">スピーカーごとの音量</div>' + zone.map(z => `<div class="mp-row" data-zid="${esc(z.id)}">
+    <button class="ghost" data-zmute title="${z.muted ? '消音をやめる' : '消音'}">${z.muted ? '🔇' : '🔈'}</button>
+    <span class="nm" title="${esc(z.name)}">${esc(z.name)}</span>
+    <input type="range" min="0" max="100" step="1" value="${Math.round((z.level ?? 0) * 100)}" data-zv>
+    <span class="mp-pct">${Math.round((z.level ?? 0) * 100)}</span></div>`).join('') +
+    '<p class="muted cast-note">再生バーの音量はグループ全体（それぞれの音量の比率を保ったまま上下）。ここでは 1 台ずつ変えます。</p>';
+}
+async function loadZone() {
+  if (!(casting() && S.cast.group)) { S.castZone = []; renderZone(true); return; }
+  try { S.castZone = (await api('/api/cast/members')).members; } catch { S.castZone = []; }
+  renderZone(true);
+}
+let zoneTimer = 0;
+$('#zonePane').addEventListener('input', e => {
+  if (!e.target.matches('[data-zv]')) return;
+  const id = e.target.closest('[data-zid]').dataset.zid, level = +e.target.value / 100;
+  zoneTouched = Date.now();
+  e.target.nextElementSibling.textContent = e.target.value;
+  const z = (S.castZone || []).find(x => x.id === id);
+  if (z) z.level = level;
+  clearTimeout(zoneTimer);
+  zoneTimer = setTimeout(() => api('/api/cast/member-volume', { id, level }).catch(err => toast(err.message, true)), 150);
+});
+$('#zonePane').addEventListener('click', async e => {
+  const b = e.target.closest('[data-zmute]');
+  if (!b) return;
+  const id = b.closest('[data-zid]').dataset.zid, z = (S.castZone || []).find(x => x.id === id);
+  try { S.castZone = (await api('/api/cast/member-volume', { id, muted: !z?.muted })).members; } catch (err) { toast(err.message, true); }
+  renderZone(true);
+});
 
 function toggleOutPop(open = $('#outPop').hidden) {
   $('#outPop').hidden = !open;
@@ -4709,6 +4809,7 @@ function toggleOutPop(open = $('#outPop').hidden) {
     toggleEq(false);
     toggleCastPop(false);
     renderOutList();
+    renderMultiPane();
     listOutputs(true).then(o => { localOuts = o; renderOutList(); }).catch(() => {});
   }
 }
@@ -4726,8 +4827,43 @@ $('#outList').onclick = async e => {
   PB.sinkId = d.deviceId;
   PB.sinkLabel = d.label;
   if (await applySink()) { savePB(); toast(`「${d.deviceId ? d.label : 'Windows の既定の機器'}」で鳴らします`); }
+  await applyMulti();
   updateCastUI();
 };
+$('#outList').addEventListener('change', async e => {
+  const c = e.target.closest('[data-also]');
+  if (!c) return;
+  const d = localOuts[+c.dataset.also - 1];
+  if (!d) return;
+  if (c.checked) {
+    if (!PB.multi.some(m => m.id === d.deviceId)) PB.multi.push({ id: d.deviceId, label: d.label, vol: 1, delay: 0 });
+  } else PB.multi = PB.multi.filter(m => m.id !== d.deviceId);
+  multiFail.delete(d.deviceId);
+  savePB();
+  ensureGraph();
+  await applyMulti();
+  renderMultiPane();
+  updateCastUI();
+  if (c.checked) toast(`「${d.label}」でも鳴らします`);
+});
+let multiSave = 0;
+$('#multiPane').addEventListener('input', e => {
+  const r = e.target.closest('.mp-row');
+  if (!r) return;
+  const m = r.dataset.mk ? PB.multi.find(x => x.id === r.dataset.mk) : null;
+  if (e.target.matches('[data-mv]')) { const v = +e.target.value / 100; if (m) m.vol = v; else PB.mainVol = v; }
+  if (e.target.matches('[data-md]')) { const v = Math.max(0, Math.min(1000, Math.round(+e.target.value || 0))); if (m) m.delay = v; else PB.mainDelay = v; }
+  applyMulti();
+  clearTimeout(multiSave); multiSave = setTimeout(savePB, 300);
+});
+$('#multiPane').addEventListener('click', async e => {
+  const b = e.target.closest('[data-mx]');
+  if (!b) return;
+  PB.multi = PB.multi.filter(m => m.id !== b.closest('.mp-row').dataset.mk);
+  savePB();
+  await applyMulti();
+  renderMultiPane(); renderOutList(); updateCastUI();
+});
 
 async function findCastDevices() {
   castDevices = null;
@@ -4742,6 +4878,7 @@ function toggleCastPop(open = $('#castPop').hidden) {
     toggleEq(false);
     toggleOutPop(false);
     renderCastList();
+    loadZone();
     if (castDevices === null || !castDevices.length) findCastDevices();
   }
 }
@@ -4791,6 +4928,7 @@ async function stopCast(resumeHere) {
   try { await api('/api/cast/disconnect', {}); } catch { /* もう切れている */ }
   S.cast = null;
   S.castSt = {};
+  S.castZone = [];
   if (S.localVol !== undefined) { $('#volume').value = S.localVol; setVolume(); updateVolIcon(); }
   updateCastUI();
   if (S.qi >= 0) playCurrent(resumeHere && playing, pos);
@@ -4812,6 +4950,7 @@ async function pollCast() {
     return;
   }
   if (!S.castLoading) S.castSt = st;
+  if (st.zone?.length) { S.castZone = st.zone; if (!$('#castPop').hidden) renderZone(); }
   // 機器の音量を音量のつまみに出す（さわっている間は動かさない）
   if (st.volume != null && Date.now() - (S.volTouched || 0) > 1500) { $('#volume').value = Math.round(st.volume * 100); updateVolIcon(); }
   if (!S.castLoading && st.state === 'PLAYING' && st.track_id != null && st.track_id !== S.queue[S.qi]) {

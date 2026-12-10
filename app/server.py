@@ -1400,6 +1400,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'devices': discover_all()})
         if path == '/api/cast/status':
             return self._json(CAST.status())
+        if path == '/api/cast/members':
+            return self._json({'members': CAST.members()})
         m = re.fullmatch(r'/api/tracks/(\d+)/info', path)
         if m:
             t = self._track(m.group(1))
@@ -2291,6 +2293,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/cast/control':
             CAST.control(str(body.get('action') or '').upper(), body.get('value'))
             return self._json(CAST.status())
+        if path == '/api/cast/member-volume':
+            lv = body.get('level')
+            CAST.member_volume(body.get('id'), None if lv is None else max(0.0, min(1.0, float(lv))),
+                               None if body.get('muted') is None else bool(body.get('muted')))
+            return self._json({'members': CAST.members(fresh=False)})
         if path == '/api/cast/disconnect':
             CAST.disconnect()
             return self._json(CAST.status())
@@ -2610,6 +2617,8 @@ class CastManager:
         self.track_id = None
         self.lan = None
         self.lock = threading.Lock()
+        self.zconn = {}     # グループの中のスピーカーへの、音量を変えるためだけのつながり {id: Connection}
+        self.hosts = {}     # 見つけた Google Cast の機器 {id: (host, port)}
 
     def _lan_url(self, host):
         # 機器から見たこのパソコンの住所
@@ -2737,13 +2746,63 @@ class CastManager:
         elif action == 'VOLUME':
             c.set_volume(float(value))
 
+    # ---------- グループの中のスピーカー（1 台ずつの音量） ----------
+
+    @staticmethod
+    def _zid(x):
+        return str(x or '').replace('-', '').lower()
+
+    def members(self, fresh=True):
+        c = self.conn
+        if not c or not c.alive or self.ap:
+            return []
+        out = []
+        for d in (c.members() if fresh else list(c.zone or [])):
+            v = d.get('volume') or {}
+            out.append({'id': self._zid(d.get('deviceId')), 'name': d.get('name') or '', 'level': v.get('level'),
+                        'muted': bool(v.get('muted'))})
+        return sorted(out, key=lambda d: d['name'])
+
+    def member_volume(self, mid, level=None, muted=None):
+        """グループの中の 1 台の音量。その機器に直接つないで変える（グループ全体の音量は control の VOLUME）"""
+        mid = self._zid(mid)
+        c = self.zconn.get(mid)
+        if not c or not c.alive:
+            if mid not in self.hosts:
+                for d in cast.discover(2.5):
+                    self.hosts[self._zid(d['id'])] = (d['host'], d['port'])
+            if mid not in self.hosts:
+                raise ApiError(404, 'そのスピーカーが見つかりませんでした')
+            try:
+                c = self.zconn[mid] = cast.Connection(*self.hosts[mid])
+            except OSError as e:
+                raise ApiError(502, f'スピーカーにつなげませんでした（{e}）')
+        if level is not None:
+            c.set_volume(float(level))
+        if muted is not None:
+            c.set_mute(muted)
+        # グループのつながりにも、すぐ新しい値を見せる（返事の DEVICE_UPDATED を待たずに）
+        g = self.conn
+        if g and g.zone:
+            for d in g.zone:
+                if self._zid(d.get('deviceId')) == mid:
+                    v = d.setdefault('volume', {})
+                    if level is not None:
+                        v['level'] = float(level)
+                    if muted is not None:
+                        v['muted'] = bool(muted)
+
     def status(self):
         c = self.ap or self.conn
         if not c:
             return {'connected': False}
-        return {'connected': c.alive, 'device': self.device, 'track_id': self.track_id, **c.now()}
+        zone = self.members(fresh=False) if c is self.conn else []
+        return {'connected': c.alive, 'device': self.device, 'track_id': self.track_id, 'zone': zone, **c.now()}
 
     def _close(self, stop_app=True):
+        for z in self.zconn.values():
+            z.close(stop_app=False)
+        self.zconn = {}
         if self.conn:
             self.conn.close(stop_app)
         if self.ap:
@@ -2790,6 +2849,8 @@ def discover_all():
         t.start()
     for t in ts:
         t.join()
+    for d in found.get('cast') or []:
+        CAST.hosts[CastManager._zid(d['id'])] = (d['host'], d['port'])
     for d in found.get('cast', []):
         d['kind'] = 'cast'
     return found.get('cast', []) + found.get('airplay', [])

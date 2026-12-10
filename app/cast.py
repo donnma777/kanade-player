@@ -19,6 +19,7 @@ NS_CONN = 'urn:x-cast:com.google.cast.tp.connection'
 NS_HEART = 'urn:x-cast:com.google.cast.tp.heartbeat'
 NS_RECV = 'urn:x-cast:com.google.cast.receiver'
 NS_MEDIA = 'urn:x-cast:com.google.cast.media'
+NS_ZONE = 'urn:x-cast:com.google.cast.multizone'  # グループの中のスピーカー
 DEFAULT_APP = 'CC1AD845'  # Default Media Receiver
 
 
@@ -242,6 +243,7 @@ class Connection:
         self.transport = None
         self.session = None
         self.media_session = None
+        self.zone = None    # グループのときの中のスピーカー [{deviceId, name, volume}]
         self.status = {'state': 'IDLE', 'time': 0.0, 'duration': 0.0, 'idle_reason': None,
                        'volume': None, 'muted': False, 'updated': time.time(), 'error': None, 'content': None}
         self.send(NS_CONN, {'type': 'CONNECT'}, 'receiver-0')
@@ -298,6 +300,14 @@ class Connection:
             self.transport = None  # ほかの人が機器で別のものを流した、など
             self.status['state'] = 'IDLE'
             self.status['idle_reason'] = 'CLOSED'
+        if m['ns'] == NS_ZONE:
+            if typ == 'MULTIZONE_STATUS':
+                self.zone = (p.get('status') or {}).get('devices') or []
+            elif typ in ('DEVICE_UPDATED', 'DEVICE_ADDED') and self.zone is not None and p.get('device'):
+                d = p['device']
+                self.zone = [x for x in self.zone if x.get('deviceId') != d.get('deviceId')] + [d]
+            elif typ == 'DEVICE_REMOVED' and self.zone is not None:
+                self.zone = [x for x in self.zone if x.get('deviceId') != p.get('deviceId')]
         if typ == 'RECEIVER_STATUS':
             st = p.get('status', {})
             vol = st.get('volume') or {}
@@ -377,6 +387,17 @@ class Connection:
     def set_volume(self, level):
         self.send(NS_RECV, {'type': 'SET_VOLUME', 'volume': {'level': max(0.0, min(1.0, level))},
                             'requestId': next(self.ids)}, 'receiver-0')
+
+    def set_mute(self, muted):
+        self.send(NS_RECV, {'type': 'SET_VOLUME', 'volume': {'muted': bool(muted)}, 'requestId': next(self.ids)}, 'receiver-0')
+
+    def members(self, timeout=4):
+        """グループの中のスピーカー（グループでなければ []）"""
+        try:
+            self.request(NS_ZONE, {'type': 'GET_STATUS'}, 'receiver-0', timeout)
+        except CastError:
+            pass
+        return list(self.zone or [])
 
     def close(self, stop_app=True):
         try:
