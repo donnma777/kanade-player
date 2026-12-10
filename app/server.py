@@ -1717,7 +1717,7 @@ class Handler(BaseHTTPRequestHandler):
                 f.write(data)
             return self._json({'saved': True})
         if path == '/api/read-xlsx':
-            # 「CSV からタグを反映」「プレイリストを読み込む」で Excel を選んだとき：シートごとの行にして返す
+            # 「表からタグを反映」「プレイリストを読み込む」で Excel を選んだとき：シートごとの行にして返す
             import xlsx
             try:
                 data = base64.b64decode(str(body.get('data') or ''))

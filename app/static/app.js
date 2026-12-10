@@ -7095,7 +7095,7 @@ document.addEventListener('click', e => {
 });
 const ORG_TABS = [
   ['cleanup', '片付け'], ['dupes', '重複かも'], ['variants', '表記ゆれ'],
-  ['nocover', 'ジャケットなし'], ['untagged', 'タグが足りない'], ['ai', 'AI の変更案'], ['hidden', '非表示中'], ['aliases', 'アーティスト名義'], ['csvimport', 'CSV からタグを反映'], ['playlistimport', 'プレイリストを読み込む'], ['rename', 'ファイル名の整理'], ['backup', 'バックアップ'],
+  ['nocover', 'ジャケットなし'], ['untagged', 'タグが足りない'], ['ai', 'AI の変更案'], ['hidden', '非表示中'], ['aliases', 'アーティスト名義'], ['csvimport', '表からタグを反映'], ['playlistimport', 'プレイリストを読み込む'], ['rename', 'ファイル名の整理'], ['backup', 'バックアップ'],
 ];
 const CLEAN_KINDS = [
   ['empty_dir', '空のフォルダ', '中に何も入っていません', true],
@@ -7211,7 +7211,7 @@ function showOrganize(c) {
 
 function orgCsvImport(body) {
   S.mode = 'org';
-  body.innerHTML = '<div class="org-pad"><p class="org-lead">まず「Excel で書き出す」か「CSV で書き出す」で今のタグを保存し、Excel・Google スプレッドシートなどで直してから読み込みます（Excel は「曲」のシートを読みます）。変更内容を確認してから、選んだ曲だけファイルへ保存します。<b>ラベル</b>の列も読みます（「 / 」区切り）。評価・再生回数は読み込みません。</p><div class="org-group csv-import-panel"><h4>CSV からタグを上書き</h4><p class="muted">Kanade ID 列は消さずに残してください。空欄は初期状態では無視します。</p><label class="check"><input id="csvClearEmpty" type="checkbox"> CSV の空欄で既存タグを消す</label><div class="row"><button id="exportAllForImport">Excel で書き出す</button><button id="exportLibraryForImport">CSV で書き出す</button><input id="importLibraryCsv" type="file" accept=".csv,.xlsx,text/csv"></div><div id="importLibraryPreview"></div></div></div>';
+  body.innerHTML = '<div class="org-pad"><p class="org-lead">まず「Excel で書き出す」か「CSV で書き出す」で今のタグを保存し、Excel・Google スプレッドシートなどで直してから読み込みます（Excel は「曲」のシートを読みます）。変更内容を確認してから、選んだ曲だけファイルへ保存します。<b>ラベル</b>の列も読みます（「 / 」区切り）。評価・再生回数は読み込みません。</p><div class="org-group csv-import-panel"><h4>表（Excel・CSV）からタグを上書き</h4><p class="muted">Kanade ID 列は消さずに残してください。空欄は初期状態では無視します。</p><label class="check"><input id="csvClearEmpty" type="checkbox"> 表の空欄で既存タグを消す</label><div class="row"><button id="exportAllForImport">Excel で書き出す</button><button id="exportLibraryForImport">CSV で書き出す</button><input id="importLibraryCsv" type="file" accept=".csv,.xlsx,text/csv"></div><div id="importLibraryPreview"></div></div></div>';
   $('#exportLibraryForImport').onclick = exportLibraryCsv;
   $('#exportAllForImport').onclick = exportAllXlsx;
   renderLibraryCsvImport();
@@ -7523,12 +7523,12 @@ function prepareCsvImport(text, filename) {
       const before = track[key] == null ? '' : String(track[key]).trim();
       if (value !== before) { fields[key] = value; changes.push({ key, before, value }); }
     }
-    // ラベル：「 / 」区切り（、・，・／ も）。順番は気にしない
+    // ラベル：前後に空白のある「 / 」で区切る（書き出しと同じ。「a/b」のように空白なしの / はラベル名の一部）。、・改行・; も区切り。順番は気にしない
     let labels = null;
     if (labelCol >= 0) {
       const raw = String(cells[labelCol] ?? '').trim();
       if (raw || $('#csvClearEmpty').checked) {
-        const after = [...new Set(raw.split(/\s*[/／、,，]\s*/).map(x => x.trim()).filter(Boolean))];
+        const after = [...new Set(raw.split(/\s+[/／]\s+|\s*[、;；\n]\s*/).map(x => x.trim()).filter(Boolean))];
         const before = track.labels || [];
         const add = after.filter(x => !before.includes(x)), remove = before.filter(x => !after.includes(x));
         if (add.length || remove.length) {
