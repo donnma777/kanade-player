@@ -1484,3 +1484,10 @@ label.btn-file:hover { background: var(--bg3); }
 .ss-tbl th { text-align: left; font-weight: normal; color: var(--muted); padding: 3px 12px 3px 0; white-space: nowrap; }
 .ss-tbl td { padding: 3px 8px 3px 0; }
 .ss-tbl code { user-select: all; }
+
+/* スマホの音をこの PC で */
+.bt-list { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; max-width: 560px; }
+.bt-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line, #383d4a); border-radius: 8px; }
+.bt-row.on { border-color: var(--accent); }
+.bt-row .nm { flex: 1; min-width: 0; }
+.bt-row small { display: block; color: var(--muted); font-size: 11px; }

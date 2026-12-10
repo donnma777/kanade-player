@@ -247,6 +247,7 @@
       <button data-tool-tab="ytm">YouTube Music 照合</button>
       <button data-tool-tab="obs">配信（OBS）</button>
       <button data-tool-tab="lan">スマホ・ほかの PC から使う</button>
+      <button data-tool-tab="bt">スマホの音をこの PC で</button>
     </div>
     <div data-tool-page="export" class="tool-page">
       <p class="muted">ライブラリの曲情報を表計算ソフトで確認できます。</p>
@@ -290,6 +291,14 @@
           <p class="err-text" id="dlnaErr"></p>
         </div>
       </div>
+    </div>
+    <div data-tool-page="bt" class="tool-page" hidden>
+      <p class="muted">Bluetooth でペアリングしたスマホの音（ほかのアプリの音楽・動画など）を、この PC のスピーカーで鳴らします。PC が Bluetooth のスピーカーになる形です。</p>
+      <div id="btList" class="bt-list"></div>
+      <p class="muted" style="font-size:12px">「つなぐ」を押してつながると、スマホの音がこの PC から出ます。音は Windows の既定の再生機器から直接出るので、Kanade のイコライザー・音量は通りません。音量はスマホか Windows で変えてください。つないでいる間に Kanade で曲を流すと、音が重なります。<br>
+      一覧に出ないときは、Windows の「設定」→「Bluetooth とデバイス」でスマホをペアリングしてください（Windows 10 2004 以降）。</p>
+      <div class="row"><button id="btRefresh" class="ghost">一覧を読み直す</button></div>
+      <p class="err-text" id="btErr"></p>
     </div>
     <div data-tool-page="obs" class="tool-page" hidden>
       <p class="muted">OBS の「ソース」→「＋」→「ブラウザ」で、下の URL を貼ると、Kanade で流している曲の名前・アーティスト・ジャケットが出ます（曲が変わると切り替わります）。見た目はここで選んで、URL を貼り直してください。OBS とこの PC が同じときに使えます。</p>

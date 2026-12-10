@@ -1319,6 +1319,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(SCROBBLER.public())
         if path == '/api/lan-remote':
             return self._json(LAN_REMOTE.status())
+        if path == '/api/btsink':
+            import btsink
+            return self._json(btsink.SINK.status())
         if path == '/api/devices':
             # つながっている USB メモリ・SD カード・音楽プレイヤーなど（とそれぞれの転送の設定）
             import devices
@@ -2114,6 +2117,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         if path == '/api/lan-remote':
             return self._json(LAN_REMOTE.set(body))
+        if path == '/api/btsink':
+            # スマホの音をこの PC で鳴らす：つなぐ・やめる
+            import btsink
+            dev = str(body.get('id') or '')
+            if not dev:
+                raise ApiError(400, '機器を選んでください')
+            r = btsink.SINK.open(dev) if body.get('action') == 'open' else btsink.SINK.close(dev)
+            if not r.get('ok'):
+                raise ApiError(502, r.get('error') or 'つなげませんでした')
+            return self._json(btsink.SINK.status())
         m = re.fullmatch(r'/api/devices/([0-9A-Z]{8})/(conf|plan|run|eject|contents|remove)', path)
         if m:
             return self.device_api(m.group(1), m.group(2), body)

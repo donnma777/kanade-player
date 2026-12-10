@@ -6687,14 +6687,43 @@ $('#toolTabs').onclick = e => {
   renderConvenienceTools();
 };
 function renderConvenienceTools() {
-  const tab = ['ytm', 'obs', 'lan'].includes(localStorage.getItem('mp.toolTab')) ? localStorage.getItem('mp.toolTab') : 'export';
+  const tab = ['ytm', 'obs', 'lan', 'bt'].includes(localStorage.getItem('mp.toolTab')) ? localStorage.getItem('mp.toolTab') : 'export';
   $$('#toolTabs [data-tool-tab]').forEach(b => b.classList.toggle('on', b.dataset.toolTab === tab));
   $$('[data-tool-page]').forEach(p => { p.hidden = p.dataset.toolPage !== tab; });
   if (tab === 'export') { renderLibraryExport(); renderAlbumExport(); renderPlaylistExport(); }
   else if (tab === 'obs') renderObs();
   else if (tab === 'lan') renderLan();
+  else if (tab === 'bt') renderBt();
   else renderYtmTool();
 }
+
+// ---------- スマホの音をこの PC で（Bluetooth の受け側） ----------
+let btBusy = '';
+async function renderBt(r = null) {
+  const box = $('#btList');
+  if (!r) { box.innerHTML = '<div class="muted">読み込み中…</div>'; }
+  try { r = r || await api('/api/btsink'); } catch (e) { $('#btErr').textContent = e.message; box.innerHTML = ''; return; }
+  $('#btErr').textContent = r.error || '';
+  box.innerHTML = r.devices.length ? r.devices.map(d => {
+    const on = d.state === 'Opened';
+    const busy = btBusy === d.id;
+    return `<div class="bt-row${on ? ' on' : ''}"><span class="ic">📱</span><span class="nm">${esc(d.name)}<small>${busy ? 'つないでいます…' : on ? 'この PC で鳴らしています' : d.enabled ? '' : '使えません'}</small></span>
+      <button data-bt="${esc(d.id)}" data-bt-act="${on ? 'close' : 'open'}" ${busy || !d.enabled ? 'disabled' : ''} class="${on ? '' : 'primary'}">${on ? 'やめる' : 'つなぐ'}</button></div>`;
+  }).join('') : '<div class="muted">ペアリングしたスマホが見つかりません。</div>';
+}
+$('#btList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-bt]');
+  if (!b) return;
+  const id = b.dataset.bt, act = b.dataset.btAct;
+  if (act === 'open' && isPlaying() && !casting()) { togglePlay(); toast('Kanade の再生を止めました（スマホの音と重ならないように）'); }
+  btBusy = id; renderBt({ devices: [...$('#btList').querySelectorAll('[data-bt]')].map(x => ({ id: x.dataset.bt, name: x.closest('.bt-row').querySelector('.nm').firstChild.textContent, enabled: true, state: x.dataset.btAct === 'close' ? 'Opened' : '' })), error: '' });
+  let r = null;
+  try { r = await api('/api/btsink', { action: act, id }); toast(act === 'open' ? 'スマホの音をこの PC で鳴らします' : 'スマホの音を鳴らすのをやめました'); }
+  catch (err) { toast(err.message, true); }
+  btBusy = '';
+  renderBt(r);
+});
+$('#btRefresh').onclick = () => renderBt();
 $$('#settings [data-close]').forEach(b => { b.onclick = () => $('#settings').close(); });
 const ncase = p => p.replace(/[\\/]+$/, '').toLowerCase();
 const isAutoFolder = f => SET.auto.some(a => ncase(a) === ncase(f));
