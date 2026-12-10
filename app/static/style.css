@@ -237,7 +237,11 @@ label.field input, label.field select { font-size: 13px; }
   .queue-btn { padding: 4px 9px; }
   .top h1 { font-size: 16px; }
 }
-.vtabs[hidden] + .search-box { margin-left: auto; }
+.vtabs[hidden] ~ .search-box { margin-left: auto; }   /* 間に「曲 ▾」のボタンがあるので + ではなく ~ */
+/* 設定では検索欄が「設定を検索」になる（詳細検索・書き方の早見は出さない） */
+body.set-search #btnAdvSearch, body.set-search #searchTip { display: none !important; }
+.content-wrap:has(> #settings:not([hidden])) + .statusbar { display: none; }   /* 曲の数は設定では要らない */
+.toolbar:has(+ .content-wrap > #settings:not([hidden])) { display: none; }      /* 曲の操作ボタンの段も */
 #btnAdvSearch { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); padding: 3px 5px; display: flex; color: var(--muted); border-radius: 5px; }
 #btnAdvSearch:hover, #btnAdvSearch.on { color: var(--accent); }
 #btnSearchHelp { margin-left: 8px; color: var(--accent); }
@@ -651,6 +655,19 @@ dialog code { background: var(--bg); border: 1px solid var(--line); border-radiu
 .tool-page { min-height: 180px; }
 .set-close { margin-top: auto; }
 #settings section { padding: 26px 48px 40px; }
+#setResults { padding: 26px 48px 40px; }
+#setResults[hidden] { display: none; }
+#setResults > * { max-width: 860px; }
+#setResults h3 { font-size: 16px; margin: 0 0 12px; }
+.set-hit { display: block; width: 100%; text-align: left; padding: 10px 14px; margin: 0 0 6px; border-radius: 8px; background: var(--bg2); border: 1px solid var(--line); }
+.set-hit:hover, .set-hit.on { background: var(--bg3); }
+.set-hit .where { font-size: 11px; color: var(--muted); }
+.set-hit b { display: block; font-size: 14px; margin: 2px 0; }
+.set-hit .snip { font-size: 12px; color: var(--muted); }
+.set-hit mark { background: #6b5316; color: inherit; border-radius: 2px; }
+[data-theme="light"] .set-hit mark { background: #ffe08a; }
+.set-flash { animation: setFlash 1.6s ease-out; border-radius: 4px; }
+@keyframes setFlash { 0%, 40% { background: rgba(255, 200, 80, .35); } 100% { background: transparent; } }
 #settings section > * { max-width: 860px; }
 #settings section > h3 { font-size: 16px; margin: 30px 0 4px; padding-top: 18px; border-top: 1px solid var(--line); }
 #settings section > h3:first-child { margin-top: 0; padding-top: 0; border-top: 0; }

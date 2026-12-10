@@ -575,6 +575,15 @@ function updateChrome() {
   // 設定・整理を開いているあいだは、左を設定のメニューに
   document.body.classList.toggle('org-mode', setMode);
   $('#setSide').hidden = !setMode;
+  // 設定・整理では、検索欄を「設定を検索」にする（曲の検索の文字は取っておいて、ぬけたら戻す）
+  if (S.view !== 'settings' && S.setQuery) { S.setQuery = ''; if (setMode) $('#search').value = ''; }   // 設定の画面を出たら、設定の検索はやめる
+  if (document.body.classList.contains('set-search') !== setMode) {
+    document.body.classList.toggle('set-search', setMode);
+    const box = $('#search');
+    if (!setMode) S.setQuery = '';
+    box.placeholder = setMode ? '設定を検索' : '検索（-言葉 で除外）';
+    box.value = setMode ? S.setQuery || '' : S.search || '';
+  }
   $$('#setSide [data-ss]').forEach(b => b.classList.toggle('on', b.dataset.ss === (S.view === 'organize' ? 'org' : S.arg)));
   $$('#plNav button').forEach(b => b.classList.toggle('on', S.view === 'playlist' && +b.dataset.pl === S.arg));
   $$('#plNav button[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === S.view));
@@ -605,6 +614,7 @@ function render() {
     // 作り直すのはタブが変わったとき・開き直したときだけ（ほかの理由の描き直しで、入力の途中が消えないように）
     if (S.setShown !== (S.arg || 'org') || S.setForce) showSettingsTab(S.arg || 'org');
     S.setShown = S.arg || 'org'; S.setForce = false;
+    if (S.setQuery) renderSetSearch();
   } else if (!S.tracks.length && !['nowplaying', 'playlist', 'organize', 'listening', 'label-list', 'rating-list'].includes(S.view)) {
     $('#viewTitle').textContent = 'ミュージック';
     c.innerHTML = `<div class="empty-msg">曲がまだありません。<br><button class="primary" id="emptySettings">フォルダを選ぶ</button></div>`;
@@ -6692,6 +6702,7 @@ async function openSettings(tab) {
   // フォルダがまだなければライブラリから。設定はふつうの画面の 1 つ（タブを移るのも画面の移動。「戻る」で戻れる）
   const t = typeof tab === 'string' ? tab : !SET.folders.length ? 'lib' : (S.setTab || 'org');
   S.setForce = true;   // 開くたびに中身を読み直す
+  if (S.setQuery) { S.setQuery = ''; $('#search').value = ''; $('#setResults').hidden = true; }   // タブを選んだら、設定の検索はやめる
   if (S.view === 'settings' && S.arg === t) render();
   else await navigate('settings', t);
 }
@@ -6703,6 +6714,96 @@ function closeSettings() {
   navigate(b.view, b.arg);
 }
 
+// ---------- 設定を検索（設定を開いているときの上の検索欄） ----------
+// 見出し（h3・h4）ごとに、その下の文を集めて探す。中身は index.html にあるので、開いていないタブも探せる
+function setSearchIndex() {
+  const tabName = k => $(`#setSide [data-ss="${k}"]`)?.firstChild?.textContent.trim() || k;
+  const out = [];
+  for (const [k, l] of ORG_TABS) out.push({ tab: 'org', where: '整理', title: l, body: ORG_NOTES[k] || '', go: () => { ORG.tab = k; navigate('organize', k); } });
+  for (const b of $$('#toolTabs [data-tool-tab]')) {
+    const page = $(`[data-tool-page="${b.dataset.toolTab}"]`);
+    out.push({ tab: 'tools', tool: b.dataset.toolTab, where: '便利機能', title: b.textContent.trim(), body: page?.querySelector('p')?.textContent || '' });
+  }
+  for (const sec of $$('#settings section[data-sec]')) {
+    const tab = sec.dataset.sec, hs = [...sec.querySelectorAll('h3, h4')];
+    hs.forEach((h, i) => {
+      if (h.textContent.trim() === tabName(tab)) return;   // タブの名前と同じ見出し（左のメニューで足りる）
+      // 隠してある部分（この PC では使えない機能など）の見出しは出さない
+      for (let p = h.parentElement; p && p !== sec; p = p.parentElement) if (p.hidden && !p.dataset.toolPage) return;
+      const r = document.createRange();
+      r.setStartAfter(h);
+      if (hs[i + 1]) r.setEndBefore(hs[i + 1]); else r.setEnd(sec, sec.childNodes.length);
+      const tool = h.closest('[data-tool-page]')?.dataset.toolPage;
+      const where = tabName(tab) + (tool ? ' › ' + ($(`#toolTabs [data-tool-tab="${tool}"]`)?.textContent.trim() || '') : '');
+      const title = h.textContent.trim();
+      out.push({ tab, tool, where, title, body: r.toString().replace(/\s+/g, ' ').trim() + ' ' + (SET_KW[title] || ''), el: h });
+    });
+  }
+  return out;
+}
+// 画面の言葉と違う呼び方で探しても見つかるように（見出し → 別の言い方）
+const SET_KW = {
+  '画面の色': 'テーマ ダーク ライト 明るい 暗い 黒 白 dark light',
+  'キーボード': 'ショートカット キー 早見',
+  '再生機器': 'スピーカー 出力 デバイス 排他 wasapi イヤホン ヘッドホン',
+  '音量をそろえる（ReplayGain）': 'ボリューム 音量 ノーマライズ',
+  '曲のつなぎ': 'クロスフェード ギャップレス フェード 曲間',
+  '再生の記録（Last.fm・ListenBrainz）': 'スクロブル scrobble 履歴',
+  '起動したとき': '続きから 再開',
+  '起動': 'スタートアップ 自動起動 ポート',
+  'AI から操作する（MCP）': 'claude クロード チャット',
+  '左のメニュー': 'サイドバー サイド',
+  'アンインストール': '削除 消す',
+  'ラベル': 'タグ 色分け',
+  '読み込むフォルダ': 'ライブラリ 追加 場所 ドライブ',
+  'テレビなどから使う（DLNA）': 'テレビ upnp regza レグザ',
+  '音楽アプリから使う（Subsonic 互換）': 'スマホ アプリ navidrome',
+};
+const setNorm = s => String(s || '').normalize('NFKC').toLowerCase();
+function renderSetSearch() {
+  const box = $('#setResults'), q = S.setQuery || '';
+  const secs = $$('#settings section[data-sec]');
+  $$('#setSide [data-ss]').forEach(b => b.classList.toggle('on', !q && b.dataset.ss === (S.arg || 'org')));   // 探しているあいだは、どのタブも選ばない
+  if (!q) {
+    box.hidden = true; box.innerHTML = '';
+    secs.forEach(s => { s.hidden = s.dataset.sec !== (S.arg || 'org'); });
+    return;
+  }
+  secs.forEach(s => { s.hidden = true; });
+  box.hidden = false;
+  $('#settings').scrollTop = 0;
+  const words = setNorm(q).split(/\s+/).filter(Boolean);
+  const hits = setSearchIndex().map(x => {
+    const t = setNorm(x.title), b = setNorm(x.body), w = setNorm(x.where);
+    if (!words.every(v => t.includes(v) || b.includes(v) || w.includes(v))) return null;
+    return { ...x, score: words.filter(v => t.includes(v)).length * 10 + (words.some(v => t.startsWith(v)) ? 5 : 0) };
+  }).filter(Boolean).sort((a, b) => b.score - a.score);
+  const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const mark = s => { let h = esc(s); for (const v of words) h = h.replace(new RegExp(reEsc(esc(v)), 'gi'), m => `<mark>${m}</mark>`); return h; };
+  const snip = x => {
+    const b = x.body; if (!b) return '';
+    const n = setNorm(b), at = words.map(v => n.indexOf(v)).filter(i => i >= 0);
+    const s = Math.max(0, (at.length ? Math.min(...at) : 0) - 30);
+    return (s ? '…' : '') + b.slice(s, s + 110) + (b.length > s + 110 ? '…' : '');
+  };
+  box.innerHTML = `<h3>「${esc(q)}」の設定 <span class="muted" style="font-weight:normal;font-size:13px">${hits.length} 件</span></h3>`
+    + (hits.length ? hits.slice(0, 60).map((x, i) => `<button class="set-hit" data-i="${i}"><span class="where">${esc(x.where)}</span><b>${mark(x.title)}</b><span class="snip">${mark(snip(x))}</span></button>`).join('')
+      : '<p class="muted">見つかりませんでした。別の言葉で探してみてください。</p>');
+  box.onclick = async e => {
+    const b = e.target.closest('.set-hit');
+    if (!b) return;
+    const x = hits[+b.dataset.i];
+    S.setQuery = ''; $('#search').value = ''; box.hidden = true; box.innerHTML = '';
+    if (x.go) return x.go();
+    if (x.tool) localStorage.setItem('mp.toolTab', x.tool);
+    await openSettings(x.tab);
+    if (x.tool) renderConvenienceTools();
+    if (x.el) {
+      x.el.scrollIntoView({ block: 'start' });
+      x.el.classList.remove('set-flash'); void x.el.offsetWidth; x.el.classList.add('set-flash');
+    } else $('#settings').scrollTop = 0;
+  };
+}
 function showSettingsTab(tab) {
   S.setTab = tab;
   $$('#setTabs button').forEach(b => b.classList.toggle('on', b.dataset.st === tab));
@@ -9675,6 +9776,14 @@ $('#btnBack').onclick = goBack;
 let searchTimer;
 $('#search').addEventListener('input', () => {
   clearTimeout(searchTimer);
+  if (document.body.classList.contains('set-search')) {
+    searchTimer = setTimeout(() => {
+      S.setQuery = $('#search').value.trim();
+      if (S.view !== 'settings') navigate('settings', S.setTab || 'org');   // 整理の画面から打ったとき
+      else renderSetSearch();
+    }, 120);
+    return;
+  }
   searchTimer = setTimeout(() => {
     S.search = $('#search').value.trim();
     // 再生中の画面で検索したら曲の一覧へ
@@ -9753,6 +9862,17 @@ document.addEventListener('keydown', e => {
 });
 // 検索欄で Esc：文字があれば消す、空ならぬける
 $('#search').addEventListener('keydown', e => {
+  if (document.body.classList.contains('set-search') && !e.isComposing && ['Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+    const hits = $$('#setResults .set-hit');
+    if (!hits.length) return;
+    e.preventDefault();
+    let i = hits.findIndex(h => h.classList.contains('on'));
+    if (e.key === 'Enter') { (hits[i] || hits[0]).click(); return; }
+    i = Math.max(0, Math.min(hits.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+    hits.forEach((h, j) => h.classList.toggle('on', j === i));
+    hits[i].scrollIntoView({ block: 'nearest' });
+    return;
+  }
   if (e.key !== 'Escape' || e.isComposing) return;
   e.preventDefault();
   const b = e.target;
