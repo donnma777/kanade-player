@@ -1072,17 +1072,14 @@ function renderObs() {
   <div class="row"><input id="obsUrl" readonly value="${esc(obsUrl())}" style="flex:1"><button id="obsCopy" class="primary">URL をコピー</button><button id="obsReset" class="ghost">はじめに戻す</button></div>
   <p class="muted">OBS のブラウザソースは、幅 ${Math.max(600, o.w + 60)}・高さ ${o.layout === 'big' ? Math.round(o.w * 1.5) : Math.round(160 * o.size / 100)} くらいにしてください（はみ出す分は OBS で切れます）。</p>
   <h4 style="margin:22px 0 6px">配信に音を入れる</h4>
-  <p class="muted" style="font-size:12px">OBS の「アプリケーション音声キャプチャ」では Kanade の音が取れないので、OBS のブラウザソースに同じ曲を同じ位置で鳴らしてもらいます。</p>
+  <p class="obs-warn">⚠ OBS の「アプリケーション音声キャプチャ」で Kanade のウィンドウを選んでも、音は取れません（Kanade の画面の部品は、音を囲われた別の処理で鳴らしているため。Edge・Teams なども同じです）。配信に音を入れるときは、下のブラウザソースを使ってください。OBS が同じ曲を同じ位置で鳴らします。</p>
   <ol class="muted" style="font-size:12px;line-height:1.8;padding-left:20px;margin:4px 0">
     <li>OBS の「ソース」→「＋」→「ブラウザ」で、下の URL を貼る（幅・高さは 1 で大丈夫。見えるものはありません）</li>
     <li>「<b>OBS で音声を制御する</b>」にチェックを入れる → 音声ミキサーに出ます。配信の音量はそこで変えてください</li>
     <li>「デスクトップ音声」も入れていると Kanade の音が 2 回入るので、デスクトップ音声はミュートにするか、Kanade のほうを別の機器（ヘッドホンなど）で聴いてください</li>
   </ol>
   <div class="row"><input id="obsAudioUrl" readonly value="${location.origin}/obs-audio" style="flex:1"><button id="obsAudioCopy" class="ghost">URL をコピー</button></div>
-  <p class="muted" style="font-size:12px">Kanade の音量・イコライザー・クロスフェードは通りません（元の音のまま）。ミュージックビデオの音は入りません。</p>
-  <h4 style="margin:22px 0 6px">アプリケーション音声キャプチャで取る（試し）</h4>
-  <label class="check"><input type="checkbox" id="obsAppAudio"> OBS の「アプリケーション音声キャプチャ」で Kanade の音を取れるようにする</label>
-  <p class="muted" style="font-size:12px" id="obsAppAudioNote">Kanade の画面の部品は、ふだん音を囲われた別の処理で鳴らしているので、OBS で Kanade のウィンドウを選んでも取れません。オンにすると Kanade の中で鳴らします（Kanade を開き直すと効きます）。取れると、Kanade の音量・イコライザーを通った音がそのまま入ります。</p>`;
+  <p class="muted" style="font-size:12px">Kanade の音量・イコライザー・クロスフェードは通りません（元の音のまま）。ミュージックビデオの音は入りません。</p>`;
   const save = () => { localStorage.setItem('mp.obs', JSON.stringify(OBS)); };
   const refresh = (full) => {
     save();
@@ -1107,11 +1104,6 @@ function renderObs() {
       refresh(true);
     }
   };
-  api('/api/obs-app-audio').then(r => {
-    $('#obsAppAudio').checked = r.on;
-    if (r.on !== r.running) $('#obsAppAudioNote').insertAdjacentHTML('beforeend', '<br><b>Kanade を開き直すと切り替わります。</b>');
-  }).catch(() => {});
-  $('#obsAppAudio').onchange = e => api('/api/obs-app-audio', { on: e.target.checked }).then(() => { toast('Kanade を開き直すと切り替わります'); renderObs(); }).catch(err => toast(err.message, true));
   $('#obsAudioCopy').onclick = () => navigator.clipboard.writeText($('#obsAudioUrl').value).then(() => toast('URL をコピーしました。OBS のブラウザソースの「URL」に貼ってください'), () => { $('#obsAudioUrl').select(); toast('コピーできませんでした。Ctrl+C でコピーしてください', true); });
   $('#obsCopy').onclick = async () => {
     try { await navigator.clipboard.writeText(obsUrl()); toast('URL をコピーしました。OBS のブラウザソースの「URL」に貼ってください'); }

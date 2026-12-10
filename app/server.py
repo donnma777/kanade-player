@@ -129,7 +129,6 @@ REMOTE = {'state': {}}  # 本体の画面が知らせてくる再生の様子（
 # スマホで流している曲（スマホの自動化アプリが家のネット経由で知らせてくる）。古いものは出さない
 PHONE = {'title': '', 'artist': '', 'app': '', 'at': 0}
 PHONE_FRESH = 20 * 60
-OBS_APP_AUDIO_NOW = False   # 今の起動で、音を囲いの外で鳴らしているか（app.py が入れる）
 DLNA_LOG = []   # DLNA の機器からの問い合わせ（最近のもの）
 
 
@@ -1339,9 +1338,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(SCROBBLER.public())
         if path == '/api/lan-remote':
             return self._json(LAN_REMOTE.status())
-        if path == '/api/obs-app-audio':
-            # OBS の「アプリケーション音声キャプチャ」で取れるように、画面の部品の音を囲いの外で鳴らすか（次に開いたときから）
-            return self._json({'on': bool(lib.get_setting('obs_app_audio', False)), 'running': OBS_APP_AUDIO_NOW})
         if path == '/api/dlna-log':
             return self._json({'log': DLNA_LOG})
         if path == '/api/phone':
@@ -2147,9 +2143,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         if path == '/api/lan-remote':
             return self._json(LAN_REMOTE.set(body))
-        if path == '/api/obs-app-audio':
-            lib.set_setting('obs_app_audio', bool(body.get('on')))
-            return self._json({'on': bool(body.get('on')), 'running': OBS_APP_AUDIO_NOW})
         if path == '/api/btsink':
             # スマホの音をこの PC で鳴らす：つなぐ・やめる
             import btsink

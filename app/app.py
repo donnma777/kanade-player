@@ -480,12 +480,6 @@ def main():
     win.events.closing += lambda: save_state(win)
     win.events.closing += lambda: mini.set(False)   # 本体を閉じたらミニプレイヤーも
 
-    # OBS の「アプリケーション音声キャプチャ」は、WebView2 が音を囲われた別の処理（サンドボックス）で出すと取れない。
-    # 設定でオンなら、音を画面の部品の本体の処理で出す（Kanade の処理の子どもになり、OBS で Kanade を選べば取れる）
-    if server.lib.get_setting('obs_app_audio', False):
-        os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = \
-            '--disable-features=ElasticOverscroll,AudioServiceOutOfProcess,AudioServiceSandbox'
-        server.OBS_APP_AUDIO_NOW = True
     webview.start(gui='edgechromium', private_mode=False,
                   storage_path=os.path.join(DATA, 'webview'))
     try:
