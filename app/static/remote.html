@@ -11,16 +11,23 @@
   :root { --bg: #121318; --bg2: #1b1d24; --bg3: #262933; --text: #eceef4; --muted: #9aa0b0; --accent: #7c9cff; --line: #2e313c; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   [hidden] { display: none !important; }
-  /* ライブラリを見ているあいだは、上の再生中の表示を小さく（ジャケット・音量を隠す） */
-  body.lib #art, body.lib .vol { display: none; }
-  body.lib .now { padding-top: 0; }
-  body.lib .t { margin-top: 2px; font-size: 15px; }
-  body.lib .a { font-size: 12px; }
-  body.lib .seek { margin-top: 6px; }
-  body.lib .ctl { margin-top: 4px; }
-  body.lib .ctl .play { width: 54px; height: 54px; font-size: 20px; }
   html, body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif; }
-  body { padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 8px); }
+  body { padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 76px); }   /* 下は再生中のバーのぶん */
+  /* 下の再生中のバー（押すと再生中の画面） */
+  .mini { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; display: flex; align-items: center; gap: 10px; padding: 8px 10px calc(env(safe-area-inset-bottom) + 8px) 12px; background: var(--bg2); border-top: 1px solid var(--line); cursor: pointer; }
+  .mini .mprog { position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: transparent; }
+  .mini .mprog i { display: block; height: 100%; width: 0; background: var(--accent); }
+  .mini .mthumb { width: 46px; height: 46px; border-radius: 6px; flex: none; background: var(--bg3) center / cover no-repeat; display: grid; place-items: center; color: var(--muted); }
+  .mini .mm { flex: 1; min-width: 0; }
+  .mini .mm b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini .mm small { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini button { flex: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: transparent; font-size: 20px; }
+  .mini #mPlay { background: var(--text); color: var(--bg); font-size: 17px; }
+  /* 再生中の画面（下から全体に出す） */
+  .full { position: fixed; inset: 0; z-index: 9; background: var(--bg); overflow-y: auto; padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 16px); }
+  .full-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+  .full-head button { background: transparent; font-size: 20px; padding: 6px 12px; }
+  .full-head span { flex: 1; text-align: center; font-size: 13px; color: var(--muted); }
   button { font: inherit; color: inherit; background: var(--bg3); border: 0; border-radius: 10px; padding: 10px 14px; cursor: pointer; }
   button.on { background: var(--accent); color: #fff; }
   .top { display: flex; gap: 6px; padding: 10px 12px; position: sticky; top: 0; background: var(--bg); z-index: 5; }
@@ -28,7 +35,7 @@
   .seg button { flex: 1; background: transparent; padding: 8px 6px; font-size: 13px; }
   .seg button.on { background: var(--accent); }
   .now { display: flex; flex-direction: column; align-items: center; padding: 6px 16px 10px; }
-  .art { width: min(72vw, 320px); aspect-ratio: 1; border-radius: 12px; background: var(--bg3) center / cover no-repeat; box-shadow: 0 8px 30px #0008; display: grid; place-items: center; font-size: 60px; color: var(--muted); }
+  .art { width: min(80vw, 360px); aspect-ratio: 1; border-radius: 12px; background: var(--bg3) center / cover no-repeat; box-shadow: 0 8px 30px #0008; display: grid; place-items: center; font-size: 60px; color: var(--muted); }
   .t { font-size: 19px; font-weight: 700; margin-top: 14px; text-align: center; }
   .a { color: var(--muted); font-size: 14px; margin-top: 4px; text-align: center; }
   .seek { width: 100%; max-width: 420px; margin-top: 14px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -40,7 +47,6 @@
   .ctl .mode.on { color: var(--accent); background: transparent; }
   .rates { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
   .rates button { padding: 4px 9px; font-size: 12px; border-radius: 12px; }
-  body.lib .rates { display: none; }
   .vol { width: 100%; max-width: 420px; display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); }
   .tabs { display: flex; gap: 6px; padding: 8px 12px; position: sticky; top: 52px; background: var(--bg); z-index: 4; }
   .tabs button { flex: 1; font-size: 14px; }
@@ -79,13 +85,15 @@
   .head small { color: var(--muted); display: block; margin-top: 2px; }
   .acts { display: flex; gap: 6px; padding: 0 8px 8px; }
   .acts button { flex: 1; font-size: 13px; padding: 9px 6px; }
-  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--bg3); padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 20; }
+  .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 84px); transform: translateX(-50%); background: var(--bg3); padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 20; }
 </style>
 </head>
 <body>
 <div class="top">
   <div class="seg"><button data-mode="remote">PC で鳴らす</button><button data-mode="local">この機械で聴く</button></div>
 </div>
+<div class="full" id="full" hidden>
+<div class="full-head"><button id="fullClose" title="閉じる">﹀</button><span id="fullMode"></span><button id="fullQueue" title="キューを見る">☰</button></div>
 <div class="now">
   <div class="art" id="art">♪</div>
   <div class="t" id="title">Kanade</div>
@@ -101,6 +109,8 @@
   <div class="rates" id="rates"></div>
   <div class="vol"><span>🔈</span><input type="range" id="vol" min="0" max="100" value="80"><span>🔊</span></div>
 </div>
+</div>
+<div class="mini" id="mini"><div class="mprog"><i id="mProg"></i></div><div class="mthumb" id="mArt">♪</div><div class="mm"><b id="mTitle">Kanade</b><small id="mArtist"></small></div><button id="mPlay" title="再生・一時停止">▶</button><button id="mNext" title="次の曲">⏭</button></div>
 <div class="tabs"><button data-tab="queue" class="on">キュー</button><button data-tab="search">ライブラリ</button></div>
 <div id="queueView" class="list"></div>
 <div id="searchView" hidden>
@@ -146,8 +156,15 @@ document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === b));
   $('#queueView').hidden = b.dataset.tab !== 'queue'; $('#searchView').hidden = b.dataset.tab !== 'search';
-  document.body.classList.toggle('lib', b.dataset.tab === 'search');
 });
+// 再生中の画面：下のバーを押すと開く。﹀・スマホの「戻る」で閉じる
+function openFull() { if (!$('#full').hidden) return; $('#full').hidden = false; document.body.style.overflow = 'hidden'; history.pushState({ full: 1 }, ''); }
+function closeFull() { $('#full').hidden = true; document.body.style.overflow = ''; }
+$('#mini').onclick = e => { if (!e.target.closest('button')) openFull(); };
+$('#fullClose').onclick = () => history.back();
+$('#fullQueue').onclick = () => { history.back(); document.querySelector('[data-tab=queue]').click(); window.scrollTo(0, 0); };
+$('#mPlay').onclick = () => $('#play').click();
+$('#mNext').onclick = () => $('#next').click();
 
 // ---------- 表示 ----------
 function nowItem() { return mode === 'remote' ? ST : (L.queue[L.qi] || {}); }
@@ -159,6 +176,10 @@ function render() {
   $('#artist').textContent = [t.artist, t.album].filter(Boolean).join(' — ');
   const playing = mode === 'remote' ? !!ST.playing : !audio.paused;
   $('#play').textContent = playing ? '❚❚' : '▶';
+  $('#mArt').style.backgroundImage = art ? `url("${art}")` : ''; $('#mArt').textContent = art ? '' : '♪';
+  $('#mTitle').textContent = $('#title').textContent; $('#mArtist').textContent = t.artist || '';
+  $('#mPlay').textContent = playing ? '❚❚' : '▶';
+  $('#fullMode').textContent = mode === 'remote' ? 'PC で鳴らしています' : 'この機械で聴いています';
   $('#shuffle').classList.toggle('on', mode === 'remote' && !!ST.shuffle); $('#repeat').classList.toggle('on', mode === 'remote' && ST.repeat && ST.repeat !== 'off');
   $('#repeat').textContent = mode === 'remote' && ST.repeat === 'one' ? '↻¹' : '↻';
   $('#shuffle').style.visibility = $('#repeat').style.visibility = mode === 'remote' ? '' : 'hidden';
@@ -184,6 +205,7 @@ function progress() {
   const dur = mode === 'remote' ? ST.dur || 0 : audio.duration || nowItem().duration || 0;
   $('#cur').textContent = fmt(Math.min(pos, dur || pos)); $('#dur').textContent = fmt(dur);
   if (!seeking) $('#seek').value = dur ? Math.round(Math.min(pos, dur) / dur * 1000) : 0;
+  $('#mProg').style.width = dur ? (Math.min(pos, dur) / dur * 100).toFixed(2) + '%' : '0';
 }
 setInterval(progress, 500);
 function renderQueue() {
@@ -209,7 +231,7 @@ async function poll() {
     s._at = Date.now(); ST = s;
     if (Date.now() - volTouch > 1500) volTouch = 0;
     if (mode === 'remote') render();
-  } catch (e) { if (mode === 'remote') { $('#title').innerHTML = `<span class="err">${esc(e.message)}</span>`; } }
+  } catch (e) { if (mode === 'remote') { $('#title').innerHTML = `<span class="err">${esc(e.message)}</span>`; $('#mTitle').textContent = e.message; } }
 }
 setInterval(() => { if (mode === 'remote' && !document.hidden) poll(); }, 1000);
 poll();
@@ -326,8 +348,11 @@ async function libRender() {
 }
 LIB.seq = 0;
 // 開く・戻る（スマホの「戻る」でも戻れるように、開くたびに履歴を足す）
-function libOpen(v) { LIB.stack.push(v); history.pushState({ lib: LIB.stack.length }, ''); libRender(); window.scrollTo(0, $('#searchView').offsetTop - 110); }
-window.addEventListener('popstate', () => { if (LIB.stack.length) { LIB.stack.pop(); libRender(); } });
+function libOpen(v) { LIB.stack.push(v); history.pushState({ lib: LIB.stack.length }, ''); libRender(); window.scrollTo(0, 0); }
+window.addEventListener('popstate', () => {
+  if (!$('#full').hidden) { closeFull(); return; }   // 再生中の画面を開いていたら、まずそれを閉じる
+  if (LIB.stack.length) { LIB.stack.pop(); libRender(); }
+});
 let qT;
 $('#q').oninput = () => { clearTimeout(qT); LIB.stack = []; qT = setTimeout(libRender, 300); };
 $('#q').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(qT); e.target.blur(); libRender(); } };
