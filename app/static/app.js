@@ -535,12 +535,21 @@ function goHistory(dir) {
   navigate(h.view, h.arg, false, h.scroll);
 }
 const goBack = () => goHistory(-1), goForward = () => goHistory(1);
+// 設定を開いているときの「戻る」（マウスの横のボタン・Alt+←）：設定を閉じて、元の画面へ。
+// 設定の上にほかの小さな画面が重なっているとき（入力の途中かもしれない）は何もしない
+function closeSettingsByBack(back) {
+  const open = [...document.querySelectorAll('dialog[open]')];
+  if (!open.length || open.some(d => d.id !== 'settings')) return open.length > 0;
+  if (back) $('#settings').close();
+  return true;
+}
 // マウスの「戻る」(button 3)・「進む」(button 4)。WebView2 自身のページ移動は止める
 for (const ev of ['mousedown', 'auxclick']) window.addEventListener(ev, e => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, true);
 window.addEventListener('mouseup', e => {
   if (e.button !== 3 && e.button !== 4) return;
   e.preventDefault();
   if (!$('#menu').hidden) hideMenu();
+  if (closeSettingsByBack(e.button === 3)) return;
   if (document.querySelector('dialog[open]')) return;
   if (PB.mouseSide === 'track') { e.button === 3 ? prev() : next(false); return; }
   e.button === 3 ? goBack() : goForward();
@@ -549,6 +558,8 @@ document.addEventListener('keydown', e => {
   if (!e.altKey || e.ctrlKey || e.metaKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
   if (e.target.closest?.('input[type=text], input[type=search], textarea')) return;
   e.preventDefault();
+  if (closeSettingsByBack(e.key === 'ArrowLeft')) return;
+  if (document.querySelector('dialog[open]')) return;   // ほかの小さな画面の裏で、本体の画面だけ動かさない
   e.key === 'ArrowLeft' ? goBack() : goForward();
 });
 
