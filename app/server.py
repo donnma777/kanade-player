@@ -2204,6 +2204,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, '動画が見つかりません')
             subprocess.Popen(f'explorer /select,"{v["path"]}"')
             return self._json({'ok': True})
+        if path == '/api/reveal-folder':
+            # フォルダをたどる：そのフォルダをエクスプローラーで開く（読み込むフォルダの中だけ）
+            p = os.path.abspath(str(body.get('path') or ''))
+            roots = [os.path.normcase(os.path.join(os.path.abspath(f), '')) for f in lib.folders()]
+            if not any(os.path.normcase(os.path.join(p, '')).startswith(r) for r in roots) or not os.path.isdir(p):
+                raise ApiError(404, 'フォルダが見つかりません')
+            subprocess.Popen(['explorer', p])
+            return self._json({'ok': True})
         m = re.fullmatch(r'/api/reveal/(\d+)', path)
         if m:
             p = self._track(m.group(1))['path']

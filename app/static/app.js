@@ -2016,7 +2016,7 @@ async function showFolderTree(c) {
     if (fv) { openVideo(fv.dataset.fvId); return; }
     const a = e.target.closest('[data-fact]')?.dataset.fact;
     if (a === 'play') playQueue(ids, 0);
-    else if (a === 'open') { const t = here[0] || rows[0]?.tracks[0]; if (t) reveal(t.id); else toast('このフォルダには曲がありません'); }
+    else if (a === 'open') api('/api/reveal-folder', { path }).catch(err => toast(err.message, true));   // MV だけのフォルダも開けるように、フォルダそのものを開く
   });
   d.addEventListener('contextmenu', e => {   // フォルダの右クリック：中の曲を全部
     const fi = e.target.closest('[data-fi]');
