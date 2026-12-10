@@ -1995,6 +1995,7 @@ async function showFolderTree(c) {
     for (const seg of path.slice(p.length).split(/[\\/]/).filter(Boolean)) { p += '\\' + seg; crumbs.push({ label: seg, path: p }); }
   }
   const count = (n, v) => [n || !v ? `${n}曲` : '', v ? `MV ${v}本` : ''].filter(Boolean).join(' · ');
+  S.groupItems = rows;   // 下の「○件」
   const asList = grpView() === 'list';
   // 1 行ずつ：名前・場所・曲・MV の列
   const lhead = asList ? `<div class="glist-head"><span></span><span>名前</span><span>${path ? '' : '場所'}</span><span class="num">曲</span><span class="num">MV</span></div>` : '';
