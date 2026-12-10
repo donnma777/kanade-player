@@ -1266,6 +1266,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.static('index.html' if path == '/' else path[len('/static/'):])
         if path == '/obs':   # 配信用の「再生中」（OBS のブラウザソースに URL を貼る）
             return self.static('obs.html')
+        if path == '/obs-audio':   # 配信に音を入れる（OBS のブラウザソースで、Kanade と同じ曲・同じ位置を鳴らす）
+            return self.static('obs-audio.html')
         if path == '/api/tracks':
             return self._json({'tracks': lib.all()})
         if path == '/api/listening-summary':

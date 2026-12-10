@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Kanade：配信に音を入れる（OBS）</title>
+<style>html, body { margin: 0; background: transparent; }</style>
+</head>
+<body>
+<audio id="a" preload="auto"></audio>
+<script>
+// OBS のブラウザソース用（見えるものはない）。Kanade で流している曲を、このページでも同じ位置で鳴らす。
+// OBS で「OBS で音声を制御する」にすると、音声ミキサーに 1 つの音として出る（アプリケーション音声キャプチャで
+// Kanade の音が取れないための代わり）。Kanade の EQ・クロスフェードは通らない。音量は OBS で変える。
+const a = document.getElementById('a');
+const P = new URLSearchParams(location.search);
+const LATE = (+P.get('delay') || 0) / 1000;   // ずらす秒（?delay=ミリ秒。映像と合わせたいとき）
+let st = {}, base = Date.now();
+const want = () => (st.pos || 0) + (st.playing ? (Date.now() - base) / 1000 * (st.rate || 1) : 0) - LATE;
+function sync() {
+  const id = st.id;
+  if (id == null || !/^\d+$/.test(String(id))) { a.pause(); return; }   // 曲がない・ミュージックビデオ
+  const src = `/audio/${id}`;
+  if (!a.src.endsWith(src)) {
+    a.src = src;
+    a.addEventListener('loadedmetadata', () => { a.currentTime = Math.max(0, want()); sync(); }, { once: true });
+    return;
+  }
+  if (a.readyState < 1) return;
+  a.playbackRate = st.rate || 1;
+  // 0.25 秒より離れたら合わせ直す（Kanade は鳴らしている間 5 秒ごとに位置を知らせてくる）
+  if (Math.abs(a.currentTime - want()) > 0.25) a.currentTime = Math.max(0, want());
+  if (st.playing && want() >= 0) { if (a.paused) a.play().catch(() => {}); }
+  else if (!a.paused) a.pause();
+}
+const connect = () => {
+  const es = new EventSource('/api/events?who=obs');
+  es.addEventListener('state', e => {
+    st = JSON.parse(e.data) || {};
+    base = st.at ? Math.min(Date.now(), st.at * 1000) : Date.now();
+    sync();
+  });
+  es.onerror = () => { es.close(); a.pause(); setTimeout(connect, 3000); };   // Kanade を開き直したら、つなぎ直す
+};
+connect();
+setInterval(sync, 1000);
+</script>
+</body>
+</html>

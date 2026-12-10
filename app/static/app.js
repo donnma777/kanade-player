@@ -1070,7 +1070,16 @@ function renderObs() {
     <div class="obs-prev"><span class="muted">見本（実際は背景が透明です）</span><iframe id="obsPrev" src="/obs${obsQuery()}${obsQuery() ? '&' : '?'}demo=1" title="見本"></iframe></div>
   </div>
   <div class="row"><input id="obsUrl" readonly value="${esc(obsUrl())}" style="flex:1"><button id="obsCopy" class="primary">URL をコピー</button><button id="obsReset" class="ghost">はじめに戻す</button></div>
-  <p class="muted">OBS のブラウザソースは、幅 ${Math.max(600, o.w + 60)}・高さ ${o.layout === 'big' ? Math.round(o.w * 1.5) : Math.round(160 * o.size / 100)} くらいにしてください（はみ出す分は OBS で切れます）。</p>`;
+  <p class="muted">OBS のブラウザソースは、幅 ${Math.max(600, o.w + 60)}・高さ ${o.layout === 'big' ? Math.round(o.w * 1.5) : Math.round(160 * o.size / 100)} くらいにしてください（はみ出す分は OBS で切れます）。</p>
+  <h4 style="margin:22px 0 6px">配信に音を入れる</h4>
+  <p class="muted" style="font-size:12px">OBS の「アプリケーション音声キャプチャ」では Kanade の音が取れないので、OBS のブラウザソースに同じ曲を同じ位置で鳴らしてもらいます。</p>
+  <ol class="muted" style="font-size:12px;line-height:1.8;padding-left:20px;margin:4px 0">
+    <li>OBS の「ソース」→「＋」→「ブラウザ」で、下の URL を貼る（幅・高さは 1 で大丈夫。見えるものはありません）</li>
+    <li>「<b>OBS で音声を制御する</b>」にチェックを入れる → 音声ミキサーに出ます。配信の音量はそこで変えてください</li>
+    <li>「デスクトップ音声」も入れていると Kanade の音が 2 回入るので、デスクトップ音声はミュートにするか、Kanade のほうを別の機器（ヘッドホンなど）で聴いてください</li>
+  </ol>
+  <div class="row"><input id="obsAudioUrl" readonly value="${location.origin}/obs-audio" style="flex:1"><button id="obsAudioCopy" class="ghost">URL をコピー</button></div>
+  <p class="muted" style="font-size:12px">Kanade の音量・イコライザー・クロスフェードは通りません（元の音のまま）。ミュージックビデオの音は入りません。</p>`;
   const save = () => { localStorage.setItem('mp.obs', JSON.stringify(OBS)); };
   const refresh = (full) => {
     save();
@@ -1095,6 +1104,7 @@ function renderObs() {
       refresh(true);
     }
   };
+  $('#obsAudioCopy').onclick = () => navigator.clipboard.writeText($('#obsAudioUrl').value).then(() => toast('URL をコピーしました。OBS のブラウザソースの「URL」に貼ってください'), () => { $('#obsAudioUrl').select(); toast('コピーできませんでした。Ctrl+C でコピーしてください', true); });
   $('#obsCopy').onclick = async () => {
     try { await navigator.clipboard.writeText(obsUrl()); toast('URL をコピーしました。OBS のブラウザソースの「URL」に貼ってください'); }
     catch { $('#obsUrl').select(); toast('コピーできませんでした。URL を選んだので Ctrl+C でコピーしてください', true); }
