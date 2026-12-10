@@ -4860,10 +4860,10 @@ function toggleOutPop(open = $('#outPop').hidden) {
     listOutputs(true).then(o => { localOuts = o; renderOutList(); }).catch(() => {});
   }
 }
-$('#btnOut').onclick = () => toggleOutPop();
+$('#btnOut').onclick = () => { $('#outPop').classList.remove('in-big'); toggleOutPop(); };
 $('#outClose').onclick = () => toggleOutPop(false);
 document.addEventListener('mousedown', e => {
-  if (!$('#outPop').hidden && !e.target.closest('#outPop, #btnOut')) toggleOutPop(false);
+  if (!$('#outPop').hidden && !e.target.closest('#outPop, #btnOut, #bigOut')) toggleOutPop(false);
 });
 $('#outList').onclick = async e => {
   const lb = e.target.closest('[data-local]');
@@ -4929,11 +4929,11 @@ function toggleCastPop(open = $('#castPop').hidden) {
     if (castDevices === null || !castDevices.length) findCastDevices();
   }
 }
-$('#btnCast').onclick = () => toggleCastPop();
+$('#btnCast').onclick = () => { $('#castPop').classList.remove('in-big'); toggleCastPop(); };
 $('#castClose').onclick = () => toggleCastPop(false);
 $('#castRescan').onclick = findCastDevices;
 document.addEventListener('mousedown', e => {
-  if (!$('#castPop').hidden && !e.target.closest('#castPop, #btnCast')) toggleCastPop(false);
+  if (!$('#castPop').hidden && !e.target.closest('#castPop, #btnCast, #bigCastBtn')) toggleCastPop(false);
 });
 $('#castList').onclick = async e => {
   if (e.target.closest('[data-off]')) { toggleCastPop(false); await stopCast(true); return; }
@@ -5374,7 +5374,22 @@ function syncBigControls() {
   $('#bigEq').title = $('#btnEq').title;
   $('#bigSleep').classList.toggle('on', $('#btnSleep').classList.contains('on'));
   $('#bigSleep').title = $('#btnSleep').title;
+  // 鳴らす機器・キャスト・ミニプレイヤー：絵と状態を本体のボタンから写す
+  for (const [big, src] of [['#bigOut', '#btnOut'], ['#bigCastBtn', '#btnCast'], ['#bigMini', '#btnMini']]) {
+    const b = $(big), s = $(src), svg = s.querySelector('svg')?.outerHTML || '';
+    if (b.innerHTML !== svg) b.innerHTML = svg;
+    b.classList.toggle('on', s.classList.contains('on'));
+    b.classList.toggle('dim', s.classList.contains('dim'));
+    b.title = s.title;
+  }
 }
+// 大きい画面から開くポップアップは、上のボタンの下に出す
+const bigPop = (pop, toggle) => () => { const open = $(pop).hidden; toggle(open); $(pop).classList.toggle('in-big', open); };
+$('#bigOut').onclick = bigPop('#outPop', toggleOutPop);
+$('#bigCastBtn').onclick = bigPop('#castPop', toggleCastPop);
+$('#bigMini').onclick = () => openMini();
+$('#bigStop').onclick = stop;
+syncBigControls();
 // ボタンの見た目が変わったら写す（どこから変えても大きい画面にそろう）
 new MutationObserver(() => syncBigControls()).observe($('.player'), { subtree: true, attributes: true, attributeFilter: ['class', 'title'], childList: true, characterData: true });
 $('#volume').addEventListener('input', syncBigControls);

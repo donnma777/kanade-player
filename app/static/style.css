@@ -787,7 +787,9 @@ dialog code { background: var(--bg); border: 1px solid var(--line); border-radiu
 .big.jk.idle .big-info { background: linear-gradient(to top, #0000, #0000); }
 .big.jk .big-info > * { transition: opacity .4s; }
 #bigJk.on { background: #ffffff26; }
-.eq-pop.in-big { top: 58px; bottom: auto; right: 18px; z-index: 40; }
+.eq-pop.in-big, .cast-pop.in-big { top: 58px; bottom: auto; right: 18px; z-index: 40; }
+.big-top .big-ico { display: inline-flex; align-items: center; padding: 4px 8px; }
+.big-top .big-ico.dim { opacity: .45; }
 .big ~ .menu, #menu { z-index: 45; }
 .big-play { width: 58px; height: 58px; font-size: 20px; }
 .big-next { margin-top: 30px; font-size: 13px; opacity: .65; line-height: 1.7; }
