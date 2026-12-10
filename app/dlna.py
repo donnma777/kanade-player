@@ -183,6 +183,30 @@ def _vlength(v):
     return _vlen[key]
 
 
+_vpn = {}
+
+
+def _vprofile(v):
+    """テレビ向けの細かい種類（DLNA.ORG_PN）。H.264 の MP4 だけ（中に avc1 があるか）。ないと動画を並べないテレビがある"""
+    key = (v['path'], v.get('mtime'), v.get('size'))
+    if key not in _vpn:
+        pn = ''
+        if v['format'] in ('mp4', 'm4v'):
+            try:
+                size = os.path.getsize(v['path'])
+                with open(v['path'], 'rb') as f:
+                    b = f.read(4 << 20)
+                    if size > 8 << 20:
+                        f.seek(size - (4 << 20))
+                        b += f.read()
+                if b'avc1' in b or b'avc3' in b:
+                    pn = 'DLNA.ORG_PN=AVC_MP4_HP_HD_AAC;'
+            except OSError:
+                pass
+        _vpn[key] = pn
+    return _vpn[key]
+
+
 def _vitem(v, parent, base):
     tg = v.get('tags') or {}
     ln = _vlength(v)
@@ -192,7 +216,7 @@ def _vitem(v, parent, base):
             f'{_t("dc:title", tg.get("title") or v["name"])}{_t("dc:creator", tg.get("artist"))}{_t("upnp:artist", tg.get("artist"))}'
             f'{_t("upnp:album", tg.get("album"))}{_t("upnp:genre", tg.get("genre"))}{art}'
             f'<upnp:class>object.item.videoItem</upnp:class>'   # musicVideoClip だと動画と見ないテレビがある（REGZA）
-            f'<res protocolInfo={quoteattr(f"http-get:*:{mime}:{FLAGS}")} size="{int(v.get("size") or 0)}"'
+            f'<res protocolInfo={quoteattr(f"http-get:*:{mime}:{_vprofile(v)}{FLAGS}")} size="{int(v.get("size") or 0)}"'
             f'{f" duration={chr(34)}{_dur(ln)}{chr(34)}" if ln else ""}>'
             f'{base}/dlna/video/{v["id"]}.{v["format"]}</res></item>')
 

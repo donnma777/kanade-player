@@ -3228,7 +3228,7 @@ class RemoteHandler(Handler):
             if not v:
                 raise ApiError(404, 'not found')
             if m.group(1) == 'video':
-                self._dlna_media = dlna.FLAGS
+                self._dlna_media = dlna._vprofile(v) + dlna.FLAGS
                 return self.audio({'path': v['path'], 'format': v['format']})
             c = tags.read_cover(v['path']) if v.get('taggable') else None
             if not c:
