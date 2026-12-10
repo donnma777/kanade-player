@@ -3645,7 +3645,6 @@ function togglePlay() {
 
 function setPlayingUI(playing) {
   $('#btnPlay').textContent = playing ? '❚❚' : '▶';
-  if ($('#setNowPlay')) $('#setNowPlay').textContent = playing ? '❚❚' : '▶';
   const b = $('#bigPlay');
   if (b) b.textContent = playing ? '❚❚' : '▶';
   if (typeof pushRemote === 'function') pushRemote();
@@ -3678,13 +3677,6 @@ function updateNow() {
   const cu = trackArt(t);
   img.hidden = !cu; $('#nowCoverEmpty').hidden = !!cu;
   if (cu) img.src = cu;
-  // 設定の左下にも（設定は画面いっぱいで、下の再生バーが見えないので）
-  $('#setNow').hidden = !t;
-  if (t) {
-    $('#setNowTitle').textContent = tTitle(t);
-    $('#setNowSub').textContent = tArtist(t) || '';
-    $('#setNowCover').src = cu || '/static/icon.png';
-  }
   document.title = t ? `${tTitle(t)} - Kanade` : 'Kanade';
   if ('mediaSession' in navigator && t) {
     navigator.mediaSession.metadata = new MediaMetadata({
@@ -6703,7 +6695,14 @@ async function openSettings(tab) {
   // フォルダがまだなければライブラリから
   if (!$('#settings').open) S.setHist = [];   // 設定の中で見たタブ（「戻る」で戻る）。開くたびに空から
   showSettingsTab(typeof tab === 'string' ? tab : !SET.folders.length ? 'lib' : (S.setTab || 'org'));
-  $('#settings').showModal();
+  const dlg = $('#settings');
+  if (!dlg.open) {
+    dlg.classList.add('docked');
+    fitSettings();
+    dlg.show();
+    // MV を大きく見ていたら小窓にする（設定の上に浮かべる）
+    if (!$('#videoView').hidden && !$('#videoView').classList.contains('mini')) setVideoMini(true);
+  }
 }
 
 function showSettingsTab(tab, fromBack = false) {
@@ -6858,8 +6857,23 @@ function renderFolderBox(box) {
   $('input', box).onkeydown = e => { if (e.key === 'Enter') add(e.target.value); };
 }
 $('#btnSettings').onclick = openSettings;
-$('#setNowPlay').onclick = () => $('#btnPlay').click();
-$('#setNowNext').onclick = () => $('#btnNext').click();
+// 設定は「整理」と同じ形で開く（下の再生バー・右のキューは見えたまま）。右のパネルの幅だけ空ける
+function fitSettings() {
+  const p = $('#panel');
+  const w = p && !p.hidden && getComputedStyle(p).position !== 'fixed' ? p.offsetWidth : 0;
+  $('#settings').style.setProperty('--set-right', w + 'px');
+}
+new ResizeObserver(fitSettings).observe($('#panel'));
+new MutationObserver(fitSettings).observe($('#panel'), { attributes: true, attributeFilter: ['hidden'] });
+addEventListener('resize', fitSettings);
+// 重ねて開いているので、Esc で閉じるのは自分で（上にほかの小さな画面が開いているときは、そちらが先）
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !$('#settings').open) return;
+  if ([...document.querySelectorAll('dialog[open]')].some(d => d.id !== 'settings')) return;
+  if (document.fullscreenElement) return;
+  e.preventDefault();
+  $('#settings').close();
+});
 // ---------- アーティストの名義 ----------
 async function saveAliases(groups) {
   try {
