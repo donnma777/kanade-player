@@ -81,6 +81,13 @@
   .ctl .mode.on { color: var(--accent); background: transparent; }
   .rates { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
   .rates button { padding: 4px 9px; font-size: 12px; border-radius: 12px; }
+  /* イコライザー・スリープタイマー */
+  .extras { display: flex; gap: 8px; margin-top: 10px; justify-content: center; flex-wrap: wrap; }
+  .extras button { padding: 7px 14px; font-size: 13px; border-radius: 16px; max-width: 46vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .extras button.lit { background: #33406b; color: #fff; }
+  .sheet .opt { text-align: left; background: var(--bg3); }
+  .sheet .opt.on { background: var(--accent); color: #fff; }
+  .sheet .opts { display: flex; flex-direction: column; gap: 6px; max-height: 55vh; overflow-y: auto; }
   .vol { width: 100%; max-width: 420px; display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); }
   .list { padding: 0 8px 20px; }
   .row { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-bottom: 1px solid var(--line); }
@@ -155,6 +162,7 @@
     <button class="mode" id="repeat" title="リピート">↻</button>
   </div>
   <div class="rates" id="rates"></div>
+  <div class="extras"><button id="eqBtn" title="イコライザー">EQ</button><button id="sleepBtn" title="スリープタイマー">⏾ スリープ</button></div>
   <div class="vol"><span>🔈</span><input type="range" id="vol" min="0" max="100" value="80"><span>🔊</span></div>
 </div>
 </div>
@@ -244,6 +252,13 @@ function render() {
   const rate = mode === 'remote' ? (+ST.rate || 1) : (+localStorage.getItem('kanade.rate') || 1);
   $('#rates').innerHTML = RATES.map(r => `<button data-rate="${r}" class="${Math.abs(r - rate) < 0.001 ? 'on' : ''}">${r}×</button>`).join('')
     + (mode === 'remote' ? `<button data-kara class="${ST.karaoke ? 'on' : ''}">カラオケ</button>` : '');
+  // イコライザー（PC で鳴らすときだけ）・スリープタイマー
+  $('#eqBtn').hidden = mode !== 'remote' || !ST.eq_presets;
+  $('#eqBtn').textContent = `EQ ${ST.eq_on ? ST.eq_name || '' : 'オフ'}`;
+  $('#eqBtn').classList.toggle('lit', !!ST.eq_on);
+  const sl = sleepState();
+  $('#sleepBtn').textContent = sl.left ? `⏾ あと ${Math.max(1, Math.ceil(sl.left / 60))}分` : sl.track ? '⏾ 曲の終わりで' : '⏾ スリープ';
+  $('#sleepBtn').classList.toggle('lit', !!(sl.left || sl.track));
   progress();
   renderQueue();
 }
@@ -309,6 +324,51 @@ $('#seek').onchange = e => {
 $('#vol').oninput = e => { volTouch = Date.now(); clearTimeout(volTouch.t); };
 $('#vol').onchange = e => { volTouch = Date.now(); cmd('volume', +e.target.value); };
 
+// ---------- イコライザー・スリープタイマー ----------
+// 選ぶものを下から出す（items：{label, on, fn}）
+function pickSheet(title, items) {
+  const sh = document.createElement('div'); sh.className = 'sheet';
+  sh.innerHTML = `<div class="ttl">${esc(title)}</div><div class="opts">${items.map((x, i) => `<button class="opt${x.on ? ' on' : ''}" data-i="${i}">${esc(x.label)}</button>`).join('')}</div><button data-x style="background:transparent">やめる</button>`;
+  sh.onclick = e => {
+    const b = e.target.closest('[data-i], [data-x]'); if (!b) return;
+    sh.remove();
+    if (b.dataset.i !== undefined) items[+b.dataset.i].fn();
+  };
+  document.body.append(sh);
+}
+// この機械で聴くときのスリープタイマー（PC のときは PC のタイマーを使う）
+const LS = { at: 0, track: false, timer: 0 };
+function sleepState() {
+  if (mode === 'remote') return { left: Math.max(0, (ST.sleep_left || 0) - (Date.now() - (ST._at || Date.now())) / 1000), track: !!ST.sleep_track };
+  return { left: LS.at ? Math.max(0, (LS.at - Date.now()) / 1000) : 0, track: LS.track };
+}
+function setLocalSleep(min, track = false) {
+  clearTimeout(LS.timer);
+  Object.assign(LS, { at: min ? Date.now() + min * 60000 : 0, track });
+  if (min) LS.timer = setTimeout(() => { audio.pause(); Object.assign(LS, { at: 0, track: false }); render(); }, min * 60000);
+  render();
+}
+$('#sleepBtn').onclick = () => {
+  const sl = sleepState(), on = sl.left || sl.track;
+  const set = v => {
+    if (mode === 'remote') { cmd('sleep', v); ST.sleep_left = typeof v === 'number' ? v * 60 : 0; ST.sleep_track = v === 'track'; ST._at = Date.now(); render(); }
+    else v === 'track' ? setLocalSleep(0, true) : setLocalSleep(v);
+    toast(v === 0 ? 'スリープタイマーを解除しました' : v === 'track' ? '今の曲が終わったら止めます' : `${v}分後に止めます`);
+  };
+  pickSheet(`スリープタイマー${mode === 'remote' ? '（PC）' : '（この機械）'}`, [
+    ...(on ? [{ label: `解除する（${sl.left ? `あと ${Math.max(1, Math.ceil(sl.left / 60))}分` : '曲の終わりで止める'}）`, fn: () => set(0) }] : []),
+    ...[15, 30, 45, 60, 90, 120].map(m => ({ label: `${m}分後に止める`, fn: () => set(m) })),
+    { label: '今の曲が終わったら止める', on: sl.track, fn: () => set('track') },
+  ]);
+};
+$('#eqBtn').onclick = () => {
+  const ps = ST.eq_presets || [];
+  pickSheet('イコライザー（PC）', [
+    { label: ST.eq_on ? 'オフにする' : 'オンにする', fn: () => { cmd('eq', { on: !ST.eq_on }); ST.eq_on = !ST.eq_on; render(); } },
+    ...ps.map(([k, name]) => ({ label: name, on: ST.eq_on && ST.eq_preset === k, fn: () => { cmd('eq', { preset: k }); Object.assign(ST, { eq_on: true, eq_preset: k, eq_name: name }); render(); } })),
+  ]);
+};
+
 // ---------- この機械で聴く ----------
 function playLocal(i) {
   if (i < 0 || i >= L.queue.length) { audio.pause(); render(); return; }
@@ -324,7 +384,7 @@ function playLocal(i) {
   }
   render();
 }
-audio.onended = () => playLocal(L.qi + 1);
+audio.onended = () => { if (LS.track) { Object.assign(LS, { track: false }); render(); return; } playLocal(L.qi + 1); };   // 曲の終わりで止める
 audio.onplay = audio.onpause = () => { if (mode === 'local') render(); };
 if ('mediaSession' in navigator) {   // ロック画面・イヤホンのボタン
   navigator.mediaSession.setActionHandler('play', () => audio.play());

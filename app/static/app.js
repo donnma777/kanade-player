@@ -4250,6 +4250,9 @@ function pushRemote(force = false) {
       queue: S.queue.slice(0, 2000), qi: S.qi,   // スマホの画面のキュー
       cid: CID,
       sleep_at: typeof SLEEP !== 'undefined' && SLEEP.at ? SLEEP.at / 1000 : 0, sleep_track: typeof SLEEP !== 'undefined' && SLEEP.afterTrack,
+      // スマホの画面のイコライザー：オン・オフと、選べる設定（自分で名前を付けたものも）
+      eq_on: !!PB.eqOn, eq_preset: PB.eqPreset, eq_name: eqPresetInfo(PB.eqPreset)?.name || '手で調整',
+      eq_presets: [...Object.entries(EQ_PRESETS).map(([k, [l]]) => [k, l]), ...PB.eqUser.map(u => ['u:' + u.id, u.name])],
     };
     const key = JSON.stringify({ ...st, pos: 0 });
     if (!force && key === remoteLast) return;
@@ -4281,6 +4284,13 @@ function remoteCmd(cmd, arg) {
     toast(cmd === 'play_ids' ? `${who} ${ids.length}曲を再生しました` : `${who} ${ids.length}曲を${arg.next ? '次に再生' : 'キューに追加'}しました`);
   }
   else if (cmd === 'play_video' && S.byId.has('v:' + arg)) { openVideo(String(arg)); toast('スマホから MV を再生しました'); }
+  else if (cmd === 'eq' && arg && typeof arg === 'object') {   // スマホから：オン・オフ、設定を選ぶ
+    // EQ の画面を開いていなくても効くように、設定を直接変える（画面の選択肢は開いたときに作るため）
+    const info = typeof arg.preset === 'string' && eqPresetInfo(arg.preset);
+    if (info) { PB.eqPreset = arg.preset; PB.eq = info.eq.slice(); PB.eqOn = true; PB.eqFrom = null; }
+    else if (typeof arg.on === 'boolean') PB.eqOn = arg.on;
+    savePB(); applyEq(); renderEqPanel(); pushRemote();
+  }
   else if (cmd === 'rate' && Number.isFinite(+arg)) setRate(+arg);
   else if (cmd === 'karaoke') setKaraoke(typeof arg === 'boolean' ? arg : undefined);
   else if (cmd === 'play_at' && Number.isInteger(+arg) && +arg >= 0 && +arg < S.queue.length) { S.qi = +arg; playCurrent(true); }
@@ -4719,13 +4729,13 @@ $('#rgainScan').onclick = async () => {
   try { await api('/api/replaygain/scan', {}); S.jobWatching = true; pollJob(); toast('ReplayGain の測定を始めました'); }
   catch (er) { toast(er.message, true); }
 };
-$('#eqOn').onchange = e => { PB.eqOn = e.target.checked; savePB(); applyEq(); renderEqBands(); };
+$('#eqOn').onchange = e => { PB.eqOn = e.target.checked; savePB(); applyEq(); renderEqBands(); pushRemote(); };
 $('#eqPreset').onchange = e => {
   PB.eqPreset = e.target.value;
   const info = eqPresetInfo(PB.eqPreset);
   if (info) PB.eq = info.eq.slice();
   PB.eqOn = true; $('#eqOn').checked = true; PB.eqFrom = null;
-  savePB(); applyEq(); renderEqActions(); renderEqBands();
+  savePB(); applyEq(); renderEqActions(); renderEqBands(); pushRemote();
 };
 $('#eqReset').onclick = () => { PB.eq = EQ_PRESETS.flat[1].slice(); PB.eqPreset = 'flat'; PB.eqFrom = null; $('#eqPreset').value = 'flat'; savePB(); applyEq(); renderEqActions(); renderEqBands(); };
 $('#eqBands').oninput = e => {
@@ -9119,7 +9129,7 @@ function setSleep(min, afterTrack = false) {
   Object.assign(SLEEP, { at: min ? Date.now() + min * 60000 : 0, afterTrack, fading: false });
   if (min) SLEEP.timer = setTimeout(sleepNow, min * 60000);
   if (min || afterTrack) SLEEP.tick = setInterval(updateSleepBtn, 15000);
-  updateSleepBtn();
+  updateSleepBtn(); pushRemote();
   toast(min ? `${min}分後に止めます（⏾ から解除できます）` : afterTrack ? '今の曲が終わったら止めます（⏾ から解除できます）' : 'スリープタイマーを解除しました');
 }
 function updateSleepBtn() {

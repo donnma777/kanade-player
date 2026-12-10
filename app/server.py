@@ -144,6 +144,7 @@ def phone_set(title='', artist='', app=''):
 REMOTE_CMDS = {'play', 'pause', 'toggle', 'next', 'prev', 'stop', 'seek', 'volume', 'open_main', 'lyrics', 'sleep', 'shuffle', 'repeat', 'mute',
                'play_ids', 'queue_ids',   # play_ids・queue_ids：AI（MCP）・スマホから曲を再生・キューへ
                'play_video',              # スマホのフォルダから MV を PC で流す
+               'eq',                      # スマホからイコライザー
                'play_at', 'time_display', # play_at：キューのその場所から再生 / time_display：時間表示を切替
                'rate',                    # rate：再生の速さ（0.5〜2）
                'karaoke'}                 # karaoke：ボーカルを消す（arg が true / false、なければ切り替え）
@@ -1778,7 +1779,8 @@ class Handler(BaseHTTPRequestHandler):
             if body.get('cid') and ctl and body['cid'] != ctl:
                 return self._json({'ok': True, 'ignored': True})
             st = {k: body.get(k) for k in ('id', 'title', 'artist', 'album', 'art', 'playing', 'pos', 'dur',
-                                            'volume', 'has_prev', 'has_next', 'casting', 'timeDisplay', 'lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track', 'shuffle', 'repeat', 'rate', 'karaoke')}
+                                            'volume', 'has_prev', 'has_next', 'casting', 'timeDisplay', 'lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track', 'shuffle', 'repeat', 'rate', 'karaoke',
+                                            'eq_on', 'eq_preset', 'eq_name', 'eq_presets')}
             st['at'] = time.time()
             # キュー（スマホ・ほかの PC の画面で出す）。ミニプレイヤーには送らない
             q = body.get('queue')
@@ -3338,7 +3340,7 @@ class RemoteHandler(Handler):
         if path == '/r/cmd':
             b = self._body()
             cmd = b.get('cmd')
-            if cmd not in REMOTE_CMDS - {'open_main', 'lyrics', 'sleep'}:
+            if cmd not in REMOTE_CMDS - {'open_main', 'lyrics'}:
                 raise ApiError(400, '知らない操作です')
             arg = b.get('arg')
             if cmd in ('play_ids', 'queue_ids'):
@@ -3368,8 +3370,10 @@ def remote_view_state():
     for n, tid in enumerate(ids[lo:lo + 200], start=lo):
         t = lib.get(int(tid)) if str(tid).isdigit() else None
         items.append({'i': n, **(_remote_track(t) if t else {'id': None, 'title': 'ミュージックビデオ', 'artist': '', 'album': '', 'duration': 0})})
-    for k in ('lyric', 'lyric_next', 'has_lyrics', 'sleep_at', 'sleep_track'):
+    for k in ('lyric', 'lyric_next', 'has_lyrics'):
         st.pop(k, None)
+    # スリープタイマー：あと何秒か（スマホの時計がずれていても合うように、この PC の時計で数える）
+    st['sleep_left'] = max(0, round((st.pop('sleep_at', 0) or 0) - time.time())) if st.get('sleep_at') else 0
     return {**st, 'queue': items, 'queue_len': len(ids)}
 
 
