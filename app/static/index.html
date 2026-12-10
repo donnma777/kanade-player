@@ -262,16 +262,16 @@
   <section data-sec="about" hidden>
     <div class="about-head">
       <img src="/static/icon.png" alt="" width="56" height="56">
-      <div><div class="about-name">Kanade（奏）</div><div class="muted">PC の中だけで動く音楽プレイヤー · <span id="aboutVer">版</span></div></div>
+      <div><div class="about-name">Kanade（奏）</div><div class="muted">PC の中だけで動く音楽プレイヤー · <span id="aboutVer"></span></div></div>
     </div>
-    <div class="row" style="margin:12px 0 0"><button id="btnUpdateCheck">新しい版があるか確かめる</button><span id="updateResult" class="muted"></span></div>
-    <label class="check"><input type="checkbox" id="updateAuto"> 起動したときにも確かめる（1 日 1 回まで。新しい版があれば左下に出します）</label>
-    <p class="muted" style="font-size:11px">押したときと、起動したとき（上のチェックがオンなら）だけ、GitHub にいちばん新しい版を聞きます（ほかの情報は送りません）。</p>
+    <div class="row" style="margin:12px 0 0"><button id="btnUpdateCheck">アップデートを確認</button><span id="updateResult" class="muted"></span></div>
+    <label class="check"><input type="checkbox" id="updateAuto"> 起動したときにもアップデートを確認する（1 日 1 回まで。あれば左下でお知らせします）</label>
+    <p class="muted" style="font-size:11px">押したときと、起動したとき（上のチェックがオンなら）だけ、GitHub に最新のバージョンを問い合わせます（ほかの情報は送りません）。</p>
 
     <h3>使い方・お知らせ</h3>
     <div class="about-links">
       <a href="https://donnma.com/tool/kanade/" target="_blank" rel="noopener"><b>使い方（解説ページ）</b><small>できること・入れ方・よくある質問</small></a>
-      <a href="https://github.com/donnma777/kanade-player/releases" target="_blank" rel="noopener"><b>新しい版・変わったこと</b><small>GitHub の Releases</small></a>
+      <a href="https://github.com/donnma777/kanade-player/releases" target="_blank" rel="noopener"><b>更新履歴</b><small>GitHub の Releases</small></a>
       <a href="https://github.com/donnma777/kanade-player" target="_blank" rel="noopener"><b>GitHub</b><small>ソース・不具合の報告（Issues）</small></a>
     </div>
 
@@ -288,7 +288,7 @@
       <a href="https://donnma.com/tool/terms/" target="_blank" rel="noopener"><b>利用規約</b><small>どんまうんど-Tools の利用規約</small></a>
       <a href="https://donnma.com/policy/" target="_blank" rel="noopener"><b>プライバシーポリシー</b><small>donnma.com</small></a>
     </div>
-    <p class="muted">曲・設定・ライブラリはこの PC の中だけに置きます（<span id="aboutData"></span>）。ネットを使うのは、歌詞を探す・タグとジャケットの候補・CD の曲名を調べるとき（と、上の版の確認）だけです。</p>
+    <p class="muted">曲・設定・ライブラリはこの PC の中だけに置きます（<span id="aboutData"></span>）。ネットを使うのは、歌詞を探す・タグとジャケットの候補・CD の曲名を調べるとき（と、上のアップデートの確認）だけです。</p>
 
     <h3>アンインストール</h3>
     <p class="muted">この Kanade のショートカットと AI 連携の登録を外します。ZIP 版なら、Kanade のフォルダごと消すこともできます（曲のファイルは消しません）。</p>

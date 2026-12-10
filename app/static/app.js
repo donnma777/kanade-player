@@ -6968,7 +6968,7 @@ function showSettingsTab(tab) {
   if (tab === 'lib') renderAcoustid();
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops' || tab === 'view') { $('#mouseSide').value = PB.mouseSide || 'nav'; $('#setBack').value = PB.setBack || 'tab'; $('#tagQuickEditLock').checked = !!PB.tagQuickEditLock; }
-  if (tab === 'about') { $('#aboutVer').textContent = S.version ? `版 ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
+  if (tab === 'about') { $('#aboutVer').textContent = S.version ? `バージョン ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
   if (tab === 'ops' || tab === 'view') { renderAutoStart(); renderNavOpts(); renderPort(); }
   if (tab === 'ops' || tab === 'view') { $('#showAlbumArtist').checked = localStorage.getItem('mp.showAlbumArtist') !== '0'; $('#showTrackArtist').checked = localStorage.getItem('mp.showTrackArtist') !== '0'; $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
@@ -10404,15 +10404,15 @@ async function fetchLatest() {
 }
 $('#btnUpdateCheck').onclick = async () => {
   const out = $('#updateResult');
-  out.textContent = '確かめています…';
+  out.textContent = '確認しています…';
   try {
     const u = await fetchLatest();
     localStorage.setItem('mp.updateInfo', JSON.stringify(u)); localStorage.setItem('mp.updateAt', String(Date.now()));
     out.innerHTML = u.latest && verNewer(u.latest, S.version || '0')
-      ? `新しい版 <b>${esc(u.latest)}</b> があります。${u.zip ? `<a href="${esc(u.zip)}" target="_blank" rel="noopener">${esc(u.zipName)} を落とす ↓</a>（Kanade を閉じて、同じ場所に上書きで展開）・<a href="${esc(u.page)}" target="_blank" rel="noopener">変わったこと ↗</a>` : `<a href="${esc(u.page)}" target="_blank" rel="noopener">ダウンロード ↗</a>（同じ場所に上書きで展開）`}`
-      : `いちばん新しい版です（${esc(S.version || u.latest)}）`;
+      ? `新しいバージョン <b>${esc(u.latest)}</b> があります。${u.zip ? `<a href="${esc(u.zip)}" target="_blank" rel="noopener">${esc(u.zipName)} をダウンロード ↓</a>（Kanade を閉じて、同じ場所に上書きで展開）・<a href="${esc(u.page)}" target="_blank" rel="noopener">更新内容 ↗</a>` : `<a href="${esc(u.page)}" target="_blank" rel="noopener">ダウンロード ↗</a>（同じ場所に上書きで展開）`}`
+      : `最新のバージョンです（${esc(S.version || u.latest)}）`;
     showUpdateNote(u);
-  } catch (e) { out.textContent = '確かめられませんでした：' + e.message; }
+  } catch (e) { out.textContent = '確認できませんでした：' + e.message; }
 };
 // 起動したときに確かめる（1 日 1 回まで。そのあいだは前の答えを使う）。新しい版があれば左下に出す。✕ でその版は出さない
 $('#updateAuto').checked = localStorage.getItem('mp.updateAuto') !== '0';
@@ -10420,9 +10420,9 @@ $('#updateAuto').onchange = e => { localStorage.setItem('mp.updateAuto', e.targe
 function showUpdateNote(u) {
   const el = $('#updateNote');
   if (!u || !u.latest || !S.version || !verNewer(u.latest, S.version) || localStorage.getItem('mp.updateSkip') === u.latest || localStorage.getItem('mp.updateAuto') === '0') { el.hidden = true; return; }
-  el.innerHTML = `<b>新しい版 ${esc(u.latest)} があります</b>
-    <div class="row">${u.zip ? `<a class="btn" href="${esc(u.zip)}" target="_blank" rel="noopener" title="${esc(u.zipName)}。Kanade を閉じて、同じ場所に上書きで展開してください">落とす ↓</a>` : ''}
-      <a href="${esc(u.page)}" target="_blank" rel="noopener">変わったこと</a><button class="ghost" data-skip title="この版はもう知らせない">✕</button></div>`;
+  el.innerHTML = `<b>アップデートがあります（${esc(u.latest)}）</b>
+    <div class="row">${u.zip ? `<a class="btn" href="${esc(u.zip)}" target="_blank" rel="noopener" title="${esc(u.zipName)}。Kanade を閉じて、同じ場所に上書きで展開してください">ダウンロード ↓</a>` : ''}
+      <a href="${esc(u.page)}" target="_blank" rel="noopener">更新内容</a><button class="ghost" data-skip title="このバージョンはもう知らせない">✕</button></div>`;
   el.hidden = false;
   el.querySelector('[data-skip]').onclick = () => { localStorage.setItem('mp.updateSkip', u.latest); el.hidden = true; };
 }
