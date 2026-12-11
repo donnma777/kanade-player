@@ -135,6 +135,18 @@ def focus(win):
         print('前に出せませんでした:', e)
 
 
+# このアプリから始めたドラッグ（並べ替え・プレイリストへ足すなど）。自分の窓に落ちたときは取り込みにしない
+_own_drag = {'paths': set(), 'until': 0.0}
+
+
+def own_drop(paths, now=None):
+    """落とされたファイルが、このアプリからドラッグし始めた曲か（ドラッグ中か、終わって 5 秒以内）"""
+    import time
+    now = time.time() if now is None else now
+    norm = {os.path.normcase(os.path.normpath(p)) for p in paths}
+    return bool(norm) and now <= _own_drag['until'] and norm <= _own_drag['paths']
+
+
 def drag_files(win, paths):
     """曲のファイルを、Windows のドラッグで外（デスクトップ・エクスプローラーなど）へ渡す。
     外へは必ずコピーだけ（移動にすると、ライブラリから曲が消えてしまうため）。終わったら画面に知らせる"""
@@ -151,12 +163,18 @@ def drag_files(win, paths):
             # もうボタンを離していたら始めない（離したあとに始めると、次にマウスを動かした場所へ落ちてしまう）
             if not button_down():
                 return
+            import time
+            _own_drag['paths'] = {os.path.normcase(os.path.normpath(p)) for p in paths}
+            _own_drag['until'] = float('inf')   # ドラッグのあいだはずっと
             data = DataObject(DataFormats.FileDrop, Array[String](paths))
             r = win.native.DoDragDrop(data, DragDropEffects.Copy)
             print('ドラッグ:', len(paths), '曲 →', r, flush=True)
         except Exception as e:
             print('ドラッグできませんでした:', e, flush=True)
         finally:
+            if _own_drag['until'] == float('inf'):
+                import time
+                _own_drag['until'] = time.time() + 5   # 窓の「落とされた」の知らせは少し遅れて届くことがある
             server.EVENTS.publish('dragend', {}, to='main')
     win.native.BeginInvoke(Action(apply))   # 待たない（ドラッグが終わるまで戻らないため）
 
@@ -227,7 +245,7 @@ def setup_drop(win):
         try:
             files = (e.get('dataTransfer') or {}).get('files') or []
             paths = [f.get('pywebviewFullPath') for f in files if f.get('pywebviewFullPath')]
-            if paths:
+            if paths and not own_drop(paths):   # 自分の曲を窓の中で動かしただけなら取り込まない
                 server.EVENTS.publish('drop', {'paths': paths}, to='main')
         except Exception as ex:
             print('ドロップを受け取れませんでした:', ex)

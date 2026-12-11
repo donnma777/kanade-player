@@ -2738,6 +2738,7 @@ function startDrag(e, ids, reorder) {
   e.dataTransfer.setDragImage(g, -10, -10);
 }
 function endDrag() {
+  if (S.drag?.native) S.dragEndAt = Date.now();
   S.drag = null;
   $$('.drop, .drop-before, .drop-after').forEach(x => x.classList.remove('drop', 'drop-before', 'drop-after'));
 }
@@ -4604,7 +4605,10 @@ window.addEventListener('pywebviewready', () => api('/api/client', { cid: CID, a
     loadAiProposals();
   });
   es.addEventListener('dragend', () => endDrag());   // Windows のドラッグが終わった
-  es.addEventListener('drop', e => { try { openImport(JSON.parse(e.data).paths); } catch { /* なし */ } });   // エクスプローラーから落とされた
+  es.addEventListener('drop', e => {   // エクスプローラーから落とされた（このアプリの曲を窓の中で動かしただけのときは取り込まない）
+    if (S.drag?.native || Date.now() - (S.dragEndAt || 0) < 3000) return;
+    try { openImport(JSON.parse(e.data).paths); } catch { /* なし */ }
+  });
   es.addEventListener('mini', e => { try { if (!JSON.parse(e.data).count) { S.miniLyrics = false; S.miniLine = null; } } catch { /* なし */ } });
 })();
 $('#btnMini').onclick = () => openMini();
