@@ -4068,6 +4068,19 @@ function prev() {
   playCurrent(true);
 }
 
+// キューから外す。今の曲なら次の曲へ（流していたら続けて流す）。最後の曲なら 1 つ前を止めたまま出す
+function removeQueueAt(i) {
+  if (i < 0 || i >= S.queue.length) return;
+  if (i !== S.qi) { S.queue.splice(i, 1); if (i < S.qi) S.qi--; return; }
+  const was = isPlaying();
+  flushResume();
+  RES.id = null;
+  stop();
+  S.queue.splice(i, 1);
+  if (!S.queue.length) { S.qi = -1; return; }
+  S.qi = Math.min(i, S.queue.length - 1);
+  playCurrent(was && i < S.queue.length);
+}
 function stop() {
   if (castOn()) { castCtl('PAUSE'); seekTo(0); return; }
   med().pause();
@@ -4631,7 +4644,7 @@ function remoteCmd(cmd, arg) {
     const ok = cmd === 'queue_clear_after' || (Number.isInteger(i) && i >= 0 && i < S.queue.length && String(S.queue[i]) === String(arg?.id));
     if (!ok) return;
     if (cmd === 'queue_clear_after') S.queue = S.queue.slice(0, S.qi + 1);
-    else if (cmd === 'queue_remove') { if (i === S.qi) return; S.queue.splice(i, 1); if (i < S.qi) S.qi--; }
+    else if (cmd === 'queue_remove') removeQueueAt(i);
     else {
       const to = Math.max(0, Math.min(S.queue.length - 1, +arg.to));
       const [x] = S.queue.splice(i, 1);
@@ -6373,7 +6386,7 @@ function renderQueueInto(el) {
       ${art ? `<img class="q-art" src="${esc(art)}" alt="" loading="lazy" draggable="false">` : '<span class="q-art q-art-empty">♪</span>'}
       <div class="qi"><div>${t.isVideo ? '<span class="q-mv" title="ミュージックビデオ">MV</span>' : ''}${esc(tTitle(t))}</div><div class="a">${esc(tArtist(t))}</div></div>
       <span class="muted">${fmt(t.duration)}</span>
-      ${i === S.qi ? '' : '<button class="ghost" data-rm title="キューから外す">✕</button>'}</div>`;
+      <button class="ghost" data-rm title="${i === S.qi ? 'キューから外す（次の曲へ）' : 'キューから外す'}">✕</button></div>`;
   };
   // とても長いキューは、再生中のまわりだけ出す
   const from = Math.max(0, S.qi - 500), to = Math.min(S.queue.length, Math.max(S.qi, 0) + 1500);
@@ -6436,9 +6449,7 @@ function renderQueueInto(el) {
     }
     const it = e.target.closest('.qitem');
     if (it && e.target.closest('[data-rm]')) {
-      const i = +it.dataset.i;
-      S.queue.splice(i, 1);
-      if (i < S.qi) S.qi--;
+      removeQueueAt(+it.dataset.i);
       refresh();
     }
   };
@@ -6455,12 +6466,12 @@ function renderQueueInto(el) {
       return;
     }
     const i = +it.dataset.i, id = S.queue[i];
-    const remove = () => { S.queue.splice(i, 1); if (i < S.qi) S.qi--; refresh(); };
+    const remove = () => { removeQueueAt(i); refresh(); };
     const info = () => openPanel('tags', false, [id]);
     showMenu(e.clientX, e.clientY, trackMenu([id], {
       top: [
         { label: i === S.qi ? '最初から再生' : 'ここから再生', fn: () => { S.qi = i; playCurrent(true); } },
-        { label: 'キューから外す', fn: remove, disabled: i === S.qi },
+        { label: i === S.qi ? 'キューから外す（次の曲へ）' : 'キューから外す', fn: remove },
         ...(i > S.qi + 1 ? [{ label: '次に再生する', fn: () => { S.queue.splice(i, 1); S.queue.splice(S.qi + 1, 0, id); refresh(); } }] : []),
         ...(S.byId.get(id) && !S.byId.get(id).isVideo ? [{ label: '基本情報を見る', fn: info }] : []),
       ],

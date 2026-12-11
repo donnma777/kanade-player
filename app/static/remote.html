@@ -633,7 +633,17 @@ function queueOp(op, i, to) {
     return;
   }
   if (op === 'clear') L.queue = L.queue.slice(0, L.qi + 1);
-  else if (op === 'remove') { if (i === L.qi) return; L.queue.splice(i, 1); if (i < L.qi) L.qi--; }
+  else if (op === 'remove') {
+    if (i !== L.qi) { L.queue.splice(i, 1); if (i < L.qi) L.qi--; }
+    else {   // 今の曲：次の曲へ（流していたら続けて）。最後の曲なら 1 つ前を止めたまま
+      const was = !audio.paused;
+      saveResume(true); LR.id = null;
+      audio.pause();
+      L.queue.splice(i, 1); L.qi = -1;
+      if (!L.queue.length) { audio.removeAttribute('src'); audio.load(); }
+      else { playLocal(Math.min(i, L.queue.length - 1), was && i < L.queue.length); return; }
+    }
+  }
   else {
     const [x] = L.queue.splice(i, 1); L.queue.splice(to, 0, x);
     let q = L.qi; if (i === q) q = to; else { if (i < q) q--; if (to <= q) q++; } L.qi = q;
@@ -649,7 +659,7 @@ function queueSheet(i) {
     ['play', i === cur ? '最初から再生' : 'ここから再生'],
     ...(i !== cur && i !== cur + 1 ? [['next', '次に再生する（今の曲のすぐあとへ）']] : []),
     ...(i > 0 ? [['up', '↑ 1 つ上へ']] : []), ...(i < len - 1 ? [['down', '↓ 1 つ下へ']] : []),
-    ...(i !== cur ? [['remove', 'キューから外す']] : []),
+    ['remove', i === cur ? 'キューから外す（次の曲へ）' : 'キューから外す'],
     ...(t.id ? [['pl', 'プレイリストに足す']] : []),
   ];
   sh.innerHTML = `<div class="ttl">${esc(t.title)}</div>${t.id ? `<div class="stars">${starsHtml(t.rating || 0)}</div>` : ''}${opts.map(([k, l]) => `<button data-h="${k}">${l}</button>`).join('')}<button data-h="x" style="background:transparent">やめる</button>`;
@@ -685,7 +695,7 @@ function saveResume(final) {
 audio.addEventListener('timeupdate', () => { if (mode === 'local' && Math.abs(audio.currentTime - LR.saved) >= 10) saveResume(false); });
 audio.addEventListener('pause', () => { if (mode === 'local' && !audio.ended) saveResume(true); });
 addEventListener('pagehide', () => { if (mode === 'local') saveResume(true); });
-function playLocal(i) {
+function playLocal(i, autoplay = true) {
   if (mode === 'local' && L.qi >= 0 && L.queue[L.qi]) saveResume(true);   // 前の曲の位置を覚えてから
   if (i < 0 || i >= L.queue.length) { audio.pause(); render(); return; }
   L.qi = i;
@@ -697,7 +707,7 @@ function playLocal(i) {
   if (at) toast(`続きから（${fmt(t.resume)}）`);
   audio.preservesPitch = true;
   audio.defaultPlaybackRate = audio.playbackRate = +localStorage.getItem('kanade.rate') || 1;   // この機械で聴くときの速さ（曲を変えてもそのまま）
-  audio.play().catch(e => toast('再生できませんでした：' + e.message));
+  if (autoplay) audio.play().catch(e => toast('再生できませんでした：' + e.message));
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album,
       artwork: [{ src: withKey(`/cover/${t.id}?src=auto`), sizes: '600x600', type: 'image/jpeg' }] });
