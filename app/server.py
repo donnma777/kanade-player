@@ -495,6 +495,12 @@ def library_dirs():
     return [*lib.folders(), *(lib.get_setting('video_folders', []) or []), c.get('dir') or '', c.get('video_dir') or '']
 
 
+def resume_kinds():
+    """続きから再生する種類（はじめはミュージック以外の全部）"""
+    v = lib.get_setting('resume_kinds')
+    return [k for k in library.KINDS if k != 'music'] if v is None else v
+
+
 def managed_conf():
     c = {'dir': '', 'video_dir': '', 'auto': False, 'video_pattern': 'artist_title', 'video_auto': False,
          'kind_dirs': {},   # ポッドキャスト・ASMR など、種類ごとの取り込み先（種類 → フォルダ）
@@ -1309,6 +1315,7 @@ class Handler(BaseHTTPRequestHandler):
                                'auto_folders': lib.get_setting('auto_rename_folders', []) or [],
                                'hidden_files': lib.get_setting('hidden_files', []),
                                'folder_kinds': lib.get_setting('folder_kinds', {}) or {}, 'kinds': library.KINDS,
+                               'resume_kinds': resume_kinds(), 'album_orders': lib.get_setting('album_orders', {}) or {},
                                'artist_aliases': alias_groups(lib.get_setting('artist_aliases', [])),
                                'alias_marks': alias_marks()})
         if path == '/api/hidden':
@@ -1737,6 +1744,23 @@ class Handler(BaseHTTPRequestHandler):
             import remote_lib
             remote_lib.forget()
             return self._json({'folder_kinds': kinds})
+        if path == '/api/settings/resume-kinds':
+            # 続きから再生する種類
+            lib.set_setting('resume_kinds', [k for k in body.get('kinds') or [] if k in library.KINDS])
+            return self._json({'resume_kinds': resume_kinds()})
+        if path == '/api/settings/album-order':
+            # 作品（アルバム）ごとに自分で決めた曲順。ids が空なら元の順（曲番号・ファイル名）に戻す
+            orders = lib.get_setting('album_orders', {}) or {}
+            key = str(body.get('key') or '')
+            ids = [int(i) for i in body.get('ids') or []]
+            if not key:
+                raise ApiError(400, 'アルバムがありません')
+            if ids:
+                orders[key] = ids
+            else:
+                orders.pop(key, None)
+            lib.set_setting('album_orders', orders)
+            return self._json({'album_orders': orders})
         if path == '/api/settings/auto-folders':
             # 読み込むフォルダの「タグを直したら付け直す」だけを保存（読み直しはしない）
             lib.set_setting('auto_rename_folders', list(dict.fromkeys(os.path.normpath(f) for f in body.get('folders') or [] if isinstance(f, str) and f.strip())))
@@ -2311,6 +2335,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.save_tags(body)
         if path == '/api/tags/import':
             return self.import_tags(body)
+        if path == '/api/tracks/resume':
+            # 続きから再生する位置（再生中に何度も呼ぶので、曲の情報は返さない）
+            pos = float(body.get('pos') or 0)
+            lib.set_user([int(body.get('id') or 0)], {'resume_pos': pos if pos > 0 else None})
+            return self._json({'ok': True})
         if path == '/api/tracks/settings':
             v = body.get('values') or {}
             clean = {}
@@ -2327,6 +2356,8 @@ class Handler(BaseHTTPRequestHandler):
                     clean[k] = 1 if x else 0
                 elif k == 'kind_set':
                     clean[k] = x if x in library.KINDS else None   # None：フォルダ・ジャンルから決める
+                elif k == 'resume_pos':
+                    clean[k] = float(x) if x and float(x) > 0 else None
             ids = [int(i) for i in body.get('ids') or []]
             lib.set_user(ids, clean)
             if 'kind_set' in clean:

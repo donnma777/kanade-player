@@ -108,6 +108,11 @@ input[type=range] { accent-color: var(--accent); padding: 0; border: 0; backgrou
 .side.open-music .caret.off { transform: none; }
 #nav .kind-head .n { color: var(--muted); font-size: 12px; }
 #nav .kind-head.on .n { color: inherit; }
+.resume-kinds { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.resume-mark { font-style: normal; font-size: 11px; color: var(--accent); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-right: 6px; opacity: .85; }
+.trow.sel .resume-mark { color: inherit; }
+.order-hint { margin: 0 0 8px; padding: 8px 12px; border-radius: 6px; background: var(--hover, rgba(127,127,127,.12)); font-size: 13px; }
+.dhead button.on { outline: 2px solid var(--accent); }
 .import-kind { gap: 8px; align-items: center; margin-bottom: 8px; }
 .folder-list li.fl-sub .fl-path { color: var(--muted); font-size: 12px; }
 .folder-list li .fl-kind { flex: none; font-size: 12px; padding: 2px 4px; }

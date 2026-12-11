@@ -23,6 +23,7 @@ const S = {
   tracks: [], allTracks: [], byId: new Map(), pls: [],
   kind: localStorage.getItem('kanade.kind') || 'music',   // 見ている種類（ミュージック・ポッドキャスト・ASMR など）
   kindNames: { music: 'ミュージック', podcast: 'ポッドキャスト', asmr: 'ASMR', drama: 'ドラマCD', audiobook: 'オーディオブック' },
+  resumeKinds: [], albumOrders: {}, albOrdering: null,   // 続きから再生する種類・作品ごとの曲順・曲順を変えているアルバム
   aliasGroups: [],   // 名義のまとまり [{display: 代表名[], name: 名前, aliases: 名義[]}]
   tab: localStorage.getItem('mp.tab') || 'albums',
   view: null, arg: null, history: [],
@@ -323,7 +324,19 @@ const qv = v => (/[\s"]/.test(v) ? `"${String(v).replace(/"/g, '')}"` : v);
 
 function byAlbumOrder(a, b) {
   return collator.compare(sortAArtist(a), sortAArtist(b)) || collator.compare(sortAlbum(a), sortAlbum(b))
-    || (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0) || collator.compare(sortTitle(a), sortTitle(b));
+    || byOwnOrder(a, b) || (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0)
+    || collator.compare(dirname(a.path || ''), dirname(b.path || '')) || collator.compare(sortTitle(a), sortTitle(b));
+}
+// 作品（アルバム）ごとに自分で決めた曲順（設定の album_orders。曲 → 何番目か）
+S.orderPos = new Map();
+function setAlbumOrders(orders) {
+  S.albumOrders = orders || {};
+  S.orderPos = new Map();
+  for (const ids of Object.values(S.albumOrders)) ids.forEach((id, i) => S.orderPos.set(id, i));
+}
+function byOwnOrder(a, b) {
+  const x = S.orderPos.get(a.id), y = S.orderPos.get(b.id);
+  return x === undefined || y === undefined ? 0 : x - y;
 }
 // 並べ替えの読み（タグの「並べ替え」）。なければ名前そのもの
 const sortTitle = t => t.titlesort || tTitle(t);
@@ -352,8 +365,8 @@ const COLUMNS = [
   { k: 'dev', label: '💾', menu: 'デバイスに入っている（つないでいるとき）', w: '44px', val: t => (DEV.onDev.get(t.id) || []).map(id => DEV.list.find(d => d.id === id)?.letter || '').join(' '), sort: byNum(t => -(DEV.onDev.get(t.id)?.length || 0)) },
   { k: 'hr', label: 'HR', w: '30px', val: t => (isHiRes(t) ? 'HR' : ''), sort: (a, b) => isHiRes(b) - isHiRes(a) || qualityNum(b) - qualityNum(a) },
   { k: 'no', label: '#', w: '44px', num: true, sort: (a, b) => (a.track || 0) - (b.track || 0) },
-  { k: 'title', label: 'タイトル', w: 'minmax(160px, 3fr)', fixed: true, val: tTitle, miss: t => !t.title, sort: byStr(sortTitle) },
-  { k: 'artist', label: 'アーティスト', w: 'minmax(100px, 2fr)', val: tArtist, miss: t => !tArtist(t), sort: byStr(sortArtist) },
+  { k: 'title', label: 'タイトル', w: 'minmax(160px, 3fr)', fixed: true, val: tTitle, miss: t => !t.title && kindOf(t) === 'music', sort: byStr(sortTitle) },
+  { k: 'artist', label: 'アーティスト', w: 'minmax(100px, 2fr)', val: tArtist, miss: t => !tArtist(t) && kindOf(t) === 'music', sort: byStr(sortArtist) },
   { k: 'album', label: 'アルバム', w: 'minmax(100px, 2fr)', val: t => t.album, miss: t => !t.album, sort: byStr(sortAlbum) },
   { k: 'albumartist', label: 'アルバムアーティスト', w: 'minmax(100px, 1.5fr)', val: t => t.albumartist, sort: byStr(sortAArtist) },
   { k: 'composer', label: '作曲者', w: 'minmax(90px, 1.5fr)', val: t => t.composer, sort: byStr(t => t.composer) },
@@ -440,6 +453,8 @@ async function loadTracks() {
   const [j, p, settings] = await Promise.all([api('/api/tracks'), api('/api/playlists'), api('/api/settings')]);
   S.allTracks = j.tracks;
   if (settings.kinds) S.kindNames = settings.kinds;
+  S.resumeKinds = settings.resume_kinds || [];
+  setAlbumOrders(settings.album_orders);
   applyKind();
   S.aliasGroups = toAliasGroups(settings.artist_aliases);
   S.aliasMarks = settings.alias_marks || { ignored: [], dismissed: [] };
@@ -481,6 +496,40 @@ function replaceTracks(list) {
 // 種類ごとに「ライブラリ」を分ける。S.tracks はいま見ている種類の曲だけ（アルバム・アーティスト・検索・おすすめもその中で）。
 // S.allTracks は全部（整理・書き出し・プレイリストなど、種類に関係ないところで使う）
 const kindOf = t => t?.kind || 'music';
+// 続きから再生する曲か（設定で選んだ種類。はじめはミュージック以外）
+const resumeOn = t => !!t && !t.isVideo && (S.resumeKinds || []).includes(kindOf(t));
+// 次に流すときに始める位置（終わり近くまで聴いた曲・始めたばかりの曲は最初から）
+const resumeAt = t => (resumeOn(t) && t.resume_pos > 0 && (!t.duration || t.resume_pos < t.duration - 15) ? t.resume_pos : 0);
+const RES = { id: null, cur: 0, dur: 0, saved: 0 };
+function storeResume(t, cur, dur) {
+  if (!t || !resumeOn(t)) return;
+  const pos = cur < 5 || (dur && cur > dur - 15) ? 0 : Math.floor(cur);
+  RES.saved = cur;
+  if ((t.resume_pos || 0) === pos) return;
+  t.resume_pos = pos || null;
+  api('/api/tracks/resume', { id: t.id, pos }).catch(() => {});
+  if (S.mode === 'list') drawRows();
+}
+// 再生中：10 秒ごとに位置を覚える
+function resumeTick(cur, d) {
+  const t = curItem();
+  if (!resumeOn(t)) return;
+  if (RES.id !== t.id) { RES.id = t.id; RES.saved = cur; }
+  RES.cur = cur; RES.dur = d || t.duration || 0;
+  if (Math.abs(cur - RES.saved) >= 10) storeResume(t, cur, RES.dur);
+}
+// 曲を変える・止める前に、今の位置を覚える
+function flushResume() {
+  if (RES.id == null) return;
+  const t = S.byId.get(RES.id);
+  if (t && Math.abs(RES.cur - RES.saved) >= 1) storeResume(t, RES.cur, RES.dur);
+}
+function clearResume(ids) {
+  const ts = ids.map(id => S.byId.get(id)).filter(t => t && t.resume_pos);
+  for (const t of ts) { t.resume_pos = null; api('/api/tracks/resume', { id: t.id, pos: 0 }).catch(() => {}); }
+  if (RES.id != null && ids.includes(RES.id)) RES.saved = RES.cur;
+  drawRows();
+}
 const kindName = k => S.kindNames[k] || k;
 const kindTitle = () => S.kind === 'music' ? 'ミュージック' : kindName(S.kind);
 function kindCounts() {
@@ -865,6 +914,7 @@ function renderList(container, ids, opts = {}) {
   S.mode = 'list';
   S.visible = ids;
   S.reorder = !!opts.reorder && !S.sort.key && !S.search;
+  S.reorderFn = typeof opts.reorder === 'function' ? opts.reorder : null;
   const arrow = k => (S.sort.key === k ? (S.sort.dir > 0 ? ' ▲' : ' ▼') : '');
   container.insertAdjacentHTML('beforeend', `
     <div class="tlist" style="--cols:${colsTemplate()}">
@@ -1031,7 +1081,8 @@ function renderList(container, ids, opts = {}) {
     const moving = new Set(S.drag.ids);
     const before = S.visible.slice(0, S.dropAt).filter(id => !moving.has(id));
     const after = S.visible.slice(S.dropAt).filter(id => !moving.has(id));
-    setPlaylistItems(S.arg, [...before, ...S.drag.ids, ...after]);
+    const ids = [...before, ...S.drag.ids, ...after];
+    if (S.reorderFn) S.reorderFn(ids); else setPlaylistItems(S.arg, ids);
   };
   drawRows();
 }
@@ -1325,7 +1376,8 @@ function drawRows() {
       const miss = c.miss && c.miss(t);
       const v = miss ? '（なし）' : String(c.val(t) ?? '');
       const tip = k === 'title' ? t.file : v;
-      return `<span class="c-${k}${c.num ? ' r' : ''}${miss ? ' missing' : ''}" title="${esc(tip)}">${esc(v)}</span>`;
+      const res = k === 'title' && resumeAt(t) ? `<i class="resume-mark" title="${fmt(t.resume_pos)} まで聴きました。次はその少し前から流します">続き ${fmt(t.resume_pos)}</i>` : '';
+      return `<span class="c-${k}${c.num ? ' r' : ''}${miss ? ' missing' : ''}" title="${esc(tip)}">${res}${esc(v)}</span>`;
     }).join('');
     html += `<div class="${cls}" data-i="${i}" draggable="true" style="top:${i * ROW}px">${cells}</div>`;
   }
@@ -2194,20 +2246,31 @@ function showAlbum(c) {
   const mine = pfTest ? a.tracks.filter(pfTest) : a.tracks;
   const list = mine.filter(matches).sort(byAlbumOrder);
   const ids = mine.slice().sort(byAlbumOrder).map(t => t.id);
+  // 曲順：ドラッグで決めた順（このアプリだけに保存。ファイルの曲番号は変えない）
+  const own = !!S.albumOrders[key];
+  const ordering = S.albOrdering === key && !pfTest;
+  const noNum = own || ordering || !a.tracks.some(t => t.track);
+  const orderBtns = pfTest ? '' : `<button data-h="order" class="${ordering ? 'on' : ''}" title="ドラッグで曲順を決めます。このアプリの中だけで、ファイルの曲番号は変えません">${ordering ? '✓ 曲順を決め終える' : '曲順を変える'}</button>${own ? '<button data-h="unorder" title="曲番号・ファイル名の順に戻します">元の曲順に戻す</button>' : ''}`;
+  const saveOrder = async next => {
+    try { setAlbumOrders((await api('/api/settings/album-order', { key, ids: next })).album_orders); } catch (e) { toast(e.message, true); }
+    render();
+  };
   const pfChip = pf ? `<div class="alb-pf"><span class="pl-chip">${esc(pf.label)}の曲${pf.collab ? 'と合作・参加' : 'だけ'}（${mine.length} / ${a.tracks.length}曲）<button data-h="pfall" title="アルバムの曲を全部出す">✕ アルバム全部を見る</button></span></div>` : '';
   c.innerHTML = `<div class="detail fill">${detailHead({
     kind: 'アルバム', title: a.album || '（アルバムなし）', cover: albumArt(a.tracks, 'cover'),
     sub: `<a href="#" data-h="artist" style="color:inherit">${esc(a.artist || '不明なアーティスト')}</a>${a.year ? ' · ' + esc(a.year) : ''} · ${a.tracks.length}曲 · ${fmt(sum(a.tracks, t => t.duration))} · ${fmtSize(sum(a.tracks, t => t.size))}${pfChip}`,
-    buttons: headButtons('<button data-h="edit">アルバムのタグを編集</button>'),
-  })}</div>`;
+    buttons: headButtons(orderBtns + '<button data-h="edit">アルバムのタグを編集</button>'),
+  })}${ordering ? `<div class="order-hint">曲をドラッグして並べ替えてください（${S.sort.key ? '列の並べ替えを外すと動かせます' : S.search ? '検索を消すと動かせます' : '選んだ曲をまとめて動かせます'}）。「順番に流すときは飛ばす」を付けた曲（右クリック → 再生の設定）は、通しで流すときに飛ばします。</div>` : ''}</div>`;
   const d = c.firstElementChild;
   bindHead(d, ids, {
+    order: () => { S.albOrdering = ordering ? null : key; render(); },
+    unorder: () => saveOrder([]),
     edit: async () => { await setSel(new Set(a.tracks.map(t => t.id))); openPanel('tags'); },
     artist: () => navigate('group', { type: 'artist', value: a.artist }),
     pfall: () => { S.arg = key; render(); },
   });
   $('.dhead', d).addEventListener('click', e => { if (e.target.closest('a')) e.preventDefault(); });
-  renderList(d, sorted(list), { numMode: 'track' });
+  renderList(d, sorted(list), { numMode: noNum ? 'index' : 'track', reorder: ordering ? saveOrder : null });
 }
 
 function showFolder(c) {
@@ -2223,7 +2286,7 @@ function showFolder(c) {
   })}</div>`;
   const d = c.firstElementChild;
   bindHead(d, list.map(t => t.id), { open: () => tracks[0] && reveal(tracks[0].id) });
-  renderList(d, sorted(list), { numMode: 'track' });
+  renderList(d, sorted(list), { numMode: tracks.some(t => t.track) ? 'track' : 'index' });
 }
 
 // ---------- プレイリスト ----------
@@ -3054,6 +3117,10 @@ function trackMenu(ids, { inPlaylist = false, noTags = false, top = null, editTa
       { label: '次に再生', fn: () => addToQueue(ids, true) },
       { label: 'キューに追加', fn: () => addToQueue(ids, false) },
     ]),
+    ...(ids.some(id => resumeAt(S.byId.get(id))) ? [
+      { label: '最初から再生', fn: () => { clearResume(ids); playQueue(ids, 0); } },
+      { label: '続きの位置を消す（次は最初から）', fn: () => clearResume(ids) },
+    ] : []),
     ...(ids.length === 1 ? mvMenu(ids[0]) : []),
     { sep: true },
     ...goToMenu(ids),
@@ -3781,7 +3848,13 @@ function seekTo(sec) {
 function playCurrent(autoplay = true, startAt = 0) {
   const t = S.byId.get(S.queue[S.qi]);
   if (!t) return;
-  if (t.isVideo) { playVideoItem(t, autoplay, startAt); return; }
+  flushResume();
+  if (t.isVideo) { RES.id = null; playVideoItem(t, autoplay, startAt); return; }
+  if (!startAt && autoplay && resumeAt(t)) {
+    startAt = Math.max(0, resumeAt(t) - 3);   // 少し前から（どこまで聴いたか分かるように）
+    toast(`続きから再生します（${fmt(startAt)}）`);
+  }
+  RES.id = t.id; RES.cur = RES.saved = startAt; RES.dur = t.duration || 0;
   hideVideo();   // 曲に移ったら、動画は閉じる
   if (!XF.handoff) endCrossfade();   // 自分で曲を変えたら、重ねている前の曲は止める
   if (autoplay) api(`/api/now-playing/${t.id}`, {}).catch(() => {});   // 再生の記録をオンにしていれば「今聴いている曲」を送る
@@ -3803,6 +3876,7 @@ function playCurrent(autoplay = true, startAt = 0) {
     setPlayingUI(autoplay);
   } else if (XF.handoff && GAP.swapped && Date.now() - GAP.swapped < 1000 && audio.src.endsWith(`/audio/${t.id}`)) {
     GAP.swapped = 0;
+    if (startAt) audio.currentTime = startAt;   // 先に読み込んでおいた曲でも、続きの位置へ
     applyGain();  // 曲ごとの音量（ReplayGain）
   } else {
     gapCancel();
@@ -4169,6 +4243,7 @@ for (const el of [$('#bigCur'), $('#bigDur')]) {
 // 再生位置が進んだとき（このパソコンでもキャストでも）
 function onProgress(cur, d) {
   if (!casting()) { checkCrossfade(cur, d); checkGapless(cur, d); }
+  resumeTick(cur, d);
   if (!seeking) {
     $('#seek').value = d ? Math.round(cur / d * 1000) : 0;
     renderTimeDisplay(cur, d);
@@ -4204,13 +4279,15 @@ function onProgress(cur, d) {
 onAudio('timeupdate', () => { if (!casting()) onProgress(audio.currentTime, audio.duration || 0); });
 onAudio('durationchange', () => { if (!casting()) renderTimeDisplay(audio.currentTime || 0, audio.duration || 0); });
 onAudio('play', () => { if (!casting()) setPlayingUI(true); });
-onAudio('pause', () => { if (!casting()) { setPlayingUI(false); saveState(); } });
+onAudio('pause', () => { if (!casting()) { setPlayingUI(false); saveState(); flushResume(); } });
 onAudio('pause', () => { listenLastCur = null; });
 onAudio('seeking', () => { listenLastCur = null; });
 onAudio('ended', () => {
   if (casting()) return;
   if (GAP.ready && !sleepAfterTrack() && gapSwap()) return;   // 先に読み込んでおいた次の曲へ、すぐつなぐ
   completeListenEvent();
+  const done = curItem();
+  if (done && done.id === RES.id) { RES.cur = RES.dur || RES.cur; storeResume(done, RES.cur, RES.dur); }   // 最後まで聴いた：次は最初から
   if (!sleepAfterTrack()) next(true);
 });
 onAudio('error', () => {
@@ -6359,14 +6436,17 @@ function renderTagPanelWith(tsBase, info, extra) {
   };
   const albArt = albumArt(albumTracks);
   const own = !multi && ts[0].has_cover ? artUrl(ts[0], 'embed') : null;
+  // タグのない ASMR などは、アルバムに作品のフォルダ名を仮に出している（album_auto）。編集欄では空にする
+  const tagOf = (t, k) => (k === 'album' && t.album_auto ? '' : t[k]);
   const val = k => {
-    const vs = [...new Set(ts.map(t => String(t[k] ?? '')))];
+    const vs = [...new Set(ts.map(t => String(tagOf(t, k) ?? '')))];
     return vs.length === 1 ? { v: vs[0] } : { mixed: true };
   };
   const input = (k, extra = '') => {
     const x = val(k);
     const dis = multi && PER_TRACK.has(k);
-    return `<input data-k="${k}" value="${esc(x.v ?? '')}" ${x.mixed ? 'placeholder="（曲ごとに違う）"' : ''} ${dis ? 'disabled title="まとめて選んでいるときは変えられません"' : ''} ${extra}>`;
+    const auto = k === 'album' && !x.mixed && !x.v && ts.every(t => t.album_auto) ? ts[0].album : '';
+    return `<input data-k="${k}" value="${esc(x.v ?? '')}" ${x.mixed ? 'placeholder="（曲ごとに違う）"' : auto ? `placeholder="${esc(`タグなし（フォルダ名「${auto}」で表示中）`)}"` : ''} ${dis ? 'disabled title="まとめて選んでいるときは変えられません"' : ''} ${extra}>`;
   };
   const area = k => {
     const x = val(k);
@@ -6385,7 +6465,7 @@ function renderTagPanelWith(tsBase, info, extra) {
   const albNow = anyFolder && anyEmbed ? 'フォルダの画像と曲の埋め込み' : anyFolder ? 'フォルダの画像' : anyEmbed ? '曲の埋め込み' : '';
   const tab = S.tagTab || 'basic';
   const t0 = ts[0];
-  const same = k => (ts.every(t => (t[k] ?? null) === (t0[k] ?? null)) ? t0[k] ?? null : null);
+  const same = k => (ts.every(t => (tagOf(t, k) ?? null) === (tagOf(t0, k) ?? null)) ? tagOf(t0, k) ?? null : null);
   const fileRows = info ? [
     ['形式', `${(t0.format || '').toUpperCase()}（${info.audio.codec}）`],
     ['長さ', fmt(info.audio.length)],
@@ -7044,6 +7124,21 @@ function renderCands() {
 
 // ---------- 設定 ----------
 
+// 続きから再生する種類（チェックを変えたらすぐ保存）
+function renderResumeKinds() {
+  const box = $('#resumeKinds');
+  if (!box) return;
+  box.innerHTML = Object.keys(S.kindNames).map(k => `<label class="check"><input type="checkbox" data-rk="${k}"${S.resumeKinds.includes(k) ? ' checked' : ''}> ${esc(kindName(k))}</label>`).join('');
+  box.onchange = async () => {
+    const kinds = $$('[data-rk]', box).filter(x => x.checked).map(x => x.dataset.rk);
+    try {
+      S.resumeKinds = (await api('/api/settings/resume-kinds', { kinds })).resume_kinds;
+      toast(S.resumeKinds.length ? `続きから再生：${S.resumeKinds.map(kindName).join('・')}` : '続きから再生をやめました');
+      if (S.mode === 'list') drawRows();
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
 const SET = { folders: [], exclude_dirs: [], auto: [], kinds: {} };
 async function openSettings(tab) {
   let r;
@@ -7053,6 +7148,8 @@ async function openSettings(tab) {
   SET.auto = r.auto_folders || [];
   SET.kinds = r.folder_kinds || {};
   if (r.kinds) S.kindNames = r.kinds;
+  S.resumeKinds = r.resume_kinds || [];
+  renderResumeKinds();
   $('#patternInput').value = (r.exclude_patterns || []).join('\n');
   $$('.folder-box').forEach(renderFolderBox);
   // フォルダがまだなければライブラリから。設定はふつうの画面の 1 つ（タブを移るのも画面の移動。「戻る」で戻れる）

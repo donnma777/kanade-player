@@ -18,7 +18,8 @@ COLS = ['title', 'artist', 'album', 'albumartist', 'track', 'tracktotal', 'disc'
 # あとから足した列（古いデータベースに足す）
 USER_COLS = {'rating': 'INTEGER', 'vol_adj': 'REAL', 'start_time': 'REAL', 'end_time': 'REAL',
              'no_play': 'INTEGER', 'no_shuffle': 'INTEGER', 'labels': 'TEXT',  # labels：JSON の並び
-             'lyrics_offset': 'REAL', 'kind_set': 'TEXT'}   # kind_set：手で選んだ種類（KINDS のどれか）
+             'lyrics_offset': 'REAL', 'kind_set': 'TEXT',   # kind_set：手で選んだ種類（KINDS のどれか）
+             'resume_pos': 'REAL'}   # resume_pos：続きから再生する位置（秒）
 ADDED_COLS = {'rg_track': 'REAL', 'rg_album': 'REAL', 'composer': 'TEXT', 'titlesort': 'TEXT',
               'artistsort': 'TEXT', 'albumsort': 'TEXT', 'albumartistsort': 'TEXT',
               'sample_rate': 'INTEGER', 'bits': 'INTEGER', 'lossless': 'INTEGER', 'lyricist': 'TEXT'}
@@ -32,6 +33,23 @@ GENRE_KINDS = [
     (re.compile(r'drama\s*cd|ドラマ\s*cd|ドラマＣＤ|audio\s*drama|ボイスドラマ|音声ドラマ', re.I), 'drama'),
     (re.compile(r'audio\s*book|audiobook|オーディオブック|朗読|spoken\s*word', re.I), 'audiobook'),
 ]
+
+
+# 作品のフォルダに見えない名前（この下のファイルは、ひとつ上のフォルダの作品にする）
+WORK_SUBDIRS = re.compile(r'^(mp3|wav|flac|m4a|aac|ogg|opus|音声|本編|おまけ|特典|omake|bonus|extra|ハイレゾ|\d+\s*k(hz)?|cd\s*\d*|disc\s*\d*|disk\s*\d*)$', re.I)
+
+
+def work_name(path, root=None):
+    """作品の名前：種類を付けたフォルダのすぐ下のフォルダ。なければ、mp3・おまけ などを飛ばした親のフォルダ"""
+    d = os.path.dirname(path)
+    if root:
+        r = root.rstrip('\\/')
+        if os.path.normcase(d).startswith(os.path.normcase(r) + os.sep):
+            return d[len(r) + 1:].split(os.sep)[0]
+    parts = d.replace('/', os.sep).split(os.sep)
+    while len(parts) > 1 and WORK_SUBDIRS.match(parts[-1].strip()):
+        parts.pop()
+    return parts[-1] or d
 
 
 def genre_kind(genre):
@@ -264,7 +282,11 @@ class Library:
             d['labels'] = json.loads(d.get('labels') or '[]')
         except ValueError:
             d['labels'] = []
-        d['kind'] = self.kind_of(d)
+        d['kind'], root = self.kind_root(d)
+        if d['kind'] != 'music' and not d.get('album'):
+            # ASMR などはタグがないことが多い。作品のフォルダの名前をアルバムの代わりにする（ファイルには書かない）
+            d['album'] = work_name(d['path'], root)
+            d['album_auto'] = 1
         return d
 
     # ---------- 種類（ミュージック・ポッドキャスト・ASMR など） ----------
@@ -285,15 +307,18 @@ class Library:
         return clean
 
     def kind_of(self, d):
-        """手で選んだ種類 → フォルダの種類（いちばん奥のフォルダ） → ジャンル → ミュージック"""
+        return self.kind_root(d)[0]
+
+    def kind_root(self, d):
+        """(種類, 種類を付けたフォルダ or None)。手で選んだ種類 → フォルダの種類（いちばん奥のフォルダ） → ジャンル → ミュージック"""
+        p = os.path.normcase(d.get('path') or '')
+        root = next(((f, fk) for f, fk in self.folder_kinds() if p.startswith(f)), None)
         k = d.get('kind_set')
         if k in KINDS:
-            return k
-        p = os.path.normcase(d.get('path') or '')
-        for f, fk in self.folder_kinds():
-            if p.startswith(f):
-                return fk
-        return genre_kind(d.get('genre')) or 'music'
+            return k, root[0] if root else None
+        if root:
+            return root[1], root[0]
+        return genre_kind(d.get('genre')) or 'music', None
 
     def all(self):
         with self.lock:
