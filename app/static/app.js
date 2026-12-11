@@ -549,7 +549,8 @@ function setKind(k, quiet) {
   S.kind = k;
   localStorage.setItem('kanade.kind', k);
   applyKind();
-  if (!quiet) navigate(isLibraryView() ? S.view : S.tab || 'albums');
+  // 一覧のタブはそのまま。開いたアルバム・アーティスト・フォルダは前の種類のものなので、最後に見ていた一覧のタブへ
+  if (!quiet) navigate(LIB_TABS.includes(S.view) ? S.view : S.tab || 'albums');
 }
 // ほかの種類の曲だけのアルバム・アーティストを開いたとき（聴いた記録・再生中などから）、その種類へ切り替える
 function kindFallback(test) {
