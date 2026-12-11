@@ -109,12 +109,18 @@ def _hid(prefix, key):
     return prefix + hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]
 
 
-def index(lib):
-    """曲・アルバム・アーティストの一覧（曲の一覧が変わったときだけ作り直す）"""
-    ts = remote_lib.tracks(lib)
+_idxs = {}
+
+
+def index(lib, kinds=('music',)):
+    """曲・アルバム・アーティストの一覧（kinds の種類だけ。Subsonic はミュージックだけ。曲の一覧が変わったときだけ作り直す）"""
+    src = remote_lib._all(lib)
+    key = tuple(sorted(kinds))
     with _lock:
-        if _idx.get('src') is ts:
+        _idx = _idxs.setdefault(key, {})
+        if _idx.get('src') is src:
             return _idx
+        ts = [t for t in src if t.get('kind', 'music') in kinds]
         songs = {t['id']: t for t in ts}
         albums, artists = {}, {}
         for t in ts:
@@ -126,7 +132,7 @@ def index(lib):
             alid = _hid('al-', remote_lib.album_key(t) if t.get('album') else f'\x1e{os.path.dirname(t["path"]).lower()}')
             al = albums.get(alid)
             if not al:
-                al = albums[alid] = {'id': alid, 'name': alname, 'artist': an, 'artistId': arid, 'tracks': []}
+                al = albums[alid] = {'id': alid, 'name': alname, 'artist': an, 'artistId': arid, 'tracks': [], 'kind': t.get('kind', 'music')}
                 ar['albums'].append(al)
             al['tracks'].append(t)
         for al in albums.values():
@@ -139,7 +145,7 @@ def index(lib):
                       rating=max(t.get('rating') or 0 for t in g),
                       art=next((t for t in g if t.get('has_cover') or t.get('folder_cover')), g[0])['id'])
         _idx.clear()
-        _idx.update(src=ts, songs=songs, albums=albums, artists=artists)
+        _idx.update(src=src, songs=songs, albums=albums, artists=artists)
         return _idx
 
 

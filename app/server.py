@@ -3311,6 +3311,7 @@ class RemoteHandler(Handler):
         import videos
         dlna.AUDIO_TYPES = AUDIO_TYPES
         dlna.VIDEOS_FN = lambda: videos.find(lib)
+        dlna.KINDS_FN = lambda: {k: v for k, v in library.KINDS.items() if k != 'music' and k not in hidden_kinds()}
         c = LAN_REMOTE.conf()
         if not c.get('dlna'):
             raise ApiError(404, 'not found')

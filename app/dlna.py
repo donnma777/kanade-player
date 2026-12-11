@@ -23,6 +23,7 @@ import subsonic
 
 AUDIO_TYPES = {}     # server から入れる
 VIDEOS_FN = None     # server から入れる：ミュージックビデオの一覧（videos.find の形）
+KINDS_FN = None      # server から入れる：出す種類 {種類: 名前}（設定で隠した種類を除く）
 SSDP_ADDR = ('239.255.255.250', 1900)
 DEV_TYPE = 'urn:schemas-upnp-org:device:MediaServer:1'
 CDS = 'urn:schemas-upnp-org:service:ContentDirectory:1'
@@ -235,6 +236,33 @@ def _alsort(als):
     return sorted(als, key=lambda a: (remote_lib.norm(a['name']), remote_lib.norm(a['artist'])))
 
 
+def _kinds():
+    """出す種類 {種類: 名前}。ミュージックはいつも"""
+    try:
+        ks = KINDS_FN() if KINDS_FN else {}
+    except Exception:
+        ks = {}
+    return {'music': 'ミュージック', **ks}
+
+
+def _all_ix(lib):
+    """出す種類の全部（アルバム・曲・プレイリストを ID で引く用）。一覧のアルバム・アーティストなどはミュージックだけ（subsonic.index）"""
+    return subsonic.index(lib, tuple(_kinds()))
+
+
+def _kind_albums(lib):
+    """ミュージック以外の種類ごとの作品（アルバム） {種類: [アルバム]}。曲のある種類だけ"""
+    out = {}
+    for al in _all_ix(lib)['albums'].values():
+        if al.get('kind', 'music') != 'music':
+            out.setdefault(al['kind'], []).append(al)
+    return out
+
+
+def _al_parent(al):
+    return al['artistId'] if al.get('kind', 'music') == 'music' else 'k:' + al['kind']
+
+
 def children(lib, oid, base):
     """(親の ID, その中身の XML 片の並び)。中身は作ったときにまとめて作らず、関数で返す（ページの分だけ作る）"""
     ix = subsonic.index(lib)
@@ -243,9 +271,19 @@ def children(lib, oid, base):
         counts = {'albums': len(ix['albums']), 'artists': len(ix['artists']), 'genres': len(_genres(ix)),
                   'playlists': len([p for p in lib.playlists() if not p['rule']]), 'recent': min(100, len(ix['albums'])), 'all': len(ix['songs'])}
         vs = _videos()
-        root = ROOT + ([('videos', 'ミュージックビデオ')] if vs else [])
+        # ポッドキャスト・ASMR など（曲があって、隠していない種類）は、種類ごとのフォルダ（中は作品）
+        names, kal = _kinds(), _kind_albums(lib)
+        kinds = [('k:' + k, n) for k, n in names.items() if k in kal]
+        for k, n in kinds:
+            counts[k] = len(kal[k[2:]])
+        root = ROOT + kinds + ([('videos', 'ミュージックビデオ')] if vs else [])
         counts['videos'] = len(vs)
         return '-1', [(lambda k=k, n=n: _container(k, '0', n, counts[k])) for k, n in root]
+    if oid.startswith('k:'):
+        als = _kind_albums(lib).get(oid[2:])
+        if als is None:
+            return None
+        return '0', [(lambda a=a: _album_c(a, oid, base)) for a in _alsort(als)]
     if oid == 'videos':
         return '0', [(lambda v=v: _vitem(v, 'videos', base)) for v in _videos()]
     if oid == 'albums':
@@ -279,21 +317,22 @@ def children(lib, oid, base):
             return None
         return 'genres', [(lambda a=a: _album_c(a, oid, base)) for a in _alsort(g['albums'])]
     if oid.startswith('al:'):
-        al = ix['albums'].get(oid[3:])
+        al = _all_ix(lib)['albums'].get(oid[3:])
         if not al:
             return None
-        return al['artistId'], [(lambda t=t: tr(oid)(t)) for t in al['tracks']]
+        return _al_parent(al), [(lambda t=t: tr(oid)(t)) for t in al['tracks']]
     if oid.startswith('pl:'):
         p = next((p for p in lib.playlists() if f'pl:{p["id"]}' == oid and not p['rule']), None)
         if not p:
             return None
-        return 'playlists', [(lambda t=t: tr(oid)(t)) for t in (ix['songs'].get(i) for i in p['ids']) if t]
+        songs = _all_ix(lib)['songs']
+        return 'playlists', [(lambda t=t: tr(oid)(t)) for t in (songs.get(i) for i in p['ids']) if t]
     return None
 
 
 def metadata(lib, oid, base):
     """その 1 つ（BrowseMetadata）"""
-    ix = subsonic.index(lib)
+    ix = _all_ix(lib)
     if oid.startswith('t:'):
         t = ix['songs'].get(int(oid[2:])) if oid[2:].isdigit() else None
         if not t:
@@ -304,16 +343,18 @@ def metadata(lib, oid, base):
         return _vitem(v, 'videos', base) if v else None
     if oid.startswith('al:') and oid[3:] in ix['albums']:
         al = ix['albums'][oid[3:]]
-        return _album_c(al, 'ar:' + al['artistId'], base)
+        return _album_c(al, 'ar:' + al['artistId'] if al.get('kind', 'music') == 'music' else 'k:' + al['kind'], base)
     c = children(lib, oid, base)
     if c is None:
         return None
     parent, kids = c
     title = dict(ROOT + [('videos', 'ミュージックビデオ')]).get(oid) or ('Kanade' if oid == '0' else '')
+    if oid.startswith('k:'):
+        title = _kinds().get(oid[2:], oid[2:])
     if oid.startswith('ar:'):
-        title = ix['artists'][oid[3:]]['name']
+        title = subsonic.index(lib)['artists'][oid[3:]]['name']
     elif oid.startswith('g:'):
-        title = _genres(ix)[oid]['name']
+        title = _genres(subsonic.index(lib))[oid]['name']
     elif oid.startswith('pl:'):
         title = next(p['name'] for p in lib.playlists() if f'pl:{p["id"]}' == oid)
     return _container(oid, parent, title, len(kids))
@@ -403,7 +444,7 @@ def soap(lib, which, action_hdr, body, base):
 
 def update_id(lib):
     # 中身が変わったら数字を変える（同じ数字だと、前に読んだ一覧をそのまま使うテレビがある）
-    ix = subsonic.index(lib)
+    ix = _all_ix(lib)
     return (len(ix['songs']) * 1009 + len(_videos())) % 2147483647
 
 
