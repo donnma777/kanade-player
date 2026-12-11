@@ -703,7 +703,6 @@ function updateChrome() {
   const mvSub = $('#mvSub');
   if (mvSub) { mvSub.hidden = !mv; $('#nav .mv-head .caret')?.classList.toggle('open', mv); }
   $('#nowplayingNav [data-nav="nowplaying"]').classList.toggle('on', S.view === 'nowplaying');
-  $('#listeningNav [data-nav="listening"]').classList.toggle('on', S.view === 'listening');
   requestAnimationFrame(dockVideo);   // 描き終わったあと、再生中の画面なら MV をジャケットの場所へ
   const setMode = S.view === 'organize' || S.view === 'settings';
   $('#btnSettings').classList.toggle('on', setMode);
@@ -7465,6 +7464,7 @@ function renderSetTop() {
 }
 $('#setTopCards').onclick = e => { const b = e.target.closest('[data-top]'); if (b) openSettings(b.dataset.top); };
 $('#setTabs').onclick = e => { const b = e.target.closest('[data-st]'); if (b) openSettings(b.dataset.st); };
+$('#openListening').onclick = () => navigate('listening');   // 聴いた記録（左のメニューから便利機能へ移した）
 $('#toolTabs').onclick = e => {
   const b = e.target.closest('[data-tool-tab]');
   if (!b) return;
@@ -7472,7 +7472,7 @@ $('#toolTabs').onclick = e => {
   renderConvenienceTools();
 };
 function renderConvenienceTools() {
-  const tab = ['ytm', 'obs', 'lan', 'bt'].includes(localStorage.getItem('mp.toolTab')) ? localStorage.getItem('mp.toolTab') : 'export';
+  const tab = ['listen', 'ytm', 'obs', 'lan', 'bt'].includes(localStorage.getItem('mp.toolTab')) ? localStorage.getItem('mp.toolTab') : 'export';
   $$('#toolTabs [data-tool-tab]').forEach(b => b.classList.toggle('on', b.dataset.toolTab === tab));
   $$('[data-tool-page]').forEach(p => { p.hidden = p.dataset.toolPage !== tab; });
   if (tab === 'export') { renderLibraryExport(); renderAlbumExport(); renderPlaylistExport(); }
@@ -10385,7 +10385,6 @@ const NAV_ITEMS = [['nowplaying', '再生中', '[data-nav="nowplaying"]'],
   ['years', '年', '#nav [data-tab="years"]'], ['folders', 'フォルダ', '#nav [data-tab="folders"]'],
   ['videos', 'ミュージックビデオ', '#nav .mv-head, #mvSub'],
   ['recent', '最近追加', '[data-nav="recent"]'], ['top', 'よく聴く', '[data-nav="top"]'],
-  ['listening', '聴いた記録', '[data-nav="listening"]'],
   ['cd', 'CD の取り込み（CD を入れたとき）', '#navCd'],
   ['pl', 'プレイリスト', '.fold-head[data-fold="pl"], #plNav'], ['labels', 'ラベル', '#labelHead, #labelNav'], ['rating', '評価', '#ratingHead, #ratingNav']];
 const NAV_HIDE = new Set(JSON.parse(localStorage.getItem('mp.navHide') || '[]'));
@@ -10488,7 +10487,6 @@ $('#nav').onclick = async e => {
   navigate(b.dataset.nav === 'library' ? S.tab : b.dataset.nav);
 };
 $('#nowplayingNav').onclick = () => navigate('nowplaying');
-$('#listeningNav').onclick = () => navigate('listening');
 // 真ん中の画面が狭いとき：タブを「今のタブ ▾」の 1 つにまとめる
 $('#vtabMenu').onclick = e => {
   const r = e.currentTarget.getBoundingClientRect();

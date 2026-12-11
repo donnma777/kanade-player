@@ -31,7 +31,6 @@
       <button data-tab="genres">ジャンル</button><button data-tab="years">年</button><button data-tab="folders">フォルダ</button>
       <button data-nav="cd" id="navCd" hidden title="CD を取り込む">CD の取り込み <span class="badge cd-badge" id="cdBadge"></span></button>
     </nav>
-    <nav id="listeningNav"><button data-nav="listening">聴いた記録</button></nav>
     <div class="side-sec" id="devHead" hidden><span>デバイス</span></div>
     <nav id="devNav" hidden></nav>
     <div class="side-sec fold-head" data-fold="pl"><span class="fold-title" id="btnPlAll" title="プレイリストの一覧"><i class="fold" title="開く・たたむ">▾</i>プレイリスト</span><button id="btnNewPl" class="ghost mini" title="新しいプレイリスト（曲をここへドラッグしても作れます）">＋</button></div>
@@ -103,6 +102,7 @@
     <h3>便利機能</h3>
     <div class="tabs tool-tabs" id="toolTabs">
       <button data-tool-tab="export" class="on">一覧を書き出す</button>
+      <button data-tool-tab="listen">聴いた記録</button>
       <button data-tool-tab="ytm">YouTube Music 照合</button>
       <button data-tool-tab="obs">配信（OBS）</button>
       <button data-tool-tab="lan">スマホ・ほかの PC から使う</button>
@@ -117,6 +117,10 @@
         <p class="muted"><b>CSV</b>：一覧を 1 つずつ書き出します。プレイリストは曲順と曲の照合情報も含みます。</p>
         <div class="row"><button id="exportLibraryCsv">全曲を書き出す</button><span id="exportLibraryCount" class="muted"></span><button id="exportAlbumsCsv">アルバム一覧を書き出す</button><span id="exportAlbumCount" class="muted"></span><button id="exportPlaylistsCsv">プレイリストを書き出す</button><span id="exportPlaylistCount" class="muted"></span><button id="exportAliasesCsv">アーティスト名義を書き出す</button><span id="exportAliasCount" class="muted"></span></div>
       </div>
+    </div>
+    <div data-tool-page="listen" class="tool-page" hidden>
+      <p class="muted">今月・今年の再生回数・聴いた時間と、よく聴いた曲・アーティスト・アルバム・時間帯をまとめて見られます。まとめ画像も保存できます。</p>
+      <div class="row"><button id="openListening" class="primary">聴いた記録を開く</button></div>
     </div>
     <div data-tool-page="ytm" class="tool-page" hidden><div id="ytmTool"></div></div>
     <div data-tool-page="lan" class="tool-page" hidden>
