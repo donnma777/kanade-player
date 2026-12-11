@@ -44,6 +44,14 @@
   .nav button { display: block; width: 100%; text-align: left; background: transparent; padding: 11px 12px; font-size: 15px; border-radius: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .nav button.on { background: var(--bg3); color: var(--text); font-weight: 600; }
   .nav .nav-now small { display: block; font-size: 12px; color: var(--muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+  body.now-view .kinds { display: none; }   /* 再生中の画面では種類は関係ない */
+  .now-head { display: flex; gap: 12px; align-items: center; padding: 6px 8px 12px; cursor: pointer; }
+  .now-head .ph { width: 76px; height: 76px; flex: none; border-radius: 8px; background: var(--bg3) center/cover; display: grid; place-items: center; font-size: 28px; color: var(--muted); }
+  .now-head .m { flex: 1; min-width: 0; }
+  .now-head .m b { display: block; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .now-head .m small { display: block; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .now-head .m .hint { font-size: 11px; margin-top: 4px; }
+  .now-sec { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; font-size: 13px; color: var(--muted); }
   .nav-sec { font-size: 12px; color: var(--muted); padding: 14px 12px 4px; }
   /* 鳴らす場所：1 つのボタンで PC ⇄ この機械 を切り替える */
   .mode-btn { display: flex; align-items: center; gap: 10px; width: calc(100% - 8px); margin: 0 4px 10px; text-align: left; padding: 10px 12px; background: var(--bg3); }
@@ -183,7 +191,7 @@
 <aside class="drawer left" id="left">
   <div class="nav-ttl">Kanade</div>
   <nav class="nav" id="nav">
-    <button id="navNow" class="nav-now" title="再生中の画面を開く（操作・歌詞・キュー）">再生中<small id="navNowSub"></small></button>
+    <button data-v="now" class="nav-now" title="今の曲とキュー（並べ替え・外す）">再生中<small id="navNowSub"></small></button>
     <div class="nav-sec">ライブラリ</div>
     <button data-v="songs">曲</button><button data-v="albums">アルバム</button><button data-v="artists">アーティスト</button>
     <button data-v="genres">ジャンル</button><button data-v="years">年</button><button data-v="folders">フォルダ</button>
@@ -285,7 +293,6 @@ $('#mini').onclick = e => { if (!e.target.closest('button')) openFull(); };
 $('#fullClose').onclick = () => history.back();
 $('#fullQueue').onclick = () => { history.back(); setTimeout(() => drawer('right', true), 60); };
 $('#mPlay').onclick = () => $('#play').click();
-$('#navNow').onclick = () => { drawer(null, false); openFull(); };   // 左のメニューの「再生中」
 $('#mNext').onclick = () => $('#next').click();
 $('#mPrev').onclick = () => $('#prev').click();
 
@@ -361,33 +368,53 @@ function progress() {
   syncLyrics(pos);
 }
 setInterval(progress, 500);
+// キューは右の欄（#queueView）と、左のメニューの「再生中」の画面（#nowQueue）の 2 か所に出す
 function renderQueue() {
   if (QD) return;   // 並べ替えている途中は描き直さない（PC の様子は 1 秒ごとに来る）
   const items = mode === 'remote' ? (ST.queue || []) : L.queue.map((t, i) => ({ ...t, i }));
   const cur = mode === 'remote' ? ST.qi : L.qi;
-  $('#queueView').innerHTML = items.length
+  const html = items.length
     ? items.map(t => `<div class="row${t.i === cur ? ' cur' : ''}" data-i="${t.i}"><span class="qh" data-qh="${t.i}" title="つかんで並べ替える">≡</span><span class="n">${t.i + 1}</span><div class="m"><b>${esc(t.title)}</b><small>${esc(t.artist)}${t.rating ? `<span class="rt">${'★'.repeat(t.rating)}</span>` : ''}</small></div><span class="n">${t.duration ? fmt(t.duration) : ''}</span><button class="more" data-qm="${t.i}">⋯</button></div>`).join('')
       + (mode === 'remote' && ST.queue_len > items.length ? `<div class="msg">ほか ${ST.queue_len - items.length}曲</div>` : '')
       + (cur >= 0 && cur < (mode === 'remote' ? ST.queue_len : L.queue.length) - 1 ? '<div class="q-foot"><button data-qclear>次からを消す</button></div>' : '')
     : `<div class="msg">${mode === 'remote' ? 'PC のキューは空です。左のメニューや検索から曲を選ぶと足せます' : '左のメニューや検索から曲を選ぶと、この機械で鳴らします'}</div>`;
+  $('#queueView').innerHTML = html;
+  const nq = $('#nowQueue');
+  if (nq) {
+    nq.innerHTML = html;
+    renderNowHead();
+    if (!nq.dataset.scrolled && cur >= 0) { nq.dataset.scrolled = '1'; nq.querySelector('.cur')?.scrollIntoView({ block: 'center' }); }
+  }
 }
-// キューの並べ替え：≡ をつかんで上下へ（指でもマウスでも）
+// 「再生中」の画面の上：今の曲（押すと大きい再生中の画面。操作・歌詞など）
+function renderNowHead() {
+  const h = $('#nowHead'); if (!h) return;
+  const t = nowItem();
+  const art = mode === 'remote' ? (ST.art ? withKey(ST.art) : '') : (t.id ? withKey(`/thumb/${t.id}?src=auto`) : '');
+  const sig = [t.id, t.title, art, mode].join('|');
+  if (h.dataset.sig === sig) return;
+  h.dataset.sig = sig;
+  h.innerHTML = `<div class="ph" style="${art ? `background-image:url('${art}')` : ''}">${art ? '' : '♪'}</div><div class="m"><b>${esc(t.title || (mode === 'remote' ? 'PC で何も再生していません' : '曲を選んでください'))}</b>`
+    + `<small>${esc([t.artist, t.album].filter(Boolean).join(' — '))}</small><small class="hint">${mode === 'remote' ? 'PC で鳴らしています' : 'この機械で聴いています'} · 押すと操作・歌詞</small></div>`;
+}
+// キューの並べ替え：≡ をつかんで上下へ（指でもマウスでも）。box はキューを出す欄、scroller は端で送る先
 let QD = null;
-$('#queueView').addEventListener('pointerdown', e => {
+const qMarks = () => document.querySelectorAll('.q-before, .q-after').forEach(x => x.classList.remove('q-before', 'q-after'));
+function bindQueue(box, scroller, inDrawer) {
+box.addEventListener('pointerdown', e => {
   const h = e.target.closest('[data-qh]'); if (!h) return;
   e.preventDefault();
   QD = { from: +h.dataset.qh, row: h.closest('.row'), to: null, moved: false };
   QD.row.classList.add('q-src');
   try { h.setPointerCapture(e.pointerId); } catch {}
 });
-const qMarks = () => document.querySelectorAll('#queueView .q-before, #queueView .q-after').forEach(x => x.classList.remove('q-before', 'q-after'));
-$('#queueView').addEventListener('pointermove', e => {
+box.addEventListener('pointermove', e => {
   if (!QD) return;
   QD.moved = true;
   qMarks();
-  const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('#queueView .row[data-i]');
+  const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('.row[data-i]');
   QD.to = null;
-  if (el && el !== QD.row) {
+  if (el && el !== QD.row && box.contains(el)) {
     const r = el.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
     el.classList.add(after ? 'q-after' : 'q-before');
     let to = +el.dataset.i + (after ? 1 : 0);
@@ -395,9 +422,22 @@ $('#queueView').addEventListener('pointermove', e => {
     QD.to = to;
   }
   // 端に近づけたら、キューの欄を送る
-  const box = $('#right'), br = box.getBoundingClientRect();
-  if (e.clientY < br.top + 48) box.scrollTop -= 10; else if (e.clientY > br.bottom - 48) box.scrollTop += 10;
+  const sc = scroller(), top = sc === window ? 56 : sc.getBoundingClientRect().top + 48, bottom = sc === window ? innerHeight - 90 : sc.getBoundingClientRect().bottom - 48;
+  if (e.clientY < top) sc.scrollBy(0, -10); else if (e.clientY > bottom) sc.scrollBy(0, 10);
 });
+box.addEventListener('pointerup', qDragEnd);
+box.addEventListener('pointercancel', qDragEnd);
+box.onclick = e => {
+  if (e.target.closest('[data-qh]') || Date.now() - qDragAt < 300) return;   // つかんだだけ・動かした直後は再生しない
+  const qm = e.target.closest('[data-qm]');
+  if (qm) { queueSheet(+qm.dataset.qm); return; }
+  if (e.target.closest('[data-qclear]')) { queueOp('clear'); return; }
+  const r = e.target.closest('[data-i]'); if (!r) return;
+  const i = +r.dataset.i;
+  if (mode === 'remote') cmd('play_at', i); else playLocal(i);
+  if (inDrawer && !wideR.matches) drawer(null, false);
+};
+}
 const qDragEnd = () => {
   if (!QD) return;
   const { from, to } = QD;
@@ -407,18 +447,7 @@ const qDragEnd = () => {
   if (to != null && to !== from) queueOp('move', from, to); else renderQueue();
 };
 let qDragAt = 0;
-$('#queueView').addEventListener('pointerup', qDragEnd);
-$('#queueView').addEventListener('pointercancel', qDragEnd);
-$('#queueView').onclick = e => {
-  if (e.target.closest('[data-qh]') || Date.now() - qDragAt < 300) return;   // つかんだだけ・動かした直後は再生しない
-  const qm = e.target.closest('[data-qm]');
-  if (qm) { queueSheet(+qm.dataset.qm); return; }
-  if (e.target.closest('[data-qclear]')) { queueOp('clear'); return; }
-  const r = e.target.closest('[data-i]'); if (!r) return;
-  const i = +r.dataset.i;
-  if (mode === 'remote') cmd('play_at', i); else playLocal(i);
-  if (!wideR.matches) drawer(null, false);
-};
+bindQueue($('#queueView'), () => $('#right'), true);
 
 // ---------- PC の様子（1 秒ごと） ----------
 let volTouch = 0;
@@ -700,7 +729,7 @@ const groupRows = (gs, attr, unit = '曲') => gs.map(g => `<div class="row" ${at
 const videoRows = vs => vs.map(v => `<div class="row" data-video="${esc(v.id)}"><div class="thumb" style="display:grid;place-items:center">🎬</div><div class="m"><b>${esc(v.name)}</b><small>MV · 押すと PC で流します</small></div></div>`).join('');
 const groupPage = (back, a, icon) => back + `<div class="head"><div class="ph" style="${thumb(a.tracks[0]?.id)}">${a.tracks[0] ? '' : icon}</div><div><div class="ttl">${esc(a.name)}</div><small>${a.count}曲${a.albums.length ? ` · アルバム ${a.albums.length}枚` : ''}</small></div></div>`
   + listActs(0) + (a.albums.length ? '<div class="sec">アルバム</div>' + albumCards(a.albums) : '') + '<div class="sec">曲</div>' + trackRows(a.tracks, 0);
-const VIEWS = { songs: '曲', albums: 'アルバム', artists: 'アーティスト', genres: 'ジャンル', years: '年', folders: 'フォルダ', top: 'よく聴く', recent: '最近追加' };
+const VIEWS = { now: '再生中', songs: '曲', albums: 'アルバム', artists: 'アーティスト', genres: 'ジャンル', years: '年', folders: 'フォルダ', top: 'よく聴く', recent: '最近追加' };
 // アルバムは「ジャケットを並べる」か「1 行ずつ」（名前が長くても全部読める）。どの画面のアルバムも同じ切り替え
 function albumCards(al) {
   if (LIB.albumMode === 'list') return `<div class="al-list">${al.map(a => `<div class="row" data-album="${esc(a.key)}"><div class="thumb" style="${thumb(a.art)}"></div><div class="m"><b>${esc(a.album)}</b><small>${esc(a.artist)}${a.year ? ' · ' + esc(a.year) : ''}${a.count ? ` · ${a.count}曲` : ''}</small></div></div>`).join('')}</div>`;
@@ -762,6 +791,7 @@ async function libRender() {
   const q = $('#q').value.trim();
   $('#viewTitle').textContent = top ? top.title : q ? `「${q}」を探す` : LIB.view.startsWith('pl:') ? LIB.plNames[LIB.view] || 'プレイリスト' : VIEWS[LIB.view] || 'アルバム';
   document.querySelectorAll('#nav [data-v]').forEach(b => b.classList.toggle('on', !q && !top && b.dataset.v === LIB.view));
+  document.body.classList.toggle('now-view', !q && !top && LIB.view === 'now');
   lists = [];
   try {
     if (top) {   // 開いているもの
@@ -815,6 +845,13 @@ async function libRender() {
         + (r.albums.length ? '<div class="sec">アルバム</div>' + albumCards(r.albums) : '')
         + (r.tracks.length ? `<div class="sec">曲（${r.count}曲${r.count > r.tracks.length ? `・はじめの ${r.tracks.length}曲` : ''}）</div>` + listActs(0) + trackRows(r.tracks, 0) : '')
         || (others.length ? '' : '<div class="msg">見つかりませんでした</div>');
+      return;
+    }
+    if (LIB.view === 'now') {   // 再生中：今の曲とキュー（PC の「再生中」と同じ）
+      box.innerHTML = '<div class="now-head" id="nowHead"></div><div class="now-sec"><span>キュー</span><span>≡ をつかんで並べ替え</span></div><div id="nowQueue" class="list"></div>';
+      bindQueue($('#nowQueue'), () => window, false);
+      $('#nowHead').onclick = openFull;
+      renderQueue();
       return;
     }
     if (LIB.view.startsWith('pl:')) {   // 左のメニューのプレイリスト
