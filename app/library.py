@@ -75,6 +75,7 @@ class Library:
                        'problems': 0, 'cleaned': 0}
         self.problems = []  # 読み込みで見つけた片付けの候補
         self._fkinds = None  # フォルダの種類（覚えておく）
+        self._fkind_names = {}
         with self.lock:
             self.conn.executescript('''
                 PRAGMA journal_mode=WAL;
@@ -283,6 +284,10 @@ class Library:
         except ValueError:
             d['labels'] = []
         d['kind'], root = self.kind_root(d)
+        # 手で選んでいないときに決まる種類と、その理由（基本情報の「自動」の欄に出す）
+        gk = genre_kind(d.get('genre'))
+        d['kind_auto'] = ([dict(self.folder_kinds())[root], 'folder', self._fkind_names.get(root, '')] if root
+                          else [gk, 'genre', d.get('genre') or ''] if gk else ['music', 'default', ''])
         if d['kind'] != 'music' and not d.get('album'):
             # ASMR などはタグがないことが多い。作品のフォルダの名前をアルバムの代わりにする（ファイルには書かない）
             d['album'] = work_name(d['path'], root)
@@ -297,6 +302,9 @@ class Library:
             raw = self.get_setting('folder_kinds', {}) or {}
             self._fkinds = sorted(((os.path.normcase(os.path.join(os.path.normpath(f), '')), k)
                                    for f, k in raw.items() if k in KINDS), key=lambda x: -len(x[0]))
+            # 画面に出すフォルダの名前（大文字小文字はもとのまま）
+            self._fkind_names = {os.path.normcase(os.path.join(os.path.normpath(f), '')): os.path.basename(os.path.normpath(f))
+                                 for f in raw}
         return self._fkinds
 
     def set_folder_kinds(self, kinds):
@@ -304,6 +312,7 @@ class Library:
                  if isinstance(f, str) and f.strip() and k in KINDS and k != 'music'}
         self.set_setting('folder_kinds', clean)
         self._fkinds = None
+        self._fkind_names = {}
         return clean
 
     def kind_of(self, d):

@@ -563,11 +563,13 @@ function tagKindRow(ts) {
   ts = ts.filter(t => t && !t.isVideo);
   if (!ts.length) return '';
   const sets = new Set(ts.map(t => t.kind_set || ''));
-  const cur = sets.size === 1 ? [...sets][0] : null;
-  const autoKinds = [...new Set(ts.filter(t => !t.kind_set).map(t => kindName(kindOf(t))))];
-  const autoLabel = `自動（フォルダ・ジャンルから${autoKinds.length === 1 ? `：${autoKinds[0]}` : ''}）`;
-  return `<label class="tag-kind" title="このアプリの中だけの分け方です（ファイルは書き換えません）。自動にすると、設定のフォルダの種類・ジャンルから決めます">種類
-    <select id="tagKind">${cur === null ? '<option value="" selected disabled>（曲ごとに違う）</option>' : ''}
+  const cur = T && 'kind' in T ? T.kind || '' : sets.size === 1 ? [...sets][0] : null;
+  // 自動のときに決まる種類と理由（設定でフォルダに付けた種類 → ジャンル → ミュージック）
+  const why = ([k, how, x]) => `${kindName(k)}（${how === 'folder' ? `フォルダ「${x}」の設定` : how === 'genre' ? `ジャンル「${x}」` : 'フォルダ・ジャンルの指定なし'}）`;
+  const autos = [...new Set(ts.map(t => JSON.stringify(t.kind_auto || ['music', 'default', ''])))].map(x => JSON.parse(x));
+  const autoLabel = autos.length === 1 ? `自動：${why(autos[0])}` : '自動（曲ごとに決まる）';
+  return `<label class="tag-kind" title="このアプリの中だけの分け方です（ファイルは書き換えません）。&#10;自動：設定の「読み込むフォルダ」でフォルダに付けた種類 → 曲のジャンル（Podcast・ASMR など）→ ミュージック の順に決まります">種類
+    <select id="tagKind"${S.tagEdit ? '' : ' disabled'}>${cur === null ? '<option value="" selected disabled>（曲ごとに違う）</option>' : ''}
       <option value=""${cur === '' ? ' selected' : ''}>${esc(autoLabel)}</option>
       ${Object.keys(S.kindNames).map(k => `<option value="${k}"${cur === k ? ' selected' : ''}>${esc(kindName(k))}</option>`).join('')}
     </select></label>`;
@@ -6473,11 +6475,11 @@ const TAG_LAYOUT = [
 const ALBUM_FIELDS = ['album', 'albumartist', 'year', 'genre', 'tracktotal', 'disctotal'];
 const PER_TRACK = new Set(['title', 'track']);
 
-function tagDirty() { return !!(T && (T.dirty.size || T.alb || T.trk)); }
+function tagDirty() { return !!(T && (T.dirty.size || T.alb || T.trk || 'kind' in T)); }
 async function confirmDiscard() {
   if (!tagDirty()) return true;
   const ok = await ask('保存していないタグの変更があります。捨てますか？', '捨てる');
-  if (ok && T) { T.dirty.clear(); T.alb = T.trk = null; }
+  if (ok && T) { T.dirty.clear(); T.alb = T.trk = null; delete T.kind; }
   return ok;
 }
 
@@ -6589,8 +6591,8 @@ function renderTagPanelWith(tsBase, info, extra) {
     ${tagKindRow(ts)}
     <div class="tag-tabs">${TAG_TABS.map(([k, l]) => `<button data-tt="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${S.tagEdit ? '' : `<div class="view-note">${PB.tagQuickEditLock
-      ? '見るだけの状態です。★・ラベル・種類も変更するには下の「✎ 編集する」を押してください。'
-      : 'ほかのタグは見るだけです。★・ラベル・種類はこの画面で直接変更できます。'}</div>`}
+      ? '見るだけの状態です。★・ラベルも変更するには下の「✎ 編集する」を押してください。'
+      : 'ほかのタグは見るだけです。★とラベルはこの画面で直接変更できます。'}</div>`}
     <fieldset class="tag-fs" ${S.tagEdit ? '' : 'disabled'}>
     <section class="tt" data-tsec="play" ${tab === 'play' ? '' : 'hidden'}>
       <p class="muted tt-note">このアプリだけの設定です（ファイルは書き換えません）。下の「保存」で決まります。${multi ? `<b>選んだ ${ts.length}曲すべて</b>に同じ設定をします。` : ''}</p>
@@ -6705,11 +6707,11 @@ ${S.tagEdit ? '' : '<p class="muted tt-note">書き出しとコピーは今の�
   const jsonTabSave = () => { const b = $('#tagSave'); if (b) b.hidden = S.tagTab === 'json'; };
   jsonTabSave();
   if (!multi) bindPictures(body, tsBase[0]);
-  // 種類（★・ラベルと同じく、このアプリだけ。選んだらすぐ保存）
+  // 種類（このアプリだけ。「✎ 編集する」のあと、下の「保存」で決まる）
   const kindSel = $('#tagKind', body);
   if (kindSel) kindSel.onchange = () => {
-    if (!S.tagEdit && PB.tagQuickEditLock) { renderPanel(); toast('下の「✎ 編集する」を押してから変えてください'); return; }
-    setTracksKind(T.ids, kindSel.value || null);
+    T.kind = kindSel.value || null;
+    kindSel.closest('label').classList.add('dirty');
   };
   // 評価
   renderTagLabels($('.tag-labels', body), T.ids);
@@ -6815,7 +6817,7 @@ ${S.tagEdit ? '' : '<p class="muted tt-note">書き出しとコピーは今の�
   if (S.tagEdit) {
     $('#tagSave').onclick = saveTags;
     // やめる：変えたところを捨てて、見るだけに戻す
-    $('#tagReset').onclick = () => { T.dirty.clear(); T.alb = T.trk = null; T.play = null; S.tagEdit = false; renderPanel(); };
+    $('#tagReset').onclick = () => { T.dirty.clear(); T.alb = T.trk = null; T.play = null; delete T.kind; S.tagEdit = false; renderPanel(); };
   }
   let pickTarget = 'alb';
   $('#cvFile').onchange = e => { if (e.target.files[0]) setCoverFile(e.target.files[0], pickTarget); e.target.value = ''; };
@@ -6971,6 +6973,13 @@ async function saveTags() {
     calls.push({ ids: T.albumIds, fields: {}, ...(T.albEmbed ? { cover: T.alb } : {}), ...(T.albFolder ? { folder_cover: T.alb } : {}) });
   }
   if (T.trk) calls.push({ ids: [T.ids[0]], fields: {}, cover: T.trk });
+  // 種類（このアプリだけのデータ）
+  if ('kind' in T) {
+    const k = T.kind;
+    delete T.kind;
+    await setTracksKind(T.ids, k);
+    if (!calls.length && !(T.play && Object.keys(T.play).length)) { S.tagEdit = false; renderPanel(); return; }
+  }
   // 再生設定（このアプリだけのデータ）
   if (T.play && Object.keys(T.play).length) {
     const ps = T.play;
