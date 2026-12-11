@@ -861,12 +861,9 @@ async function loadKinds() {
   box.hidden = ks.length < 2;
   box.innerHTML = ks.map(k => `<button data-kind="${k.kind}" class="${k.kind === LIB.kind ? 'on' : ''}">${esc(k.name)}</button>`).join('');
 }
-// 種類を切り替える。曲・アルバムなどの表示は種類ごとに覚える（ASMR はフォルダ、ミュージックはアルバム、など）
+// 種類を切り替える。曲・アルバムなどの表示は今のまま（上の種類のボタンは絞り込みと同じ。表示が勝手に変わると分かりにくい）
 function setLibKind(k, keepQ) {
-  if (!LIB.view.startsWith('pl:')) localStorage.setItem('kanade.view.' + LIB.kind, LIB.view);
   LIB.kind = k; localStorage.setItem('kanade.kind', k);
-  const v = localStorage.getItem('kanade.view.' + k);
-  if (v && VIEWS[v] && !keepQ) { LIB.view = v; localStorage.setItem('kanade.view', v); }
   document.querySelectorAll('#kinds [data-kind]').forEach(x => x.classList.toggle('on', x.dataset.kind === k));
   LIB.stack = [];
   if (keepQ) toast(`${(LIB.kinds || []).find(x => x.kind === k)?.name || k}に切り替えました`);
@@ -890,7 +887,6 @@ $('#q').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(qT); e.target.b
 $('#nav').onclick = e => {
   const b = e.target.closest('[data-v]'); if (!b) return;
   LIB.view = b.dataset.v; localStorage.setItem('kanade.view', LIB.view);
-  if (!LIB.view.startsWith('pl:')) localStorage.setItem('kanade.view.' + LIB.kind, LIB.view);
   LIB.stack = []; $('#q').value = '';
   if (!wideL.matches) drawer(null, false);
   libRender(); window.scrollTo(0, 0);
