@@ -673,16 +673,24 @@ document.addEventListener('keydown', e => {
   e.key === 'ArrowLeft' ? goBack() : goForward();
 });
 
+// ミュージックビデオの画面（種類とは別。左のメニューの「ミュージックビデオ」の下）
+const MV_VIEWS = ['videos', 'vartists'];
+const isMvView = (v = S.view) => MV_VIEWS.includes(v);
+// 選んでいる MV のタブ（アーティストから開いたビデオは「アーティスト」）
+const mvTab = () => (S.view === 'videos' && S.arg && typeof S.arg === 'object' && 'artist' in S.arg ? 'vartists' : S.view);
 function isLibraryView(v = S.view) {
   return LIB_TABS.includes(v) || ['album', 'group', 'folder'].includes(v);
 }
 
 function updateChrome() {
-  const lib = isLibraryView(), mv = S.view === 'videos';   // ミュージックビデオも上のタブの1つ（MV）
+  const lib = isLibraryView(), mv = isMvView();   // ミュージックビデオは種類とは別（上のタブも「ビデオ・アーティスト」に替える）
   $('#btnBack').hidden = !S.history.length || localStorage.getItem('mp.showBack') !== '1';   // 戻るボタンは設定で出す
   $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab
-    ? (lib || mv) && b.dataset.tab === (mv ? 'videos' : S.tab)
-    : b.dataset.nav === 'library' ? (lib || mv) && (b.classList.contains('kind-head') ? !SIDE.music : musicNavGrouped) : !lib && !mv && b.dataset.nav === S.view));
+    ? (lib && b.dataset.tab === S.tab) || (mv && b.dataset.tab === mvTab())
+    : b.dataset.nav === 'library' ? lib && (b.classList.contains('kind-head') ? !SIDE.music : musicNavGrouped) : !lib && !mv && b.dataset.nav === S.view));
+  // ミュージックビデオ：見ているあいだだけ ビデオ・アーティスト を開く
+  const mvSub = $('#mvSub');
+  if (mvSub) { mvSub.hidden = !mv; $('#nav .mv-head .caret')?.classList.toggle('open', mv); }
   $('#nowplayingNav [data-nav="nowplaying"]').classList.toggle('on', S.view === 'nowplaying');
   $('#listeningNav [data-nav="listening"]').classList.toggle('on', S.view === 'listening');
   requestAnimationFrame(dockVideo);   // 描き終わったあと、再生中の画面なら MV をジャケットの場所へ
@@ -708,7 +716,10 @@ function updateChrome() {
   updateLabelNavActive();
   updateRatingNavActive();
   $('#vtabs').hidden = !lib && !mv;
-  $$('#vtabs button').forEach(b => b.classList.toggle('on', mv ? b.dataset.tab === 'videos' : b.dataset.tab === S.tab));
+  $$('#vtabs button').forEach(b => {
+    b.hidden = mv ? !isMvView(b.dataset.tab) : isMvView(b.dataset.tab);
+    b.classList.toggle('on', mv ? b.dataset.tab === mvTab() : b.dataset.tab === S.tab);
+  });
 }
 
 function render() {
@@ -753,6 +764,7 @@ function render() {
     else if (v === 'cd') showCd(c);
     else if (v === 'device') showDevice(c);
     else if (v === 'videos') showVideos(c);
+    else if (v === 'vartists') showVArtists(c);
     else if (v === 'playlists') showPlaylists(c);
     else if (v === 'label-list') showLabelList(c);
     else if (v === 'rating-list') showRatingList(c);
@@ -1499,7 +1511,9 @@ function updateToolbar() {
 function updateStatus() {
   const info = (label, ts) => `${label}（${ts.length}曲・${fmt(sum(ts, t => t.duration))}・${fmtSize(sum(ts, t => t.size))}）`;
   let txt = '';
-  if (S.view === 'videos') {
+  if (S.view === 'vartists') {
+    txt = `ミュージックビデオ：アーティスト ${new Set(S.videos.map(v => vArtist(v) || '')).size}人（${S.videos.length}本）`;
+  } else if (S.view === 'videos') {
     const linked = S.videos.filter(v => v.track_id).length;
     txt = `ミュージックビデオ：${S.videos.length}本（曲と結び付いている ${linked}本・${fmtSize(sum(S.videos, v => v.size))}）`;
   } else if (S.mode === 'grid') {
@@ -9701,9 +9715,41 @@ async function loadVideos(fresh = false) {
     for (const v of r.videos) if (v.track_id) (S.videosByTrack.get(v.track_id) || S.videosByTrack.set(v.track_id, []).get(v.track_id)).push(v);
     for (const l of S.videosByTrack.values()) l.sort((a, b) => (b.primary - a.primary) || collator.compare(vLabel(a), vLabel(b)));
     S.videoByTrack = new Map([...S.videosByTrack].map(([k, l]) => [k, l[0]]));
-    if (S.view === 'videos') render();
+    renderMusicNav();   // 左のメニューの「ミュージックビデオ」（本数・あるかどうか）
+    if (isMvView()) render();
     if (S.view === 'nowplaying') render();
   } catch { /* なくても困らない */ }
+}
+// ミュージックビデオをアーティストごとに（押すとそのアーティストのビデオだけ）
+function showVArtists(c) {
+  $('#viewTitle').textContent = 'ミュージックビデオ';
+  const m = new Map();
+  for (const v of S.videos) {
+    const a = vArtist(v) || '';
+    if (S.search && !normStr(a).includes(normStr(S.search))) continue;
+    (m.get(a) || m.set(a, []).get(a)).push(v);
+  }
+  const rows = [...m].sort((x, y) => (!x[0]) - (!y[0]) || collator.compare(x[0], y[0]));
+  if (!rows.length) { c.innerHTML = `<div class="empty-msg">${S.videos.length ? '見つかりませんでした。' : 'ミュージックビデオがありません。'}</div>`; return; }
+  c.innerHTML = `<div class="vgrid">${rows.map(([a, vs], i) => {
+    const v = vs.find(x => x.tags?.has_cover) || vs[0];
+    const thumb = v.tags?.has_cover ? `<img src="/video-cover/${v.id}?m=${v.mtime}" alt="">` : `<video muted preload="none" data-src="/video/${v.id}#t=20"></video>`;
+    return `<div class="vcard" data-va="${i}" title="${esc(a || 'アーティストなし')}のビデオを見る">
+      <div class="vthumb">${thumb}<span class="vplay" data-vaplay title="このアーティストのビデオを流す">▶</span></div>
+      <div class="vmeta"><div class="name">${esc(a || 'アーティストなし')}</div><div class="sub">${vs.length}本</div></div></div>`;
+  }).join('')}</div>`;
+  const grid = c.firstElementChild;
+  const io = new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) { const vd = e.target; if (!vd.src) { vd.preload = 'metadata'; vd.src = vd.dataset.src; } io.unobserve(vd); }
+  }), { root: c });
+  grid.querySelectorAll('video[data-src]').forEach(v => io.observe(v));
+  grid.onclick = e => {
+    const card = e.target.closest('.vcard');
+    if (!card) return;
+    const [a, vs] = rows[+card.dataset.va];
+    if (e.target.closest('[data-vaplay]')) { playQueue(vs.slice().sort(VSORT_FN.name).map(x => 'v:' + x.id), 0); return; }
+    navigate('videos', { artist: a });
+  };
 }
 // MV のアーティスト：タグ → 結び付いた曲
 function vArtist(v) { const t = S.byId.get(v.track_id); return v.tags?.artist || (t ? tArtist(t) : ''); }
@@ -9723,13 +9769,15 @@ const VSORT_FN = {
   size: (a, b) => b.size - a.size,
 };
 function showVideos(c) {
-  $('#viewTitle').textContent = 'ミュージックビデオ';
-  let list = S.videos.filter(v => !S.search || normStr(v.name + ' ' + vLabel(v) + ' ' + vArtist(v) + ' ' + (S.byId.get(v.track_id) ? tTitle(S.byId.get(v.track_id)) : '')).includes(normStr(S.search)));
+  const only = S.arg && typeof S.arg === 'object' && 'artist' in S.arg ? S.arg.artist : null;   // アーティストから開いたとき
+  $('#viewTitle').textContent = only == null ? 'ミュージックビデオ' : only || 'アーティストなし';
+  let list = (only == null ? S.videos : S.videos.filter(v => vArtist(v) === only)).filter(v => !S.search || normStr(v.name + ' ' + vLabel(v) + ' ' + vArtist(v) + ' ' + (S.byId.get(v.track_id) ? tTitle(S.byId.get(v.track_id)) : '')).includes(normStr(S.search)));
   if (VSORT.show === 'linked') list = list.filter(v => S.byId.get(v.track_id));
   if (VSORT.show === 'unlinked') list = list.filter(v => !S.byId.get(v.track_id));
   list.sort(VSORT_FN[VSORT.by] || VSORT_FN.name);
   if (VSORT.rev) list.reverse();
   S.vlist = list;
+  const chip = only == null ? '' : `<div class="alb-pf mv-only-chip"><span class="pl-chip">${esc(only || 'アーティストなし')}のビデオ（${list.length}本）<button data-mvall title="ミュージックビデオを全部出す">✕ すべてのビデオ</button></span></div>`;
   if (!list.length) { c.innerHTML = `<div class="empty-msg">${S.videos.length ? (VSORT.show !== 'all' ? `「${VSHOW_LABEL[VSORT.show]}」で見つかりませんでした（下の「${VSORT_LABEL[VSORT.by]} ▾」で切り替え）。` : '見つかりませんでした。') : '読み込むフォルダの中に動画（MP4・WebM など）がありません。<br><span class="muted">曲と同じフォルダに「曲と同じ名前.mp4」で置くと、その曲の MV になります。</span>'}</div>`; return; }
   const cand = v => (v.candidates || []).map(x => S.byId.get(x.track_id)).filter(Boolean);
   // 区切りは数が多いときだけ（少ないと見出しばかりになる）
@@ -9741,7 +9789,7 @@ function showVideos(c) {
   const mhc = (k, l, num) => { const can = !!VSORT_LABEL[k], on = can && VSORT.by === k;
     return `<span data-vsort="${k}" class="${can ? 'can' : ''}${on ? ' on' : ''}${num ? ' num' : ''}">${l}${on ? (VSORT.rev ? ' ▼' : ' ▲') : ''}</span>`; };
   const mhead = asList ? `<div class="vlist-head">${mhc('thumb', '')}${mhc('name', '名前')}${MV_OPT.filter(o => mc.includes(o[0])).map(([k, l, , num]) => mhc(k === 'song' ? 'song' : k, l, num)).join('')}<button class="ghost cols-btn" data-cols title="出す列を選ぶ（見出しの右クリックでも）">⋯</button></div>` : '';
-  c.innerHTML = `<div class="vgrid${asList ? ' as-list' : ''}"${asList ? ` style="--vcols:${colTemplate(['72px', 'minmax(180px, 3fr)'], MV_OPT, mc)}"` : ''}>${mhead}${list.map((v, i) => {
+  c.innerHTML = `${chip}<div class="vgrid${asList ? ' as-list' : ''}"${asList ? ` style="--vcols:${colTemplate(['72px', 'minmax(180px, 3fr)'], MV_OPT, mc)}"` : ''}>${mhead}${list.map((v, i) => {
     const t = S.byId.get(v.track_id);
     let head = '';
     if (seps) { const s = vSection(v, VSORT.by); if (s !== lastSec) { lastSec = s; head = `<div class="gsep">${esc(s)}</div>`; } }
@@ -9756,7 +9804,8 @@ function showVideos(c) {
         <div class="sub">${esc(vArtist(v) || basename(v.folder))}<span class="vsize">${fmtSize(v.size)}</span></div></div>
       ${asList ? `<div class="vm">${MV_OPT.filter(o => mc.includes(o[0])).map(([k, , , num]) => `<span class="${num ? 'num' : ''}">${mvCell(k, v)}</span>`).join('')}</div>` : ''}
     </div>`;
-  }).join('')}</div>`;  const grid = c.firstElementChild;
+  }).join('')}</div>`;  const grid = c.querySelector('.vgrid');
+  c.querySelector('[data-mvall]')?.addEventListener('click', () => navigate('videos'));
   // 一覧：見出しで並べ替え・右クリック／⋯で列を選ぶ・結び付いた曲の名前を押すと曲の一覧へ
   const vh = grid.querySelector('.vlist-head');
   vh?.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); listColsMenu(e.clientX, e.clientY, 'mp.mvCols', MV_OPT, MV_DEF); });
@@ -10309,15 +10358,14 @@ const NAV_ITEMS = [['nowplaying', '再生中', '[data-nav="nowplaying"]'],
   ['songs', '曲', '#nav [data-tab="songs"]'], ['albums', 'アルバム', '#nav [data-tab="albums"]'],
   ['artists', 'アーティスト', '#nav [data-tab="artists"]'], ['genres', 'ジャンル', '#nav [data-tab="genres"]'],
   ['years', '年', '#nav [data-tab="years"]'], ['folders', 'フォルダ', '#nav [data-tab="folders"]'],
-  ['videos', 'ミュージックビデオ', '#nav [data-tab="videos"]'],
+  ['videos', 'ミュージックビデオ', '#nav .mv-head, #mvSub'],
   ['recent', '最近追加', '[data-nav="recent"]'], ['top', 'よく聴く', '[data-nav="top"]'],
   ['listening', '聴いた記録', '[data-nav="listening"]'],
   ['cd', 'CD の取り込み（CD を入れたとき）', '#navCd'],
   ['pl', 'プレイリスト', '.fold-head[data-fold="pl"], #plNav'], ['labels', 'ラベル', '#labelHead, #labelNav'], ['rating', '評価', '#ratingHead, #ratingNav']];
 const NAV_HIDE = new Set(JSON.parse(localStorage.getItem('mp.navHide') || '[]'));
 const MUSIC_NAV_ITEMS = [['songs', '曲'], ['albums', 'アルバム'], ['artists', 'アーティスト'],
-  ['genres', 'ジャンル'], ['years', '年'], ['folders', 'フォルダ'],
-  ['videos', 'ミュージックビデオ', 'ミュージックビデオ（読み込むフォルダの中の動画）']];
+  ['genres', 'ジャンル'], ['years', '年'], ['folders', 'フォルダ']];
 let musicNavGrouped = localStorage.getItem('mp.musicNavGrouped') === '1';
 function applyNavHide() {
   for (const [k, , sel] of NAV_ITEMS) $$(sel).forEach(el => el.classList.toggle('user-hidden', NAV_HIDE.has(k)));
@@ -10325,7 +10373,7 @@ function applyNavHide() {
 function renderMusicNav() {
   const cdHidden = $('#navCd')?.hidden ?? true;
   const cdBadge = $('#cdBadge')?.textContent || '';
-  const tabs = MUSIC_NAV_ITEMS.filter(([key]) => key !== 'videos' || S.kind === 'music').map(([key, label, title]) => `<button data-tab="${key}"${title ? ` title="${title}"` : ''}>${label}</button>`).join('');
+  const tabs = MUSIC_NAV_ITEMS.map(([key, label, title]) => `<button data-tab="${key}"${title ? ` title="${title}"` : ''}>${label}</button>`).join('');
   const { n, ks } = kindList();
   // ポッドキャスト・ASMR などがあれば、種類ごとの見出しに。開くのは見ている種類だけ
   const grouped = ks.length > 1
@@ -10335,7 +10383,11 @@ function renderMusicNav() {
     : musicNavGrouped
       ? `<button data-nav="library"><span><i class="caret" data-subtoggle title="開く・たたむ">▸</i>ミュージック</span></button><div class="subnav" id="libSub">${tabs}</div>`
       : tabs;
-  $('#nav').innerHTML = `${grouped}<button data-nav="cd" id="navCd"${cdHidden ? ' hidden' : ''} title="CD を取り込む">CD の取り込み <span class="badge cd-badge" id="cdBadge">${esc(cdBadge)}</span></button>`;
+  // ミュージックビデオ：種類とは別の見出し（動画が 1 本もなければ出さない）
+  const nv = (S.videos || []).length;
+  const mvNav = nv ? `<button data-nav="videos" class="kind-head mv-head" title="ミュージックビデオ（読み込むフォルダの中の動画）"><span><i class="caret">▸</i>ミュージックビデオ</span><span class="n">${nv.toLocaleString()}</span></button>
+    <div class="subnav" id="mvSub" hidden><button data-tab="videos">ビデオ</button><button data-tab="vartists">アーティスト</button></div>` : '';
+  $('#nav').innerHTML = `${grouped}${mvNav}<button data-nav="cd" id="navCd"${cdHidden ? ' hidden' : ''} title="CD を取り込む">CD の取り込み <span class="badge cd-badge" id="cdBadge">${esc(cdBadge)}</span></button>`;
   $('#nav').dataset.ready = '1';
   applyNavHide();
   updateChrome();
@@ -10414,7 +10466,7 @@ $('#listeningNav').onclick = () => navigate('listening');
 // 真ん中の画面が狭いとき：タブを「今のタブ ▾」の 1 つにまとめる
 $('#vtabMenu').onclick = e => {
   const r = e.currentTarget.getBoundingClientRect();
-  showMenu(r.left, r.bottom + 4, [...$$('#vtabs button[data-tab]')].map(b => ({ label: `${b.classList.contains('on') ? '●' : '　'} ${b.textContent}`, fn: () => navigate(b.dataset.tab) })));
+  showMenu(r.left, r.bottom + 4, [...$$('#vtabs button[data-tab]:not([hidden])')].map(b => ({ label: `${b.classList.contains('on') ? '●' : '　'} ${b.textContent}`, fn: () => navigate(b.dataset.tab) })));
 };
 $('#vtabs').onclick = e => {
   const b = e.target.closest('button[data-tab]');
@@ -10436,7 +10488,7 @@ $('#search').addEventListener('input', () => {
   searchTimer = setTimeout(() => {
     S.search = $('#search').value.trim();
     // 再生中の画面で検索したら曲の一覧へ
-    if (!isLibraryView() && !['recent', 'top', 'listening', 'untagged', 'playlist', 'playlists', 'videos', 'label-list', 'rating-list'].includes(S.view)) { S.view = 'songs'; S.tab = 'songs'; }
+    if (!isLibraryView() && !['recent', 'top', 'listening', 'untagged', 'playlist', 'playlists', 'videos', 'vartists', 'label-list', 'rating-list'].includes(S.view)) { S.view = 'songs'; S.tab = 'songs'; }
     render();
   }, 150);
 });

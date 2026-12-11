@@ -106,6 +106,9 @@ input[type=range] { accent-color: var(--accent); padding: 0; border: 0; backgrou
 #nowplayingNav button.on, #nav button.on, #listeningNav button.on, #plNav button.on, #labelNav button.on, #ratingNav button.on { background: var(--sel); color: #fff; }
 /* 種類（ミュージック・ポッドキャスト・ASMR など）の見出し。開くのは見ている種類だけ */
 .side.open-music .caret.off { transform: none; }
+#nav .mv-head .caret { transform: none; }
+#nav .mv-head .caret.open { transform: rotate(90deg); }
+.mv-only-chip { margin: 0 0 10px; }
 #nav .kind-head .n { color: var(--muted); font-size: 12px; }
 #nav .kind-head.on .n { color: inherit; }
 .resume-kinds { display: flex; flex-wrap: wrap; gap: 4px 18px; }
