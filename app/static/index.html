@@ -31,7 +31,8 @@
       <button data-tab="genres">ジャンル</button><button data-tab="years">年</button><button data-tab="folders">フォルダ</button>
       <button data-nav="cd" id="navCd" hidden title="CD を取り込む">CD の取り込み <span class="badge cd-badge" id="cdBadge"></span></button>
     </nav>
-    <nav id="toolsNav" hidden></nav>
+    <div class="side-sec fold-head" id="toolsHead" data-fold="tools" hidden><span class="fold-title" id="btnToolsAll" title="便利機能の一覧"><i class="fold" title="開く・たたむ">▾</i>便利機能</span></div>
+    <nav id="toolsNav" data-fold-body="tools" hidden></nav>
     <div class="side-sec" id="devHead" hidden><span>デバイス</span></div>
     <nav id="devNav" hidden></nav>
     <div class="side-sec fold-head" data-fold="pl"><span class="fold-title" id="btnPlAll" title="プレイリストの一覧"><i class="fold" title="開く・たたむ">▾</i>プレイリスト</span><button id="btnNewPl" class="ghost mini" title="新しいプレイリスト（曲をここへドラッグしても作れます）">＋</button></div>
@@ -323,8 +324,9 @@
     <p class="muted">出す項目を選びます。</p>
     <div class="nav-opts" id="navOpts"></div>
     <div id="plHiddenBox"></div>
-    <p class="muted">便利機能から、左のメニューにも出すもの（押すとその画面・設定のそのタブを開きます）</p>
+    <p class="muted">便利機能から、左のメニューにも出すもの（押すとその画面を開きます。左のメニューはそのまま）</p>
     <div class="nav-opts" id="navPins"></div>
+    <label class="check"><input type="checkbox" id="toolsGrouped"> 「便利機能」の見出しの下にまとめる（見出しを押すと便利機能をタブで全部見られます。▾ でたたむ）</label>
     <p class="muted">並び順（↑↓ で入れ替え）</p>
     <ol class="nav-order" id="navOrder"></ol>
     <div class="row"><button id="navOrderReset" class="ghost">元の並びに戻す</button></div>
