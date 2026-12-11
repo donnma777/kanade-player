@@ -80,7 +80,7 @@ def item(t):
     import os
     return {'id': t['id'], 'title': t.get('title') or os.path.splitext(t.get('file') or '')[0],
             'artist': t.get('artist') or t.get('albumartist') or '', 'album': t.get('album') or '', 'duration': t.get('duration') or 0,
-            'rating': t.get('rating') or 0, 'kind': t.get('kind', 'music'), 'resume': resume_of(t),
+            'rating': t.get('rating') or 0, 'kind': t.get('kind', 'music'), 'resume': resume_of(t), 'size': t.get('size') or 0,
             'resume_on': t.get('kind', 'music') in RESUME_KINDS}
 
 

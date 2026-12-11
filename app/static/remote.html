@@ -740,7 +740,19 @@ function artistRows(ar) {
 }
 const listActs = n => { const ts = lists[n] || [], rs = ts.filter(t => t.resume).length;
   return `<div class="acts"><button data-la="${n}:play">▶ 全部再生</button><button data-la="${n}:shuffle">⤮ シャッフル</button><button data-la="${n}:queue">＋ キューへ</button><button data-la="${n}:pl">プレイリストへ</button></div>`
-    + (ts.length > 1 || rs ? `<div class="acts">${ts.length > 1 ? `<button data-la="${n}:pick" title="押した順に番号を付けて、その順に再生します">順番を選んで再生</button>` : ''}${rs ? `<button data-la="${n}:unresume" title="続きの位置を消します（次は最初から）">続きを消す（${rs}曲）</button>` : ''}</div>` : ''); };
+    + (ts.length > 1 || rs ? `<div class="acts">${ts.length > 1 ? `<button data-la="${n}:pick" title="押した順に番号を付けて、その順に再生します">順番を選んで再生</button>` : ''}${rs ? `<button data-la="${n}:unresume" title="続きの位置を消します（次は最初から）">続きを消す（${rs}曲）</button>` : ''}</div>` : '')
+    + (ts.length ? `<div class="acts"><button data-la="${n}:save" title="元のファイルを、この機械の「ダウンロード」に保存します（ほかの音楽アプリでも聴けます）">⤓ この機械に保存（${ts.length > 1 ? `${ts.length}曲・ZIP・` : ''}${fmtSize(ts.reduce((a, t) => a + (t.size || 0), 0))}）</button></div>` : ''); };
+const fmtSize = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+// この機械に保存する（1 曲はそのファイル、2 曲以上は ZIP）。オフライン用なので、保存したものは画面とはつながない
+function saveFiles(ts, name) {
+  ts = ts.filter(t => t?.id);
+  if (!ts.length) return;
+  const url = ts.length === 1 ? withKey(`/r/dl/${ts[0].id}`)
+    : withKey(`/r/dlzip?ids=${ts.map(t => t.id).join(',')}&name=${encodeURIComponent(name || 'Kanade')}`);
+  const a = document.createElement('a');
+  a.href = url; a.download = ''; document.body.append(a); a.click(); a.remove();
+  toast(ts.length === 1 ? '保存を始めました' : `${ts.length}曲を ZIP にまとめて保存します（大きいと少しかかります）`);
+}
 // 続きの位置を消す
 async function clearResume(ts) {
   ts = ts.filter(t => t.id && t.resume);
@@ -957,6 +969,7 @@ function act(ts, how, start = 0) {
 function sheet(t, list, i) {
   const sh = document.createElement('div'); sh.className = 'sheet';
   sh.innerHTML = `<div class="ttl">${esc(t.title)}</div><div class="stars">${starsHtml(t.rating || 0)}</div><button data-h="from">ここから続けて再生</button><button data-h="one">この曲だけ再生</button><button data-h="next">次に再生</button><button data-h="queue">キューの最後に足す</button><button data-h="pl">プレイリストに足す</button>`
+    + `<button data-h="save">⤓ この機械に保存${t.size ? `（${fmtSize(t.size)}）` : ''}</button>`
     + (t.resume ? `<button data-h="unresume">続きの位置を消す（${fmt(t.resume)}）</button>` : '')
     + (t.album ? '<button data-h="album">アルバムを開く</button>' : '') + (t.artist ? '<button data-h="artist">アーティストを開く</button>' : '') + '<button data-h="x" style="background:transparent">やめる</button>';
   sh.onclick = async ev => {
@@ -965,6 +978,7 @@ function sheet(t, list, i) {
     const h = ev.target.closest('[data-h]')?.dataset.h; if (!h) return; sh.remove();
     if (h === 'pl') { addToPlaylist([t]); return; }
     if (h === 'unresume') { clearResume([t]); return; }
+    if (h === 'save') { saveFiles([t]); return; }
     if (h === 'from') act(list, 'play', i);
     else if (h === 'one') act([t], 'play');
     else if (h === 'next' || h === 'queue') act([t], h);
@@ -1007,6 +1021,7 @@ $('#libView').onclick = e => {
     if (how === 'pl') addToPlaylist(lists[+n] || []);
     else if (how === 'pick') startPick(+n);
     else if (how === 'unresume') clearResume(lists[+n] || []);
+    else if (how === 'save') saveFiles(lists[+n] || [], $('#viewTitle').textContent.replace(/^「(.*)」を探す$/, '$1'));
     else act(lists[+n] || [], how);
     return;
   }

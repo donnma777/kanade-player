@@ -3259,9 +3259,74 @@ class RemoteHandler(Handler):
             return self._json(remote_lyrics(m.group(1)))
         if path == '/r/phone':
             return self.phone(q)
+        m = re.fullmatch(r'/r/dl/(\d+)', path)
+        if m:
+            return self.download(self._track(m.group(1)))
+        if path == '/r/dlzip':
+            return self.download_zip(q)
         if re.fullmatch(r'/audio/\d+', path) or re.fullmatch(r'/(cover|thumb)/\d+', path):
             return Handler.route_get(self, path, q)
         raise ApiError(404, 'not found')
+
+    @staticmethod
+    def _disposition(name):
+        """保存するときのファイル名（日本語の名前も。古いブラウザ向けに英数字だけの名前も付ける）"""
+        from urllib.parse import quote
+        name = re.sub(r'[\\/:*?"<>|\r\n]+', '_', name).strip() or 'kanade'
+        ascii_name = re.sub(r'[^A-Za-z0-9._-]+', '_', name).strip('_') or 'kanade'
+        return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
+
+    def download(self, t):
+        """スマホに保存する（元のファイルそのまま）"""
+        path = t['path']
+        if not os.path.isfile(path):
+            raise ApiError(404, 'ファイルが見つかりません')
+        size = os.path.getsize(path)
+        self.send_response(200)
+        self.send_header('Content-Type', AUDIO_TYPES.get(t['format']) or 'application/octet-stream')
+        self.send_header('Content-Length', str(size))
+        self.send_header('Content-Disposition', self._disposition(os.path.basename(path)))
+        self.end_headers()
+        try:
+            with open(path, 'rb') as f:
+                shutil.copyfileobj(f, self.wfile, 256 * 1024)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+
+    def download_zip(self, q):
+        """まとめてスマホに保存する（ZIP。縮めない。作りながら送るので、大きさは先に分からない → 送り終えたらつながりを閉じる）"""
+        import zipfile
+        ids = [int(i) for i in (q.get('ids') or [''])[0].split(',') if i.isdigit()][:3000]
+        ts = [t for t in (lib.get(i) for i in ids) if t and os.path.isfile(t['path'])]
+        if not ts:
+            raise ApiError(404, '曲が見つかりません')
+        name = (q.get('name') or ['Kanade'])[0][:120] or 'Kanade'
+        # ZIP の中の名前：ファイル名。同じ名前がぶつかったら、フォルダの名前を前に付ける
+        base = [os.path.basename(t['path']) for t in ts]
+        dup = {b for b in base if base.count(b) > 1}
+        arcs, seen = [], set()
+        for t, b in zip(ts, base):
+            a = f"{os.path.basename(os.path.dirname(t['path']))}/{b}" if b in dup else b
+            n = 2
+            while a in seen:
+                stem, ext = os.path.splitext(b)
+                a = f'{stem} ({n}){ext}'
+                n += 1
+            seen.add(a)
+            arcs.append(a)
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/zip')
+        self.send_header('Content-Disposition', self._disposition(name + '.zip'))
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.close_connection = True
+        try:
+            with zipfile.ZipFile(self.wfile, 'w', zipfile.ZIP_STORED, allowZip64=True) as z:
+                for t, a in zip(ts, arcs):
+                    z.write(t['path'], a)
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
 
     def subsonic(self, path, q):
         """Subsonic 互換（Symfonium・DSub などのアプリ）。引数は URL と、POST なら application/x-www-form-urlencoded の本文"""
