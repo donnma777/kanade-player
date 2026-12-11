@@ -2175,10 +2175,12 @@ async function showFolderTree(c) {
   const lcells = (where, n, v) => asList ? `<span class="gm"><span title="${esc(where || '')}">${esc(where || '')}</span><span class="num">${n || ''}</span><span class="num">${v || ''}</span></span>` : '';
   here.sort((a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0) || collator.compare(a.file || a.path, b.file || b.path));
   const ids = here.map(t => t.id);
+  // このフォルダと下のフォルダの、続きの位置がある曲
+  const under = path ? S.tracks.filter(t => resumeAt(t) && normStr(t.path).startsWith(normStr(path.replace(/[\\/]+$/, '') + '\\'))) : [];
   c.innerHTML = folderViewToggle(path ? `${rows.length}フォルダ · ${count(here.length, vhere.length)}` : `${rows.length}フォルダ`)
     + `<div class="detail${here.length ? ' fill' : ''} ftree">
       <div class="ftree-crumb">${crumbs.map((x, i) => i === crumbs.length - 1 ? `<b>${esc(x.label)}</b>` : `<button class="ghost" data-fpath="${esc(x.path)}">${esc(x.label)}</button><span class="muted">›</span>`).join('')}
-        <span class="sp"></span>${path ? `${ids.length ? '<button data-fact="play">▶ 再生</button>' : ''}<button class="ghost" data-fact="open" title="エクスプローラーで開く">エクスプローラーで開く</button>` : ''}</div>
+        <span class="sp"></span>${path ? `${ids.length ? '<button data-fact="play">▶ 再生</button>' : ''}${under.length ? `<button data-fact="unresume" title="このフォルダ（下のフォルダも）の曲の続きの位置を消します（次は最初から）">続きを消す（${under.length}曲）</button>` : ''}<button class="ghost" data-fact="open" title="エクスプローラーで開く">エクスプローラーで開く</button>` : ''}</div>
       ${rows.length ? `<div class="glist ftree-dirs${here.length ? ' has-tracks' : ''}${asList ? ' as-list' : ''}">${lhead}${rows.map((g, i) => `<button class="gitem" data-fi="${i}" title="${esc(g.path)}">
         <span class="gthumb">${g.tracks.length && albumArt(g.tracks) ? `<img loading="lazy" src="${albumArt(g.tracks)}" alt="">` : '📁'}</span>
         <span class="gtext"><b>${esc(g.name)}</b>${g.where ? `<small>${esc(g.where)}</small>` : ''}<small>${count(g.tracks.length, g.videos)}</small></span>${lcells(g.where, g.tracks.length, g.videos)}</button>`).join('')}</div>` : ''}
@@ -2197,6 +2199,7 @@ async function showFolderTree(c) {
     if (fv) { openVideo(fv.dataset.fvId); return; }
     const a = e.target.closest('[data-fact]')?.dataset.fact;
     if (a === 'play') playQueue(ids, 0);
+    else if (a === 'unresume') { clearResume(under.map(t => t.id), true); render(); }
     else if (a === 'open') api('/api/reveal-folder', { path }).catch(err => toast(err.message, true));   // MV だけのフォルダも開けるように、フォルダそのものを開く
   });
   d.addEventListener('contextmenu', e => {   // フォルダの右クリック：中の曲を全部
@@ -2354,10 +2357,10 @@ function showFolder(c) {
   c.innerHTML = `<div class="detail fill">${detailHead({
     kind: 'フォルダ', title: basename(dir),
     sub: `${esc(dir)} · ${tracks.length}曲`,
-    buttons: headButtons('<button data-h="open">エクスプローラーで開く</button>'),
+    buttons: headButtons((tracks.some(resumeAt) ? `<button data-h="unresume" title="このフォルダの曲の続きの位置を消します（次は最初から）">続きを消す（${tracks.filter(resumeAt).length}曲）</button>` : '') + '<button data-h="open">エクスプローラーで開く</button>'),
   })}</div>`;
   const d = c.firstElementChild;
-  bindHead(d, list.map(t => t.id), { open: () => tracks[0] && reveal(tracks[0].id) });
+  bindHead(d, list.map(t => t.id), { open: () => tracks[0] && reveal(tracks[0].id), unresume: () => { clearResume(tracks.map(t => t.id), true); render(); } });
   renderList(d, sorted(list), { numMode: tracks.some(t => t.track) ? 'track' : 'index' });
 }
 
