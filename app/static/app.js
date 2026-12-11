@@ -722,7 +722,7 @@ function updateChrome() {
   $$('#plNav button').forEach(b => b.classList.toggle('on', S.view === 'playlist' && +b.dataset.pl === S.arg));
   $$('#plNav button[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === S.view));
   $('#btnPlAll').classList.toggle('on', S.view === 'playlists');
-  $$('#toolsNav [data-pin]').forEach(b => b.classList.toggle('on', b.dataset.pin === 'listen' && S.view === 'listening'));
+  $$('#toolsNav [data-pin]').forEach(b => b.classList.toggle('on', b.dataset.pin === 'listen' ? S.view === 'listening' : S.view === 'tool' && S.arg === b.dataset.pin));
   $('#btnLabelAll').classList.toggle('on', S.view === 'label-list');
   $('#btnRatingAll').classList.toggle('on', S.view === 'rating-list');
   updateLabelNavActive();
@@ -745,10 +745,18 @@ function render() {
   c.innerHTML = '';
   c.oncontextmenu = null;
   // 設定は #content ではなく、その隣の #settings に出す（中身は index.html にある）
-  c.hidden = S.view === 'settings';
-  $('#settings').hidden = S.view !== 'settings';
+  // 左のメニューに出した便利機能（view 'tool'）：設定の便利機能のページだけを、ふつうの画面として出す
+  const toolView = S.view === 'tool';
+  document.body.classList.toggle('tool-view', toolView);
+  c.hidden = S.view === 'settings' || toolView;
+  $('#settings').hidden = S.view !== 'settings' && !toolView;
   if (S.view !== 'settings') S.setShown = null;
-  if (S.view === 'settings') {
+  if (toolView) {
+    $('#rail').hidden = true;
+    $('#viewTitle').textContent = TOOL_PINS.find(([k]) => k === S.arg)?.[1] || '便利機能';
+    localStorage.setItem('mp.toolTab', S.arg);
+    showSettingsTab('tools');
+  } else if (S.view === 'settings') {
     $('#rail').hidden = true; $('#viewTitle').textContent = '設定';
     // 作り直すのはタブが変わったとき・開き直したときだけ（ほかの理由の描き直しで、入力の途中が消えないように）
     if (S.setShown !== (S.arg || 'top') || S.setForce) showSettingsTab(S.arg || 'top');
@@ -10442,8 +10450,7 @@ $('#toolsNav').onclick = e => {
   const k = e.target.closest('[data-pin]')?.dataset.pin;
   if (!k) return;
   if (k === 'listen') { navigate('listening'); return; }
-  localStorage.setItem('mp.toolTab', k);
-  openSettings('tools');
+  navigate('tool', k);   // 設定を開かずに、その機能のページだけ（左のメニューはそのまま）
 };
 function renderNavOrderOpts() {
   $('#navPins').innerHTML = TOOL_PINS.map(([k, l]) => `<label class="check"><input type="checkbox" data-pinopt="${k}" ${navPins.has(k) ? 'checked' : ''}> ${l}</label>`).join('');
@@ -10571,7 +10578,7 @@ $('#search').addEventListener('input', () => {
   searchTimer = setTimeout(() => {
     S.search = $('#search').value.trim();
     // 再生中の画面で検索したら曲の一覧へ
-    if (!isLibraryView() && !['recent', 'top', 'listening', 'untagged', 'playlist', 'playlists', 'videos', 'vartists', 'label-list', 'rating-list'].includes(S.view)) { S.view = 'songs'; S.tab = 'songs'; }
+    if (!isLibraryView() && !['recent', 'top', 'listening', 'untagged', 'playlist', 'playlists', 'videos', 'vartists', 'tool', 'label-list', 'rating-list'].includes(S.view)) { S.view = 'songs'; S.tab = 'songs'; }
     render();
   }, 150);
 });
