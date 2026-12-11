@@ -3197,6 +3197,7 @@ class RemoteHandler(Handler):
             # ライブラリを見る・探す（アルバム・アーティスト・プレイリスト・よく聴く・最近追加・検索）
             import remote_lib
             remote_lib.GROUPS_FN = alias_groups
+            remote_lib.RESUME_KINDS = set(resume_kinds())
             remote_lib.VIDEOS_FN = lambda: __import__('videos').find(lib)
             arg = lambda k, d='': (q.get(k) or [d])[0]
             what = path[len('/r/lib/'):]
@@ -3429,6 +3430,17 @@ class RemoteHandler(Handler):
                 raise ApiError(404, '曲が見つかりません')
             lib.set_user([tid], {'rating': max(0, min(5, int(b.get('rating') or 0)))})
             EVENTS.publish('subsonic', {}, to='main')
+            return self._json({'ok': True})
+        if path == '/r/resume':
+            # この機械で聴いたときの、続きから再生する位置（pos 0 で消す。ids でまとめて消す）
+            b = self._body()
+            ids = [int(i) for i in (b.get('ids') or [b.get('id')]) if str(i).isdigit()][:5000]
+            pos = float(b.get('pos') or 0)
+            lib.set_user(ids, {'resume_pos': pos if pos > 0 else None})
+            if b.get('final') or not pos:   # 止めた・曲を変えた・消したとき：PC の画面にも読み直してもらう（再生中の 10 秒ごとは知らせない）
+                import remote_lib
+                remote_lib.forget()
+                EVENTS.publish('subsonic', {}, to='main')
             return self._json({'ok': True})
         if path == '/r/playlist-add':
             # プレイリストに足す（name があれば新しく作る）

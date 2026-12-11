@@ -94,6 +94,24 @@
   .stars button.on { color: #ffcc4d; background: transparent; }
   .sheet .stars { justify-content: flex-start; margin: 0; }
   .row .rt { color: #ffcc4d; font-size: 11px; margin-left: 4px; }
+  .row .res { color: var(--accent); font-size: 11px; margin-left: 6px; }
+  /* キュー：≡ をつかんで並べ替える */
+  .row .qh { touch-action: none; user-select: none; -webkit-user-select: none; color: var(--muted); padding: 8px 4px 8px 2px; font-size: 18px; line-height: 1; cursor: grab; }
+  #queueView .row.q-src { opacity: .4; }
+  #queueView .row.q-before { box-shadow: inset 0 2px 0 var(--accent); }
+  #queueView .row.q-after { box-shadow: inset 0 -2px 0 var(--accent); }
+  /* 順番を選んで再生 */
+  .row .pick-n { flex: none; min-width: 24px; height: 24px; border-radius: 12px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+  .row .pick-n[hidden] { display: none; }
+  .row.picked { background: #7c9cff1a; }
+  .pickbar { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 64px); z-index: 9; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px; background: var(--bg3); border-top: 1px solid var(--line); }
+  .pickbar span { flex: 1 1 100%; font-size: 13px; color: var(--muted); }
+  .pickbar button { flex: 1; font-size: 13px; padding: 9px 6px; }
+  .pickbar button:not(.on) { background: var(--bg2); border: 1px solid var(--line); }
+  body.picking #main { padding-bottom: 120px; }
+  /* 検索：ほかの種類にも見つかったとき */
+  .kind-hint { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 2px 8px 10px; font-size: 13px; color: var(--muted); }
+  .kind-hint button { font-size: 13px; padding: 5px 12px; border-radius: 999px; }
   .q-foot { display: flex; gap: 6px; padding: 8px 4px; }
   .q-foot button { flex: 1; font-size: 13px; padding: 8px 6px; }
   /* イコライザー・スリープタイマー */
@@ -339,15 +357,55 @@ function progress() {
 }
 setInterval(progress, 500);
 function renderQueue() {
+  if (QD) return;   // 並べ替えている途中は描き直さない（PC の様子は 1 秒ごとに来る）
   const items = mode === 'remote' ? (ST.queue || []) : L.queue.map((t, i) => ({ ...t, i }));
   const cur = mode === 'remote' ? ST.qi : L.qi;
   $('#queueView').innerHTML = items.length
-    ? items.map(t => `<div class="row${t.i === cur ? ' cur' : ''}" data-i="${t.i}"><span class="n">${t.i + 1}</span><div class="m"><b>${esc(t.title)}</b><small>${esc(t.artist)}${t.rating ? `<span class="rt">${'★'.repeat(t.rating)}</span>` : ''}</small></div><span class="n">${t.duration ? fmt(t.duration) : ''}</span><button class="more" data-qm="${t.i}">⋯</button></div>`).join('')
+    ? items.map(t => `<div class="row${t.i === cur ? ' cur' : ''}" data-i="${t.i}"><span class="qh" data-qh="${t.i}" title="つかんで並べ替える">≡</span><span class="n">${t.i + 1}</span><div class="m"><b>${esc(t.title)}</b><small>${esc(t.artist)}${t.rating ? `<span class="rt">${'★'.repeat(t.rating)}</span>` : ''}</small></div><span class="n">${t.duration ? fmt(t.duration) : ''}</span><button class="more" data-qm="${t.i}">⋯</button></div>`).join('')
       + (mode === 'remote' && ST.queue_len > items.length ? `<div class="msg">ほか ${ST.queue_len - items.length}曲</div>` : '')
       + (cur >= 0 && cur < (mode === 'remote' ? ST.queue_len : L.queue.length) - 1 ? '<div class="q-foot"><button data-qclear>次からを消す</button></div>' : '')
     : `<div class="msg">${mode === 'remote' ? 'PC のキューは空です。左のメニューや検索から曲を選ぶと足せます' : '左のメニューや検索から曲を選ぶと、この機械で鳴らします'}</div>`;
 }
+// キューの並べ替え：≡ をつかんで上下へ（指でもマウスでも）
+let QD = null;
+$('#queueView').addEventListener('pointerdown', e => {
+  const h = e.target.closest('[data-qh]'); if (!h) return;
+  e.preventDefault();
+  QD = { from: +h.dataset.qh, row: h.closest('.row'), to: null, moved: false };
+  QD.row.classList.add('q-src');
+  try { h.setPointerCapture(e.pointerId); } catch {}
+});
+const qMarks = () => document.querySelectorAll('#queueView .q-before, #queueView .q-after').forEach(x => x.classList.remove('q-before', 'q-after'));
+$('#queueView').addEventListener('pointermove', e => {
+  if (!QD) return;
+  QD.moved = true;
+  qMarks();
+  const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('#queueView .row[data-i]');
+  QD.to = null;
+  if (el && el !== QD.row) {
+    const r = el.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
+    el.classList.add(after ? 'q-after' : 'q-before');
+    let to = +el.dataset.i + (after ? 1 : 0);
+    if (to > QD.from) to--;
+    QD.to = to;
+  }
+  // 端に近づけたら、キューの欄を送る
+  const box = $('#right'), br = box.getBoundingClientRect();
+  if (e.clientY < br.top + 48) box.scrollTop -= 10; else if (e.clientY > br.bottom - 48) box.scrollTop += 10;
+});
+const qDragEnd = () => {
+  if (!QD) return;
+  const { from, to } = QD;
+  QD.row.classList.remove('q-src'); qMarks();
+  QD = null;
+  qDragAt = Date.now();
+  if (to != null && to !== from) queueOp('move', from, to); else renderQueue();
+};
+let qDragAt = 0;
+$('#queueView').addEventListener('pointerup', qDragEnd);
+$('#queueView').addEventListener('pointercancel', qDragEnd);
 $('#queueView').onclick = e => {
+  if (e.target.closest('[data-qh]') || Date.now() - qDragAt < 300) return;   // つかんだだけ・動かした直後は再生しない
   const qm = e.target.closest('[data-qm]');
   if (qm) { queueSheet(+qm.dataset.qm); return; }
   if (e.target.closest('[data-qclear]')) { queueOp('clear'); return; }
@@ -575,11 +633,33 @@ function queueSheet(i) {
 }
 
 // ---------- この機械で聴く ----------
+// 続きから再生（この機械で聴くとき）：ASMR など、PC の設定で「続きから」にした種類の曲は、止めた位置を PC に覚えてもらう
+const LR = { id: null, saved: 0, dirty: false };   // id：位置を読めるようになった曲（読み込み中に前の曲の位置で上書きしないように）
+function saveResume(final) {
+  const t = L.queue[L.qi];
+  if (!t || !t.id || !t.resume_on || LR.id !== t.id) return;
+  const cur = audio.currentTime || 0, dur = audio.duration || t.duration || 0;
+  const pos = cur < 5 || (dur && cur > dur - 15) ? 0 : Math.floor(cur);   // 始めたばかり・終わり近くは最初から
+  LR.saved = cur;
+  const changed = (t.resume || 0) !== pos;
+  if (!changed && !(final && LR.dirty)) return;
+  t.resume = pos;
+  LR.dirty = !final;
+  fetch('/r/resume', { method: 'POST', headers: { 'X-Kanade-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: t.id, pos, final: !!final }), keepalive: true }).catch(() => {});
+}
+audio.addEventListener('timeupdate', () => { if (mode === 'local' && Math.abs(audio.currentTime - LR.saved) >= 10) saveResume(false); });
+audio.addEventListener('pause', () => { if (mode === 'local' && !audio.ended) saveResume(true); });
+addEventListener('pagehide', () => { if (mode === 'local') saveResume(true); });
 function playLocal(i) {
+  if (mode === 'local' && L.qi >= 0 && L.queue[L.qi]) saveResume(true);   // 前の曲の位置を覚えてから
   if (i < 0 || i >= L.queue.length) { audio.pause(); render(); return; }
   L.qi = i;
   const t = L.queue[i];
   audio.src = withKey(`/audio/${t.id}`);
+  LR.id = null; LR.saved = 0; LR.dirty = false;
+  const at = t.resume > 0 ? Math.max(0, t.resume - 3) : 0;   // 続きからは少し前から（どこまで聴いたか分かるように）
+  audio.addEventListener('loadedmetadata', () => { if (L.queue[L.qi] !== t) return; if (at) audio.currentTime = at; LR.saved = at; LR.id = t.id; }, { once: true });
+  if (at) toast(`続きから（${fmt(t.resume)}）`);
   audio.preservesPitch = true;
   audio.defaultPlaybackRate = audio.playbackRate = +localStorage.getItem('kanade.rate') || 1;   // この機械で聴くときの速さ（曲を変えてもそのまま）
   audio.play().catch(e => toast('再生できませんでした：' + e.message));
@@ -589,7 +669,7 @@ function playLocal(i) {
   }
   render();
 }
-audio.onended = () => { if (LS.track) { Object.assign(LS, { track: false }); render(); return; } playLocal(L.qi + 1); };   // 曲の終わりで止める
+audio.onended = () => { saveResume(true); if (LS.track) { Object.assign(LS, { track: false }); render(); return; } playLocal(L.qi + 1); };   // 曲の終わりで止める
 audio.onplay = audio.onpause = () => { if (mode === 'local') render(); };
 if ('mediaSession' in navigator) {   // ロック画面・イヤホンのボタン
   navigator.mediaSession.setActionHandler('play', () => audio.play());
@@ -603,8 +683,8 @@ const thumb = id => id ? `background-image:url('${withKey(`/thumb/${id}?src=auto
 const LIB = { view: localStorage.getItem('kanade.view') || 'albums', albumSort: 'added', albumMode: localStorage.getItem('kanade.albumMode') || 'grid', stack: [], plNames: {} };   // view：左のメニューで選んだもの。stack：開いたアルバム・アーティストなど
 let lists = [];   // 画面に出している曲の一覧（押した曲から続けて流す）
 function trackRows(ts, listNo, base = 0) {
-  return ts.map((t, j) => { const i = base + j; return `<div class="row" data-l="${listNo}" data-t="${i}"><div class="thumb" style="${thumb(t.id)}"></div>
-    <div class="m"><b>${esc(t.title)}</b><small>${esc([t.artist, t.album].filter(Boolean).join(' — '))}${t.plays ? ` · ${t.plays}回` : ''}</small></div>
+  return ts.map((t, j) => { const i = base + j; return `<div class="row" data-l="${listNo}" data-t="${i}"><span class="pick-n" hidden></span><div class="thumb" style="${thumb(t.id)}"></div>
+    <div class="m"><b>${esc(t.title)}</b><small>${esc([t.artist, t.album].filter(Boolean).join(' — '))}${t.plays ? ` · ${t.plays}回` : ''}${t.resume ? `<span class="res">続き ${fmt(t.resume)}</span>` : ''}</small></div>
     <button class="more" data-more="${listNo}:${i}">⋯</button></div>`; }).join('');
 }
 // ジャンル・年・フォルダの行
@@ -624,8 +704,54 @@ function albumCards(al) {
 function artistRows(ar) {
   return ar.map(a => `<div class="row" data-artist="${esc(a.name)}"><div class="thumb" style="${thumb(a.art)};border-radius:50%"></div><div class="m"><b>${esc(a.name)}</b><small>${a.count}曲</small></div></div>`).join('');
 }
-const listActs = n => `<div class="acts"><button data-la="${n}:play">▶ 全部再生</button><button data-la="${n}:shuffle">⤮ シャッフル</button><button data-la="${n}:queue">＋ キューへ</button><button data-la="${n}:pl">プレイリストへ</button></div>`;
+const listActs = n => { const ts = lists[n] || [], rs = ts.filter(t => t.resume).length;
+  return `<div class="acts"><button data-la="${n}:play">▶ 全部再生</button><button data-la="${n}:shuffle">⤮ シャッフル</button><button data-la="${n}:queue">＋ キューへ</button><button data-la="${n}:pl">プレイリストへ</button></div>`
+    + (ts.length > 1 || rs ? `<div class="acts">${ts.length > 1 ? `<button data-la="${n}:pick" title="押した順に番号を付けて、その順に再生します">順番を選んで再生</button>` : ''}${rs ? `<button data-la="${n}:unresume" title="続きの位置を消します（次は最初から）">続きを消す（${rs}曲）</button>` : ''}</div>` : ''); };
+// 続きの位置を消す
+async function clearResume(ts) {
+  ts = ts.filter(t => t.id && t.resume);
+  if (!ts.length) return;
+  try {
+    await fetch('/r/resume', { method: 'POST', headers: { 'X-Kanade-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: ts.map(t => t.id), pos: 0 }) });
+    ts.forEach(t => { t.resume = 0; });
+    for (const q of L.queue) if (ts.some(t => t.id === q.id)) q.resume = 0;
+    toast(`${ts.length}曲の続きの位置を消しました`);
+    libRender();
+  } catch { toast('消せませんでした'); }
+}
+// 順番を選んで再生：押した順に番号を付ける。下の帯から、その順で再生・キューへ
+function startPick(n) {
+  LIB.pick = { n, idx: [] };
+  document.body.classList.add('picking');
+  drawPick();
+}
+function stopPick() {
+  LIB.pick = null;
+  document.body.classList.remove('picking');
+  $('.pickbar')?.remove();
+  document.querySelectorAll('#libView .row.picked').forEach(r => r.classList.remove('picked'));
+  document.querySelectorAll('#libView .pick-n').forEach(x => { x.hidden = true; });
+}
+function drawPick() {
+  const p = LIB.pick; if (!p) return;
+  document.querySelectorAll(`#libView .row[data-l="${p.n}"]`).forEach(r => {
+    const k = p.idx.indexOf(+r.dataset.t);
+    r.classList.toggle('picked', k >= 0);
+    const b = r.querySelector('.pick-n'); b.hidden = k < 0; b.textContent = k + 1;
+  });
+  let bar = $('.pickbar');
+  if (!bar) { bar = document.createElement('div'); bar.className = 'pickbar'; document.body.append(bar); }
+  bar.innerHTML = `<span>${p.idx.length ? `${p.idx.length}曲を選びました（押した順）。もう一度押すと外します` : '流したい順に曲を押してください'}</span>`
+    + `<button data-pk="play" class="on"${p.idx.length ? '' : ' disabled'}>▶ この順に再生</button><button data-pk="queue"${p.idx.length ? '' : ' disabled'}>＋ キューへ</button><button data-pk="x">やめる</button>`;
+  bar.onclick = e => {
+    const k = e.target.closest('[data-pk]')?.dataset.pk; if (!k) return;
+    const ts = p.idx.map(i => lists[p.n][i]).filter(Boolean);
+    stopPick();
+    if (k !== 'x') act(ts, k === 'play' ? 'play' : 'queue');
+  };
+}
 async function libRender() {
+  if (LIB.pick) stopPick();
   const box = $('#libView');
   const top = LIB.stack[LIB.stack.length - 1];
   const q = $('#q').value.trim();
@@ -665,14 +791,25 @@ async function libRender() {
       return;
     }
     if (q) {   // 探す
+      // 「kind:asmr」「種類:ポッドキャスト」：その種類に切り替えて、残りの言葉で探す
+      let qq = q;
+      const km = /(?:^|\s)(?:kind|種類)[:：](\S+)/i.exec(q);
+      if (km) {
+        const v = km[1].normalize('NFKC').toLowerCase();
+        const k = (LIB.kinds || []).find(x => x.kind === v || x.name.normalize('NFKC').toLowerCase() === v);
+        if (k && k.kind !== LIB.kind) { setLibKind(k.kind, true); return; }
+        qq = q.replace(km[0], ' ').trim();
+      }
       const seq = ++LIB.seq;
-      const r = await lget('/r/lib/search?q=' + encodeURIComponent(q));
+      const r = qq ? await lget('/r/lib/search?q=' + encodeURIComponent(qq)) : await lget('/r/lib/songs').then(s => ({ artists: [], albums: [], tracks: s.tracks, count: s.count, others: {} }));
       if (seq !== LIB.seq) return;   // 打っているあいだに古い答えが来た
       lists[0] = r.tracks;
-      box.innerHTML = (r.artists.length ? '<div class="sec">アーティスト</div>' + artistRows(r.artists) : '')
+      const others = (LIB.kinds || []).filter(k => (r.others || {})[k.kind]);
+      box.innerHTML = (others.length ? `<div class="kind-hint">ほかの種類にも見つかりました：${others.map(k => `<button data-hk="${k.kind}">${esc(k.name)} ${r.others[k.kind]}曲</button>`).join('')}</div>` : '')
+        + (r.artists.length ? '<div class="sec">アーティスト</div>' + artistRows(r.artists) : '')
         + (r.albums.length ? '<div class="sec">アルバム</div>' + albumCards(r.albums) : '')
         + (r.tracks.length ? `<div class="sec">曲（${r.count}曲${r.count > r.tracks.length ? `・はじめの ${r.tracks.length}曲` : ''}）</div>` + listActs(0) + trackRows(r.tracks, 0) : '')
-        || '<div class="msg">見つかりませんでした</div>';
+        || (others.length ? '' : '<div class="msg">見つかりませんでした</div>');
       return;
     }
     if (LIB.view.startsWith('pl:')) {   // 左のメニューのプレイリスト
@@ -718,17 +855,26 @@ const lget = p => get(p + (p.includes('?') ? '&' : '?') + 'kind=' + encodeURICom
 async function loadKinds() {
   let ks = [];
   try { ks = (await get('/r/lib/kinds')).kinds; } catch { return; }
+  LIB.kinds = ks;
   if (!ks.some(k => k.kind === LIB.kind)) { LIB.kind = 'music'; libRender(); }
   const box = $('#kinds');
   box.hidden = ks.length < 2;
   box.innerHTML = ks.map(k => `<button data-kind="${k.kind}" class="${k.kind === LIB.kind ? 'on' : ''}">${esc(k.name)}</button>`).join('');
 }
+// 種類を切り替える。曲・アルバムなどの表示は種類ごとに覚える（ASMR はフォルダ、ミュージックはアルバム、など）
+function setLibKind(k, keepQ) {
+  if (!LIB.view.startsWith('pl:')) localStorage.setItem('kanade.view.' + LIB.kind, LIB.view);
+  LIB.kind = k; localStorage.setItem('kanade.kind', k);
+  const v = localStorage.getItem('kanade.view.' + k);
+  if (v && VIEWS[v] && !keepQ) { LIB.view = v; localStorage.setItem('kanade.view', v); }
+  document.querySelectorAll('#kinds [data-kind]').forEach(x => x.classList.toggle('on', x.dataset.kind === k));
+  LIB.stack = [];
+  if (keepQ) toast(`${(LIB.kinds || []).find(x => x.kind === k)?.name || k}に切り替えました`);
+  libRender(); window.scrollTo(0, 0);
+}
 $('#kinds').onclick = e => {
   const b = e.target.closest('[data-kind]'); if (!b || b.dataset.kind === LIB.kind) return;
-  LIB.kind = b.dataset.kind; localStorage.setItem('kanade.kind', LIB.kind);
-  document.querySelectorAll('#kinds [data-kind]').forEach(x => x.classList.toggle('on', x === b));
-  LIB.stack = [];
-  libRender(); window.scrollTo(0, 0);
+  setLibKind(b.dataset.kind, !!$('#q').value.trim());
 };
 // 開く・戻る（スマホの「戻る」でも戻れるように、開くたびに履歴を足す）
 function libOpen(v) { LIB.stack.push(v); history.pushState({ lib: LIB.stack.length }, ''); libRender(); window.scrollTo(0, 0); }
@@ -744,6 +890,7 @@ $('#q').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(qT); e.target.b
 $('#nav').onclick = e => {
   const b = e.target.closest('[data-v]'); if (!b) return;
   LIB.view = b.dataset.v; localStorage.setItem('kanade.view', LIB.view);
+  if (!LIB.view.startsWith('pl:')) localStorage.setItem('kanade.view.' + LIB.kind, LIB.view);
   LIB.stack = []; $('#q').value = '';
   if (!wideL.matches) drawer(null, false);
   libRender(); window.scrollTo(0, 0);
@@ -772,12 +919,14 @@ function act(ts, how, start = 0) {
 function sheet(t, list, i) {
   const sh = document.createElement('div'); sh.className = 'sheet';
   sh.innerHTML = `<div class="ttl">${esc(t.title)}</div><div class="stars">${starsHtml(t.rating || 0)}</div><button data-h="from">ここから続けて再生</button><button data-h="one">この曲だけ再生</button><button data-h="next">次に再生</button><button data-h="queue">キューの最後に足す</button><button data-h="pl">プレイリストに足す</button>`
+    + (t.resume ? `<button data-h="unresume">続きの位置を消す（${fmt(t.resume)}）</button>` : '')
     + (t.album ? '<button data-h="album">アルバムを開く</button>' : '') + (t.artist ? '<button data-h="artist">アーティストを開く</button>' : '') + '<button data-h="x" style="background:transparent">やめる</button>';
   sh.onclick = async ev => {
     const st = ev.target.closest('[data-star]');
     if (st) { sh.remove(); rate(t, +st.dataset.star); return; }
     const h = ev.target.closest('[data-h]')?.dataset.h; if (!h) return; sh.remove();
     if (h === 'pl') { addToPlaylist([t]); return; }
+    if (h === 'unresume') { clearResume([t]); return; }
     if (h === 'from') act(list, 'play', i);
     else if (h === 'one') act([t], 'play');
     else if (h === 'next' || h === 'queue') act([t], h);
@@ -788,6 +937,15 @@ function sheet(t, list, i) {
 }
 $('#libView').onclick = e => {
   if (e.target.closest('[data-back]')) { history.back(); return; }
+  const hk = e.target.closest('[data-hk]'); if (hk) { setLibKind(hk.dataset.hk, true); return; }
+  if (LIB.pick) {   // 順番を選んでいるとき：曲を押すと番号を付ける・外す（⋯ はふつうどおり）
+    const r = e.target.closest(`.row[data-l="${LIB.pick.n}"]`);
+    if (r && !e.target.closest('[data-more]')) {
+      const i = +r.dataset.t, k = LIB.pick.idx.indexOf(i);
+      if (k >= 0) LIB.pick.idx.splice(k, 1); else LIB.pick.idx.push(i);
+      drawPick(); return;
+    }
+  }
   const so = e.target.closest('[data-sort]'); if (so) { LIB.albumSort = so.dataset.sort; libRender(); return; }
   const am = e.target.closest('[data-almode]'); if (am) { LIB.albumMode = am.dataset.almode; localStorage.setItem('kanade.albumMode', LIB.albumMode); libRender(); return; }
   const ms = e.target.closest('[data-more-songs]');
@@ -805,7 +963,15 @@ $('#libView').onclick = e => {
   const vi = e.target.closest('[data-video]');
   if (vi) { if (mode === 'remote') { cmd('play_video', vi.dataset.video); toast('PC で MV を流します'); } else toast('MV は PC で流します。右の「鳴らす場所」を PC にしてください'); return; }
   const fo = e.target.closest('[data-folder]'); if (fo) { libOpen({ kind: 'folder', path: fo.dataset.folder, title: fo.dataset.name }); return; }
-  const la = e.target.closest('[data-la]'); if (la) { const [n, how] = la.dataset.la.split(':'); if (how === 'pl') addToPlaylist(lists[+n] || []); else act(lists[+n] || [], how); return; }
+  const la = e.target.closest('[data-la]');
+  if (la) {
+    const [n, how] = la.dataset.la.split(':');
+    if (how === 'pl') addToPlaylist(lists[+n] || []);
+    else if (how === 'pick') startPick(+n);
+    else if (how === 'unresume') clearResume(lists[+n] || []);
+    else act(lists[+n] || [], how);
+    return;
+  }
   const mo = e.target.closest('[data-more]'); if (mo) { const [n, i] = mo.dataset.more.split(':').map(Number); sheet(lists[n][i], lists[n], i); return; }
   const al = e.target.closest('[data-album]'); if (al) { libOpen({ kind: 'album', key: al.dataset.album, title: al.querySelector('b')?.textContent || 'アルバム' }); return; }
   const ar = e.target.closest('[data-artist]'); if (ar) { e.preventDefault(); libOpen({ kind: 'artist', name: ar.dataset.artist, title: ar.dataset.artist }); return; }

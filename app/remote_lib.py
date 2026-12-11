@@ -59,14 +59,29 @@ def album_key(t):
 
 
 def order(t):
-    return (t.get('disc') or 1, t.get('track') or 0, norm(t.get('title')))
+    # 曲番号がない作品（ASMR など）は、フォルダ → ファイル名の順（PC の並びと同じ）
+    import os
+    return (t.get('disc') or 1, t.get('track') or 0, norm(os.path.dirname(t.get('path') or '')), norm(t.get('title') or t.get('file')))
+
+
+RESUME_KINDS = set()   # 続きから再生する種類（server の resume_kinds()。問い合わせごとに server から入れる）
+
+
+def resume_of(t):
+    """続きから再生する位置（その種類で続きからがオンで、始めたばかり・終わり近くでなければ）。なければ 0"""
+    pos = t.get('resume_pos') or 0
+    if not pos or t.get('kind', 'music') not in RESUME_KINDS:
+        return 0
+    dur = t.get('duration') or 0
+    return int(pos) if pos >= 5 and (not dur or pos < dur - 15) else 0
 
 
 def item(t):
     import os
     return {'id': t['id'], 'title': t.get('title') or os.path.splitext(t.get('file') or '')[0],
             'artist': t.get('artist') or t.get('albumartist') or '', 'album': t.get('album') or '', 'duration': t.get('duration') or 0,
-            'rating': t.get('rating') or 0}
+            'rating': t.get('rating') or 0, 'kind': t.get('kind', 'music'), 'resume': resume_of(t),
+            'resume_on': t.get('kind', 'music') in RESUME_KINDS}
 
 
 def _albums_of(ts):
@@ -204,12 +219,20 @@ def search(lib, q):
     whole = norm(q)
     people = [g for g in groups if any(whole in norm(x) for x in _names(g))]
     person_words = [norm(x) for g in people for x in _names(g) + g['units']]
-    ts = tracks(lib)
-    hits = []
-    for t in ts:
-        hay = norm(' '.join(str(t.get(k) or '') for k in ('title', 'artist', 'albumartist', 'album', 'composer', 'lyricist', 'genre')))
-        if all(w in hay for w in words) or (person_words and any(_name_in(norm(t.get(f)), w) for f in ('artist', 'albumartist', 'composer', 'lyricist') for w in person_words)):
+    kind = getattr(_local, 'kind', 'music')
+    hits, others = [], {}
+
+    def hit(t):
+        hay = norm(' '.join(str(t.get(k) or '') for k in ('title', 'artist', 'albumartist', 'album', 'composer', 'lyricist', 'genre', 'file')))
+        return all(w in hay for w in words) or (person_words and any(_name_in(norm(t.get(f)), w) for f in ('artist', 'albumartist', 'composer', 'lyricist') for w in person_words))
+    for t in _all(lib):
+        if not hit(t):
+            continue
+        k = t.get('kind', 'music')
+        if k == kind:
             hits.append(t)
+        else:
+            others[k] = others.get(k, 0) + 1   # ほかの種類にも見つかった数（押すとその種類で探す）
     # アーティスト：名前に言葉が入っている人（名義はまとめて）
     arts = {}
     for t in hits:
@@ -222,7 +245,7 @@ def search(lib, q):
           any(_name_in(norm(a['artist']), w) for w in person_words)]
     hits.sort(key=lambda t: (0 if all(w in norm(t.get('title')) for w in words) else 1, norm(a_artist(t)), norm(t.get('album')), order(t)))
     return {'artists': sorted(arts.values(), key=lambda a: -a['count'])[:12], 'albums': al[:24],
-            'tracks': [item(t) for t in hits[:100]], 'count': len(hits)}
+            'tracks': [item(t) for t in hits[:100]], 'count': len(hits), 'others': others}
 
 
 # ---------- 曲・ジャンル・年・フォルダ（PC の左のメニューと同じ並び） ----------
