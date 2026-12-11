@@ -113,6 +113,11 @@ input[type=range] { accent-color: var(--accent); padding: 0; border: 0; backgrou
 .trow.sel .resume-mark { color: inherit; }
 .order-hint { margin: 0 0 8px; padding: 8px 12px; border-radius: 6px; background: var(--hover, rgba(127,127,127,.12)); font-size: 13px; }
 .dhead button.on { outline: 2px solid var(--accent); }
+.qitem { user-select: none; cursor: grab; }
+body.q-drag, body.q-drag * { cursor: grabbing !important; }
+.qitem.q-dragging { opacity: .45; }
+.qitem.q-drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.qitem.q-drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .pick-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .pick-chip { display: inline-block; margin: 2px 8px 2px 0; }
 .pick-btns { display: flex; gap: 6px; flex-wrap: wrap; }
