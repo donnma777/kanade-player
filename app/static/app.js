@@ -354,7 +354,9 @@ const COLUMNS = [
   { k: 'dev', label: '💾', menu: 'デバイスに入っている（つないでいるとき）', w: '44px', val: t => (DEV.onDev.get(t.id) || []).map(id => DEV.list.find(d => d.id === id)?.letter || '').join(' '), sort: byNum(t => -(DEV.onDev.get(t.id)?.length || 0)) },
   { k: 'hr', label: 'HR', w: '30px', val: t => (isHiRes(t) ? 'HR' : ''), sort: (a, b) => isHiRes(b) - isHiRes(a) || qualityNum(b) - qualityNum(a) },
   { k: 'no', label: '#', w: '44px', num: true, sort: (a, b) => (a.track || 0) - (b.track || 0) },
-  { k: 'title', label: 'タイトル', w: 'minmax(160px, 3fr)', fixed: true, val: tTitle, miss: t => !t.title && kindOf(t) === 'music', sort: byStr(sortTitle) },
+  // 曲名の出し方は 3 つ（列で選ぶ）：タグの曲名がなければファイル名／タグの曲名だけ／ファイル名（下の file）
+  { k: 'title', label: 'タイトル', menu: 'タイトル（なければファイル名）', w: 'minmax(160px, 3fr)', val: tTitle, sort: byStr(sortTitle) },
+  { k: 'tagtitle', label: 'タイトル（タグ）', menu: 'タイトル（タグだけ）', w: 'minmax(160px, 3fr)', val: t => t.title, miss: t => !t.title && kindOf(t) === 'music', sort: byStr(t => t.titlesort || t.title || '') },
   { k: 'artist', label: 'アーティスト', w: 'minmax(100px, 2fr)', val: tArtist, miss: t => !tArtist(t) && kindOf(t) === 'music', sort: byStr(sortArtist) },
   { k: 'album', label: 'アルバム', w: 'minmax(100px, 2fr)', val: t => t.album, miss: t => !t.album, sort: byStr(sortAlbum) },
   { k: 'albumartist', label: 'アルバムアーティスト', w: 'minmax(100px, 1.5fr)', val: t => t.albumartist, sort: byStr(sortAArtist) },
@@ -380,6 +382,8 @@ const COLUMNS = [
   { k: 'folder', label: 'フォルダ', w: 'minmax(120px, 2fr)', val: t => dirname(t.path), sort: byStr(t => dirname(t.path)) },
 ];
 const COL = Object.fromEntries(COLUMNS.map(c => [c.k, c]));
+// 曲名を出す列。どれか 1 つは出しておく
+const TITLE_COLS = ['title', 'tagtitle', 'file'];
 const SORTERS = Object.fromEntries(COLUMNS.map(c => [c.k, c.sort]));
 // 初めの列：Media Go のように ジャケット（アルバム）→ 番号 → タイトル…
 const DEFAULT_COLS = ['jacket', 'no', 'title', 'artist', 'duration', 'plays', 'finish_rate'];
@@ -388,7 +392,7 @@ const fixCols = cols => [...(cols.includes('jacket') ? ['jacket'] : []), ...cols
 let shownCols = (() => {
   try {
     let v = JSON.parse(localStorage.getItem('mp.cols'));
-    if (Array.isArray(v) && v.includes('title')) {
+    if (Array.isArray(v) && v.some(k => TITLE_COLS.includes(k))) {
       // ジャケット列ができる前に保存した列には、一度だけジャケットを足す
       if (!localStorage.getItem('mp.cols.jk')) {
         localStorage.setItem('mp.cols.jk', '1');
@@ -422,7 +426,12 @@ function columnMenu(x, y) {
       label: `${shownCols.includes(c.k) ? '✓' : '　'} ${c.menu || (c.label === '#' ? '番号（#）' : c.label)}`,
       fn: () => {
         if (c.k === 'dev') localStorage.setItem('mp.cols.devAuto', 'manual');
-        if (shownCols.includes(c.k)) { saveCols(shownCols.filter(k => k !== c.k)); return; }
+        if (shownCols.includes(c.k)) {
+          const rest = shownCols.filter(k => k !== c.k);
+          if (TITLE_COLS.includes(c.k) && !rest.some(k => TITLE_COLS.includes(k))) { toast('タイトル・ファイル名の列は、どれか 1 つは出しておいてください'); return; }
+          saveCols(rest);
+          return;
+        }
         // 足すときは、COLUMNS の並びで手前にある列のうしろへ（入れ替えた順番はそのまま）
         const order = COLUMNS.map(x => x.k);
         const before = order.slice(0, order.indexOf(c.k)).reverse().find(k => shownCols.includes(k));
@@ -1353,6 +1362,7 @@ function drawRows() {
   const a = Math.max(0, Math.floor(top / ROW) - 8);
   const b = Math.min(S.visible.length, Math.ceil((top + h) / ROW) + 8);
   const playing = S.queue[S.qi];
+  const resumeCol = TITLE_COLS.find(k => shownCols.includes(k));   // 「続き 12:34」は曲名の列に
   let html = '';
   for (let i = a; i < b; i++) {
     const t = S.byId.get(S.visible[i]);
@@ -1371,9 +1381,10 @@ function drawRows() {
       if (k === 'hr') return `<span class="c-hr">${isHiRes(t) ? `<b class="hr" title="ハイレゾ（${esc(qualityText(t))}）">HR</b>` : ''}</span>`;
       const miss = c.miss && c.miss(t);
       const v = miss ? '（なし）' : String(c.val(t) ?? '');
-      const tip = k === 'title' ? t.file : v;
-      const res = k === 'title' && resumeAt(t) ? `<i class="resume-mark" title="${fmt(t.resume_pos)} まで聴きました。次はその少し前から流します">続き ${fmt(t.resume_pos)}</i>` : '';
-      return `<span class="c-${k}${c.num ? ' r' : ''}${miss ? ' missing' : ''}" title="${esc(tip)}">${res}${esc(v)}</span>`;
+      const fromFile = k === 'title' && !t.title;   // タグに曲名がないので、ファイル名を出している
+      const tip = fromFile ? `タグに曲名がないので、ファイル名を出しています（${t.file}）` : k === 'title' ? t.file : v;
+      const res = k === resumeCol && resumeAt(t) ? `<i class="resume-mark" title="${fmt(t.resume_pos)} まで聴きました。次はその少し前から流します">続き ${fmt(t.resume_pos)}</i>` : '';
+      return `<span class="c-${k}${c.num ? ' r' : ''}${miss ? ' missing' : ''}${fromFile ? ' from-file' : ''}" title="${esc(tip)}">${res}${esc(v)}</span>`;
     }).join('');
     html += `<div class="${cls}" data-i="${i}" draggable="true" style="top:${i * ROW}px">${cells}</div>`;
   }

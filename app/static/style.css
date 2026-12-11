@@ -361,7 +361,8 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .trow { position: absolute; left: 0; right: 0; height: var(--row); cursor: default; user-select: none; }
 .trow:hover { background: #1c1f27; }
 .trow.sel { background: var(--sel); }
-.trow.playing .c-title { color: var(--accent); }
+.trow.playing .c-title, .trow.playing .c-tagtitle { color: var(--accent); }
+.trow .c-title.from-file { font-style: italic; opacity: .8; }
 .trow.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .trow.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .trow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -391,7 +392,7 @@ b.hr { display: inline-block; font-size: 9px; line-height: 1; padding: 2px 3px; 
 .trow .c-hr { text-align: center; }
 .trow .c-hr b.hr { margin: 0; }
 .trow .c-no { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
-.trow > span:not(.c-title):not(.c-no):not(.r) { color: #c3c6cf; }
+.trow > span:not(.c-title):not(.c-tagtitle):not(.c-no):not(.r) { color: #c3c6cf; }
 .trow > span.missing { color: #c9a35d !important; font-style: italic; }
 .empty-msg { padding: 60px 20px; text-align: center; color: var(--muted); line-height: 2; }
 
@@ -1055,7 +1056,7 @@ dialog code { background: var(--bg); border: 1px solid var(--line); border-radiu
 [data-theme="light"] button:hover { border-color: #b9bfcc; background: #e6e9f1; }
 [data-theme="light"] #nav .subnav button { color: #4a5062; }
 [data-theme="light"] .pl-card .note, [data-theme="light"] .pl-note, [data-theme="light"] .ai-note,
-[data-theme="light"] .trow > span:not(.c-title):not(.c-no):not(.r) { color: #4a5062; }
+[data-theme="light"] .trow > span:not(.c-title):not(.c-tagtitle):not(.c-no):not(.r) { color: #4a5062; }
 [data-theme="light"] .pl-card:hover, [data-theme="light"] .card:hover, [data-theme="light"] .now:hover, [data-theme="light"] .vcard:hover { background: #e9ecf3; }
 [data-theme="light"] .info-table tr + tr, [data-theme="light"] .org-row { border-top-color: #e3e6ed; }
 [data-theme="light"] .btnlike:hover { border-color: #b9bfcc; }
