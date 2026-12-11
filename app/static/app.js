@@ -560,8 +560,18 @@ function setKind(k, quiet) {
   S.kind = k;
   localStorage.setItem('kanade.kind', k);
   applyKind();
-  // 一覧のタブはそのまま。開いたアルバム・アーティスト・フォルダは前の種類のものなので、最後に見ていた一覧のタブへ
-  if (!quiet) navigate(LIB_TABS.includes(S.view) ? S.view : S.tab || 'albums');
+  // 種類ごとに：設定で決めた表示か、その種類で前に見ていた一覧のタブ（なければ今のタブ）。
+  // 開いたアルバム・アーティスト・フォルダは前の種類のものなので、かならず一覧のタブへ
+  if (!quiet) navigate(kindStartTab(k));
+}
+// 種類を開いたときの表示（設定）：'last'（前に見ていたもの）か LIB_TABS のどれか
+const KIND_START = JSON.parse(localStorage.getItem('mp.kindStart') || '{}');
+const KIND_TABS = JSON.parse(localStorage.getItem('mp.kindTabs') || '{}');   // 種類ごとに最後に見ていた一覧のタブ
+function kindStartTab(k) {
+  const pref = KIND_START[k];
+  if (LIB_TABS.includes(pref)) return pref;
+  if (LIB_TABS.includes(KIND_TABS[k])) return KIND_TABS[k];
+  return LIB_TABS.includes(S.view) ? S.view : S.tab || 'albums';
 }
 // ほかの種類の曲だけのアルバム・アーティストを開いたとき（聴いた記録・再生中などから）、その種類へ切り替える
 function kindFallback(test) {
@@ -640,6 +650,7 @@ async function navigate(view, arg = null, push = true, scroll = 0) {
   if (LIB_TABS.includes(view)) {
     S.tab = view;
     localStorage.setItem('mp.tab', view);
+    if (KIND_TABS[S.kind] !== view) { KIND_TABS[S.kind] = view; localStorage.setItem('mp.kindTabs', JSON.stringify(KIND_TABS)); }
   }
   S.view = view; S.arg = arg;
   S.plFilter = null;   // プレイリストの中の絞り込み（アルバム・アーティストなどのタブから）は、画面を移ったら外す
@@ -10468,7 +10479,18 @@ function renderNavOrderOpts() {
   $('#navPins').innerHTML = TOOL_PINS.map(([k, l]) => `<label class="check"><input type="checkbox" data-pinopt="${k}" ${navPins.has(k) ? 'checked' : ''}> ${l}</label>`).join('');
   $('#navOrder').innerHTML = navOrder.map((k, i) => `<li><span>${esc(SIDE_BLOCKS.find(b => b[0] === k)[1])}</span>
     <button class="ghost mini" data-ord="${i}" data-dir="-1" ${i ? '' : 'disabled'} title="上へ">↑</button><button class="ghost mini" data-ord="${i}" data-dir="1" ${i < navOrder.length - 1 ? '' : 'disabled'} title="下へ">↓</button></li>`).join('');
+  // 種類が 1 つ（ミュージックだけ）なら出さない
+  const { ks } = kindList();
+  $('#kindStartBox').hidden = ks.length < 2;
+  $('#kindStart').innerHTML = ks.map(k => `<span>${esc(kindName(k))}</span><select data-kstart="${k}">
+    <option value="last">前に見ていた表示</option>${MUSIC_NAV_ITEMS.map(([t, l]) => `<option value="${t}"${KIND_START[k] === t ? ' selected' : ''}>${l}</option>`).join('')}</select>`).join('');
 }
+$('#kindStart').onchange = e => {
+  const k = e.target.dataset.kstart;
+  if (!k) return;
+  if (e.target.value === 'last') delete KIND_START[k]; else KIND_START[k] = e.target.value;
+  localStorage.setItem('mp.kindStart', JSON.stringify(KIND_START));
+};
 $('#navPins').onchange = e => {
   const k = e.target.dataset.pinopt;
   if (!k) return;
