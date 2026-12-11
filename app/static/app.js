@@ -325,7 +325,7 @@ function searchKind(q) {
     if (neg || !key || FIELD_BY_NAME[normStr(key)] !== 'kind') continue;
     const v = normStr(val);
     const k = Object.keys(S.kindNames).find(k => normStr(k) === v || normStr(kindName(k)) === v);
-    if (k) ks.add(k);
+    if (k && !kindHidden(k)) ks.add(k);
   }
   return ks.size === 1 ? [...ks][0] : null;
 }
@@ -473,6 +473,7 @@ async function loadTracks() {
   S.allTracks = j.tracks;
   if (settings.kinds) S.kindNames = settings.kinds;
   S.resumeKinds = settings.resume_kinds || [];
+  S.hiddenKinds = settings.hidden_kinds || [];
   applyKind();
   S.aliasGroups = toAliasGroups(settings.artist_aliases);
   S.aliasMarks = settings.alias_marks || { ignored: [], dismissed: [] };
@@ -560,7 +561,8 @@ function kindCounts() {
   return n;
 }
 function applyKind() {
-  if (S.kind !== 'music' && !S.allTracks.some(t => kindOf(t) === S.kind)) S.kind = 'music';   // その種類の曲がなくなったら、ミュージックへ
+  // その種類の曲がなくなった・隠したら、ミュージックへ
+  if (S.kind !== 'music' && (!S.allTracks.some(t => kindOf(t) === S.kind) || kindHidden(S.kind))) S.kind = 'music';   // その種類の曲がなくなったら、ミュージックへ
   S.tracks = S.allTracks.filter(t => kindOf(t) === S.kind);
   renderKindNav();
 }
@@ -568,7 +570,9 @@ function applyKind() {
 function renderKindNav() {
   if ($('#nav').dataset.ready) renderMusicNav();   // 読み込みの途中（メニューを作る前）は作らない
 }
-const kindList = () => { const n = kindCounts(); return { n, ks: Object.keys(S.kindNames).filter(k => k === 'music' || n[k]) }; };
+// 設定で隠した種類（左のメニュー・検索の「ほかの種類」・スマホの画面に出さない）
+const kindHidden = k => k !== 'music' && (S.hiddenKinds || []).includes(k);
+const kindList = () => { const n = kindCounts(); return { n, ks: Object.keys(S.kindNames).filter(k => k === 'music' || (n[k] && !kindHidden(k))) }; };
 function setKind(k, quiet) {
   if (k === S.kind) return;
   S.kind = k;
@@ -836,7 +840,7 @@ function renderKindHint() {
     const own = S.kind;
     for (const t of S.allTracks) { const k = kindOf(t); if (k !== own && matches(t)) n[k] = (n[k] || 0) + 1; }
   }
-  const ks = Object.keys(S.kindNames).filter(k => n[k]);
+  const ks = Object.keys(S.kindNames).filter(k => n[k] && !kindHidden(k));
   box.hidden = !ks.length;
   if (!ks.length) { box.innerHTML = ''; return; }
   box.innerHTML = `<span>ほかの種類にも見つかりました：</span>${ks.map(k => `<button class="mini" data-hintkind="${k}" title="${esc(kindName(k))}に切り替えて、同じ言葉で探す">${esc(kindName(k))} ${n[k].toLocaleString()}曲</button>`).join('')}`;
@@ -10525,12 +10529,28 @@ function renderNavOrderOpts() {
   $('#navPins').innerHTML = TOOL_PINS.map(([k, l]) => `<label class="check"><input type="checkbox" data-pinopt="${k}" ${navPins.has(k) ? 'checked' : ''}> ${l}</label>`).join('');
   $('#navOrder').innerHTML = navOrder.map((k, i) => `<li><span>${esc(SIDE_BLOCKS.find(b => b[0] === k)[1])}</span>
     <button class="ghost mini" data-ord="${i}" data-dir="-1" ${i ? '' : 'disabled'} title="上へ">↑</button><button class="ghost mini" data-ord="${i}" data-dir="1" ${i < navOrder.length - 1 ? '' : 'disabled'} title="下へ">↓</button></li>`).join('');
+  // 出す種類（曲のある種類だけ。ミュージックは隠せない）
+  const cnt = kindCounts();
+  const all = Object.keys(S.kindNames).filter(k => k !== 'music' && cnt[k]);
+  $('#kindShowBox').hidden = !all.length;
+  $('#kindShow').innerHTML = all.map(k => `<label class="check"><input type="checkbox" data-kshow="${k}"${kindHidden(k) ? '' : ' checked'}> ${esc(kindName(k))}（${cnt[k].toLocaleString()}曲）</label>`).join('');
   // 種類が 1 つ（ミュージックだけ）なら出さない
   const { ks } = kindList();
   $('#kindStartBox').hidden = ks.length < 2;
   $('#kindStart').innerHTML = ks.map(k => `<span>${esc(kindName(k))}</span><select data-kstart="${k}">
     <option value="last">前に見ていた表示</option>${MUSIC_NAV_ITEMS.map(([t, l]) => `<option value="${t}"${KIND_START[k] === t ? ' selected' : ''}>${l}</option>`).join('')}</select>`).join('');
 }
+$('#kindShow').onchange = async e => {
+  const k = e.target.dataset.kshow;
+  if (!k) return;
+  const kinds = $$('#kindShow [data-kshow]').filter(x => !x.checked).map(x => x.dataset.kshow);
+  try {
+    S.hiddenKinds = (await api('/api/settings/hidden-kinds', { kinds })).hidden_kinds;
+    applyKind();
+    renderNavOrderOpts();
+    toast(e.target.checked ? `${kindName(k)}を出しました` : `${kindName(k)}を隠しました（曲はライブラリに残っています）`);
+  } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+};
 $('#kindStart').onchange = e => {
   const k = e.target.dataset.kstart;
   if (!k) return;

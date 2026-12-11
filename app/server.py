@@ -495,6 +495,11 @@ def library_dirs():
     return [*lib.folders(), *(lib.get_setting('video_folders', []) or []), c.get('dir') or '', c.get('video_dir') or '']
 
 
+def hidden_kinds():
+    """画面に出さない種類（ミュージックは隠せない）"""
+    return [k for k in lib.get_setting('hidden_kinds', []) or [] if k in library.KINDS and k != 'music']
+
+
 def resume_kinds():
     """続きから再生する種類（はじめはミュージック以外の全部）"""
     v = lib.get_setting('resume_kinds')
@@ -1315,7 +1320,7 @@ class Handler(BaseHTTPRequestHandler):
                                'auto_folders': lib.get_setting('auto_rename_folders', []) or [],
                                'hidden_files': lib.get_setting('hidden_files', []),
                                'folder_kinds': lib.get_setting('folder_kinds', {}) or {}, 'kinds': library.KINDS,
-                               'resume_kinds': resume_kinds(),
+                               'resume_kinds': resume_kinds(), 'hidden_kinds': hidden_kinds(),
                                'artist_aliases': alias_groups(lib.get_setting('artist_aliases', [])),
                                'alias_marks': alias_marks()})
         if path == '/api/hidden':
@@ -1744,6 +1749,10 @@ class Handler(BaseHTTPRequestHandler):
             import remote_lib
             remote_lib.forget()
             return self._json({'folder_kinds': kinds})
+        if path == '/api/settings/hidden-kinds':
+            # 画面に出さない種類（PC とスマホの画面の両方。曲はライブラリに残る）
+            lib.set_setting('hidden_kinds', [k for k in body.get('kinds') or [] if k in library.KINDS and k != 'music'])
+            return self._json({'hidden_kinds': hidden_kinds()})
         if path == '/api/settings/resume-kinds':
             # 続きから再生する種類
             lib.set_setting('resume_kinds', [k for k in body.get('kinds') or [] if k in library.KINDS])
@@ -3203,7 +3212,8 @@ class RemoteHandler(Handler):
             what = path[len('/r/lib/'):]
             remote_lib.use_kind(arg('kind', 'music'))
             if what == 'kinds':
-                return self._json({'kinds': remote_lib.kinds(lib, library.KINDS)})
+                hk = hidden_kinds()
+                return self._json({'kinds': remote_lib.kinds(lib, {k: v for k, v in library.KINDS.items() if k not in hk})})
             if what == 'search':
                 return self._json(remote_lib.search(lib, arg('q')))
             if what == 'albums':
