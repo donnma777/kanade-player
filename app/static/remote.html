@@ -182,6 +182,7 @@
   .head small { color: var(--muted); display: block; margin-top: 2px; }
   .acts { display: flex; gap: 6px; padding: 0 8px 8px; }
   .acts button { flex: 1; font-size: 13px; padding: 9px 6px; }
+  .acts .acts-more { flex: none; width: 48px; font-size: 18px; padding: 5px 0; }
   .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 84px); transform: translateX(-50%); background: var(--bg3); padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 20; }
 </style>
 </head>
@@ -738,11 +739,22 @@ function albumCards(al) {
 function artistRows(ar) {
   return ar.map(a => `<div class="row" data-artist="${esc(a.name)}"><div class="thumb" style="${thumb(a.art)};border-radius:50%"></div><div class="m"><b>${esc(a.name)}</b><small>${a.count}曲</small></div></div>`).join('');
 }
-const listActs = n => { const ts = lists[n] || [], rs = ts.filter(t => t.resume).length;
-  return `<div class="acts"><button data-la="${n}:play">▶ 全部再生</button><button data-la="${n}:shuffle">⤮ シャッフル</button><button data-la="${n}:queue">＋ キューへ</button><button data-la="${n}:pl">プレイリストへ</button></div>`
-    + (ts.length > 1 || rs ? `<div class="acts">${ts.length > 1 ? `<button data-la="${n}:pick" title="押した順に番号を付けて、その順に再生します">順番を選んで再生</button>` : ''}${rs ? `<button data-la="${n}:unresume" title="続きの位置を消します（次は最初から）">続きを消す（${rs}曲）</button>` : ''}</div>` : '')
-    + (ts.length ? `<div class="acts"><button data-la="${n}:save" title="元のファイルを、この機械の「ダウンロード」に保存します（ほかの音楽アプリでも聴けます）">⤓ この機械に保存（${ts.length > 1 ? `${ts.length}曲・ZIP・` : ''}${fmtSize(ts.reduce((a, t) => a + (t.size || 0), 0))}）</button></div>` : ''); };
-const fmtSize = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+// 一覧のボタン：よく使う「全部再生」「シャッフル」だけ並べ、ほかは「⋯」の中（listMore）
+const listActs = n => `<div class="acts"><button data-la="${n}:play">▶ 全部再生</button><button data-la="${n}:shuffle">⤮ シャッフル</button><button data-la="${n}:more" class="acts-more" title="キューへ・プレイリストへ・順番を選んで再生・この機械に保存など">⋯</button></div>`;
+const fmtSize = b => !b ? '' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+function listMore(n) {
+  const ts = lists[n] || [], rs = ts.filter(t => t.resume).length;
+  if (!ts.length) return;
+  const size = fmtSize(ts.reduce((a, t) => a + (t.size || 0), 0));
+  pickSheet(`${$('#viewTitle').textContent}（${ts.length}曲）`, [
+    { label: '次に再生', fn: () => act(ts, 'next') },
+    { label: '＋ キューの最後に足す', fn: () => act(ts, 'queue') },
+    { label: 'プレイリストに足す', fn: () => addToPlaylist(ts) },
+    ...(ts.length > 1 ? [{ label: '順番を選んで再生（押した順に番号を付ける）', fn: () => startPick(n) }] : []),
+    ...(rs ? [{ label: `続きの位置を消す（${rs}曲。次は最初から）`, fn: () => clearResume(ts) }] : []),
+    { label: `⤓ この機械に保存（${[ts.length > 1 ? 'ZIP' : '', size].filter(Boolean).join('・') || 'ファイル'}）`, fn: () => saveFiles(ts, $('#viewTitle').textContent.replace(/^「(.*)」を探す$/, '$1')) },
+  ]);
+}
 // この機械に保存する（1 曲はそのファイル、2 曲以上は ZIP）。オフライン用なので、保存したものは画面とはつながない
 function saveFiles(ts, name) {
   ts = ts.filter(t => t?.id);
@@ -1020,6 +1032,7 @@ $('#libView').onclick = e => {
     const [n, how] = la.dataset.la.split(':');
     if (how === 'pl') addToPlaylist(lists[+n] || []);
     else if (how === 'pick') startPick(+n);
+    else if (how === 'more') listMore(+n);
     else if (how === 'unresume') clearResume(lists[+n] || []);
     else if (how === 'save') saveFiles(lists[+n] || [], $('#viewTitle').textContent.replace(/^「(.*)」を探す$/, '$1'));
     else act(lists[+n] || [], how);
