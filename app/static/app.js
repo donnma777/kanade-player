@@ -223,6 +223,8 @@ const SEARCH_FIELDS = {
   file: { names: ['file', 'ファイル'], get: t => [t.file] },
   folder: { names: ['folder', 'フォルダ'], get: t => [dirname(t.path)] },
   format: { names: ['format', '形式'], exact: true, get: t => [t.format] },
+  // 種類（kind:asmr・種類:ポッドキャスト）。これだけを指定したら、その種類に切り替えて探す（searchKind）
+  kind: { names: ['kind', '種類'], exact: true, get: t => [kindOf(t), kindName(kindOf(t))] },
   year: { names: ['year', '年'], num: t => parseInt(t.year, 10) },
   rating: { names: ['rating', '評価'], num: t => t.rating || 0, atLeast: true },
   plays: { names: ['plays', '回数'], num: t => t.play_count || 0, atLeast: true },
@@ -314,6 +316,18 @@ function personTest(v) {
   const g = aliasGroupOf(v);
   const words = (g ? [...groupNames(g), ...g.units] : [v]).map(normStr).filter(w => w.length >= 2 || !g);
   return t => ['artist', 'albumartist', 'composer', 'lyricist'].some(k => { const n = normStr(t[k]); return n && words.some(w => g ? nameIn(n, w) : n.includes(w)); });
+}
+// 検索で種類を 1 つだけ指定していれば、その種類（OR・含まないは除く）
+function searchKind(q) {
+  const ks = new Set();
+  for (const { neg, key, val } of searchTokens(q || '')) {
+    if (!key && !neg && val === 'OR') return null;
+    if (neg || !key || FIELD_BY_NAME[normStr(key)] !== 'kind') continue;
+    const v = normStr(val);
+    const k = Object.keys(S.kindNames).find(k => normStr(k) === v || normStr(kindName(k)) === v);
+    if (k) ks.add(k);
+  }
+  return ks.size === 1 ? [...ks][0] : null;
 }
 function matches(t) {
   if (!S.search) return true;
@@ -2497,6 +2511,7 @@ const COND_FIELDS = {
   hr: { label: 'ハイレゾ', kind: 'flag', ops: [['yes', 'ハイレゾだけ'], ['no', 'ハイレゾ以外']] },
   lossless: { label: 'ロスレス（FLAC・WAV など）', kind: 'flag', ops: [['yes', 'ロスレスだけ'], ['no', 'ロスレス以外']] },
   format: { label: '形式', kind: 'select', list: () => [...new Set(S.tracks.map(t => t.format).filter(Boolean))].sort() },
+  kind: { label: '種類', kind: 'kind', ops: [['is', 'だけ'], ['not', '以外']] },
 };
 const qq = v => (/[\s"]/.test(v) ? `"${String(v).replace(/"/g, '')}"` : v);
 // 1 行 → 書き方
@@ -2510,6 +2525,7 @@ function condToQuery(c) {
     return `${neg}${c.f === 'word' ? '' : c.f + ':'}${qq(pre + c.v)}`;
   }
   if (f.kind === 'select') return c.v ? `format:${c.v}` : '';
+  if (f.kind === 'kind') return c.v ? `${c.op === 'not' ? '-' : ''}kind:${c.v}` : '';
   if (f.kind === 'years') return `year:${c.a}-${c.b}`;
   if (f.kind === 'stars') return `rating:${c.v}`;
   if (f.kind === 'plays') return `plays:${{ le: '<=', eq: '=' }[c.op] || '>='}${c.v}`;
@@ -2535,6 +2551,8 @@ function queryToConds(q) {
       out.push({ f: k, op, v: op === 'start' || op === 'eq' ? v.slice(1) : v });
     }
     else if (k === 'format' && !neg) out.push({ f: 'format', v });
+    else if (k === 'kind' && Object.keys(S.kindNames).some(x => normStr(x) === normStr(v) || normStr(kindName(x)) === normStr(v)))
+      out.push({ f: 'kind', op: neg ? 'not' : 'is', v: Object.keys(S.kindNames).find(x => normStr(x) === normStr(v) || normStr(kindName(x)) === normStr(v)) });
     else if (k === 'year' && !neg && (m = /^(\d{4})-(\d{4})$/.exec(v))) out.push({ f: 'year', a: +m[1], b: +m[2] });
     else if (k === 'year' && !neg && /^\d{4}$/.test(v)) out.push({ f: 'year', a: +v, b: +v });
     else if (k === 'rating' && !neg && /^[1-5]$/.test(v)) out.push({ f: 'rating', v: +v });
@@ -2552,7 +2570,7 @@ function newCond(f) {
   const [y0, y1] = yearRange();
   return { artist: { f, op: 'has', v: '' }, year: { f, a: y0, b: y1 }, rating: { f, v: 4 }, plays: { f, op: 'ge', v: 3 },
     played: { f, op: 'in', v: 30 }, added: { f, op: 'in', v: 30 }, hr: { f, op: 'yes' }, lossless: { f, op: 'yes' },
-    format: { f, v: 'flac' } }[f] || { f, op: 'has', v: '' };
+    format: { f, v: 'flac' }, kind: { f, op: 'is', v: S.kind } }[f] || { f, op: 'has', v: '' };
 }
 // 行を描く（変えたら onChange）
 function renderConds(box, conds, onChange) {
@@ -2580,6 +2598,9 @@ function renderConds(box, conds, onChange) {
     } else if (f.kind === 'days') {
       const idx = Math.max(0, DAY_STEPS.findIndex(d => d >= c.v));
       w = `<input type="range" data-k="days" min="0" max="${DAY_STEPS.length - 1}" value="${idx}"><b>${dayLabel(c.v)}</b>
+        <select data-k="op">${f.ops.map(([k, l]) => `<option value="${k}"${k === c.op ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    } else if (f.kind === 'kind') {
+      w = `<select data-k="v">${Object.keys(S.kindNames).map(k => `<option value="${k}"${k === c.v ? ' selected' : ''}>${esc(kindName(k))}</option>`).join('')}</select>
         <select data-k="op">${f.ops.map(([k, l]) => `<option value="${k}"${k === c.op ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
     } else if (f.kind === 'flag') {
       w = `<select data-k="op">${f.ops.map(([k, l]) => `<option value="${k}"${k === c.op ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
@@ -3883,8 +3904,9 @@ function openAdvSearch() {
   const update = () => {
     const q = query();
     $('#advQ').textContent = q || '（条件なし）';
-    const tests = searchTests(q);
-    $('#advCount').textContent = `${S.tracks.filter(t => tests.every(f => f(t))).length}曲`;
+    const tests = searchTests(q), sk = searchKind(q);
+    const pool = sk ? S.allTracks.filter(t => kindOf(t) === sk) : S.tracks;   // 種類を指定したら、その種類の中で数える
+    $('#advCount').textContent = `${pool.filter(t => tests.every(f => f(t))).length}曲`;
   };
   const draw = () => { renderConds($('#advRows'), conds, update); update(); };
   draw();
@@ -10635,6 +10657,9 @@ $('#search').addEventListener('input', () => {
   }
   searchTimer = setTimeout(() => {
     S.search = $('#search').value.trim();
+    // 種類を指定した検索（kind:asmr など）なら、その種類へ切り替える
+    const sk = searchKind(S.search);
+    if (sk && sk !== S.kind) { setKind(sk, true); toast(`${kindName(sk)}に切り替えました`); }
     // 再生中の画面で検索したら曲の一覧へ
     if (!isLibraryView() && !['recent', 'top', 'listening', 'untagged', 'playlist', 'playlists', 'videos', 'vartists', 'tool', 'label-list', 'rating-list'].includes(S.view)) { S.view = 'songs'; S.tab = 'songs'; }
     render();
