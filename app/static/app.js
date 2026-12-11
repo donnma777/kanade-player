@@ -915,6 +915,7 @@ function renderList(container, ids, opts = {}) {
   S.visible = ids;
   S.reorder = !!opts.reorder && !S.sort.key && !S.search;
   S.reorderFn = typeof opts.reorder === 'function' ? opts.reorder : null;
+  if (S.view !== 'album') S.pick = null;   // 順番を選んで再生は、アルバムの画面だけ
   const arrow = k => (S.sort.key === k ? (S.sort.dir > 0 ? ' ▲' : ' ▼') : '');
   container.insertAdjacentHTML('beforeend', `
     <div class="tlist" style="--cols:${colsTemplate()}">
@@ -1026,11 +1027,13 @@ function renderList(container, ids, opts = {}) {
       setTrackSettings([t.id], { rating: (t.rating || 0) === +star.dataset.r ? 0 : +star.dataset.r });
       return;
     }
+    if (r && S.pick) { togglePick(S.visible[+r.dataset.i]); return; }
     if (r) clickRow(+r.dataset.i, e);
     const jk = e.target.closest('.jk');
     if (jk) selectRun(+jk.dataset.run, e);
   };
   body.ondblclick = e => {
+    if (S.pick) return;
     const r = e.target.closest('.trow');
     if (r) playQueue(S.visible, +r.dataset.i);
     const jk = e.target.closest('.jk');
@@ -1362,11 +1365,12 @@ function drawRows() {
   for (let i = a; i < b; i++) {
     const t = S.byId.get(S.visible[i]);
     if (!t) continue;
-    const no = S.numMode === 'track' ? (t.track || '') : i + 1;
-    const cls = 'trow' + (S.sel.has(t.id) ? ' sel' : '') + (t.id === playing ? ' playing' : '');
+    const pk = S.pick ? S.pick.ids.indexOf(t.id) + 1 : 0;
+    const no = S.pick ? (pk ? `<b class="pick-no">${pk}</b>` : '') : S.numMode === 'track' ? (t.track || '') : i + 1;
+    const cls = 'trow' + (S.sel.has(t.id) ? ' sel' : '') + (t.id === playing ? ' playing' : '') + (pk ? ' picked' : '');
     const cells = shownCols.map(k => {
       const c = COL[k];
-      if (k === 'no') return `<span class="c-no">${t.id === playing ? '♪' : no}</span>`;
+      if (k === 'no') return `<span class="c-no">${t.id === playing && !pk ? '♪' : no}</span>`;
       if (k === 'rating') return `<span class="c-rating stars">${starsHtml(t.rating)}</span>`;
       if (k === 'labels') return `<span class="c-labels">${(t.labels || []).map(x => `<i class="lbl">${esc(x)}</i>`).join('')}</span>`;
       if (k === 'jacket') return '<span class="c-jacket"></span>';
@@ -2250,7 +2254,10 @@ function showAlbum(c) {
   const own = !!S.albumOrders[key];
   const ordering = S.albOrdering === key && !pfTest;
   const noNum = own || ordering || !a.tracks.some(t => t.track);
-  const orderBtns = pfTest ? '' : `<button data-h="order" class="${ordering ? 'on' : ''}" title="ドラッグで曲順を決めます。このアプリの中だけで、ファイルの曲番号は変えません">${ordering ? '✓ 曲順を決め終える' : '曲順を変える'}</button>${own ? '<button data-h="unorder" title="曲番号・ファイル名の順に戻します">元の曲順に戻す</button>' : ''}`;
+  if (S.pick && S.pick.key !== key) S.pick = null;
+  const picking = !!S.pick;
+  const pickBtn = `<button data-h="pick" class="${picking ? 'on' : ''}" title="流したい曲を、流したい順に押していきます">${picking ? '✕ 選ぶのをやめる' : '順番を選んで再生'}</button>`;
+  const orderBtns = pfTest ? pickBtn : pickBtn + `<button data-h="order" class="${ordering ? 'on' : ''}" title="ドラッグで曲順を決めます。このアプリの中だけで、ファイルの曲番号は変えません">${ordering ? '✓ 曲順を決め終える' : '曲順を変える'}</button>${own ? '<button data-h="unorder" title="曲番号・ファイル名の順に戻します">元の曲順に戻す</button>' : ''}`;
   const saveOrder = async next => {
     try { setAlbumOrders((await api('/api/settings/album-order', { key, ids: next })).album_orders); } catch (e) { toast(e.message, true); }
     render();
@@ -2260,10 +2267,11 @@ function showAlbum(c) {
     kind: 'アルバム', title: a.album || '（アルバムなし）', cover: albumArt(a.tracks, 'cover'),
     sub: `<a href="#" data-h="artist" style="color:inherit">${esc(a.artist || '不明なアーティスト')}</a>${a.year ? ' · ' + esc(a.year) : ''} · ${a.tracks.length}曲 · ${fmt(sum(a.tracks, t => t.duration))} · ${fmtSize(sum(a.tracks, t => t.size))}${pfChip}`,
     buttons: headButtons(orderBtns + '<button data-h="edit">アルバムのタグを編集</button>'),
-  })}${ordering ? `<div class="order-hint">曲をドラッグして並べ替えてください（${S.sort.key ? '列の並べ替えを外すと動かせます' : S.search ? '検索を消すと動かせます' : '選んだ曲をまとめて動かせます'}）。「順番に流すときは飛ばす」を付けた曲（右クリック → 再生の設定）は、通しで流すときに飛ばします。</div>` : ''}</div>`;
+  })}${picking ? '<div class="order-hint pick-bar" id="pickBar"></div>' : ''}${ordering ? `<div class="order-hint">曲をドラッグして並べ替えてください（${S.sort.key ? '列の並べ替えを外すと動かせます' : S.search ? '検索を消すと動かせます' : '選んだ曲をまとめて動かせます'}）。「順番に流すときは飛ばす」を付けた曲（右クリック → 再生の設定）は、通しで流すときに飛ばします。</div>` : ''}</div>`;
   const d = c.firstElementChild;
   bindHead(d, ids, {
-    order: () => { S.albOrdering = ordering ? null : key; render(); },
+    order: () => { S.albOrdering = ordering ? null : key; S.pick = null; render(); },
+    pick: () => { S.pick = picking ? null : { key, ids: [] }; S.albOrdering = null; render(); },
     unorder: () => saveOrder([]),
     edit: async () => { await setSel(new Set(a.tracks.map(t => t.id))); openPanel('tags'); },
     artist: () => navigate('group', { type: 'artist', value: a.artist }),
@@ -2271,6 +2279,49 @@ function showAlbum(c) {
   });
   $('.dhead', d).addEventListener('click', e => { if (e.target.closest('a')) e.preventDefault(); });
   renderList(d, sorted(list), { numMode: noNum ? 'index' : 'track', reorder: ordering ? saveOrder : null });
+  if (picking) updatePickBar();
+}
+
+// ---------- 順番を選んで再生（アルバムの画面で、曲を押した順に流す。押した順は作品ごとに覚えておく） ----------
+const lastPicks = () => JSON.parse(localStorage.getItem('kanade.picks') || '{}');
+function togglePick(id) {
+  const ids = S.pick.ids, i = ids.indexOf(id);
+  if (i >= 0) ids.splice(i, 1); else ids.push(id);
+  drawRows();
+  updatePickBar();
+}
+function updatePickBar() {
+  const bar = $('#pickBar');
+  if (!bar || !S.pick) return;
+  const ids = S.pick.ids;
+  const last = (lastPicks()[S.pick.key] || []).filter(id => S.byId.has(id));
+  const names = ids.map((id, i) => `<span class="pick-chip">${i + 1}. ${esc(tTitle(S.byId.get(id)))}</span>`).join('');
+  bar.innerHTML = `<div>${ids.length ? names : '流したい曲を、流したい順に押してください（もう一度押すと外します）。'}</div>
+    <div class="pick-btns">
+      <button class="primary" data-pk="play"${ids.length ? '' : ' disabled'}>▶ この順で再生${ids.length ? `（${ids.length}曲）` : ''}</button>
+      <button data-pk="queue"${ids.length ? '' : ' disabled'}>キューの後ろに足す</button>
+      ${ids.length ? '<button data-pk="clear">選び直す</button>' : ''}
+      ${!ids.length && last.length ? `<button data-pk="last" title="${esc(last.map(id => tTitle(S.byId.get(id))).join(' → '))}">前回の順（${last.length}曲）</button>` : ''}
+    </div>`;
+  bar.onclick = e => {
+    const k = e.target.closest('[data-pk]')?.dataset.pk;
+    if (!k) return;
+    if (k === 'clear') { ids.length = 0; drawRows(); updatePickBar(); return; }
+    if (k === 'last') { ids.push(...last); drawRows(); updatePickBar(); return; }
+    const all = lastPicks();
+    all[S.pick.key] = ids.slice();
+    localStorage.setItem('kanade.picks', JSON.stringify(all));
+    if (k === 'play') playPicked(ids.slice());
+    else { addToQueue(ids.slice(), false); toast(`キューの後ろに ${ids.length}曲 足しました`); }
+    S.pick = null;
+    render();
+  };
+}
+// 選んだ順のまま流す（シャッフルしない・「順番に流すときは飛ばす」も見ない）
+function playPicked(ids) {
+  if (!ids.length) return;
+  S.queue = ids; S.qi = 0; S.qExplicit = true;
+  playCurrent(true);
 }
 
 function showFolder(c) {
@@ -3808,6 +3859,7 @@ function shuffleArr(a) {
 
 function playQueue(ids, start = 0) {
   if (!ids.length) return;
+  S.qExplicit = false;
   S.queue = ids.slice();
   S.qi = Math.max(0, Math.min(start, ids.length - 1));
   if (S.shuffle) shuffleRest();
@@ -3897,7 +3949,7 @@ function stepIndex(from) {
   for (let n = 0, i = from; n < S.queue.length; n++) {
     i = i + 1 < S.queue.length ? i + 1 : (S.repeat === 'all' ? 0 : -1);
     if (i < 0) return -1;
-    if (!S.byId.get(S.queue[i])?.no_play) return i;
+    if (S.qExplicit || !S.byId.get(S.queue[i])?.no_play) return i;
   }
   return -1;
 }
