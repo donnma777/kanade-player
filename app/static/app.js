@@ -802,6 +802,7 @@ function render() {
     else if (v === 'label-list') showLabelList(c);
     else if (v === 'rating-list') showRatingList(c);
   }
+  renderKindHint();
   $('#zoomBox').hidden = S.mode !== 'grid' || albView() === 'list';
   $('#vtabMenu').textContent = `${$('#vtabs button.on')?.textContent || 'ミュージック'} ▾`;
   $('#albView').hidden = S.mode !== 'grid' && S.mode !== 'groups' && S.view !== 'videos';
@@ -811,6 +812,29 @@ function render() {
   updateStatus();
   paintPlaying();
 }
+
+// 検索で、見ている種類の外にも見つかったとき：「ほかの種類に◯曲」。押すとその種類で同じ検索
+const KIND_HINT_VIEWS = [...LIB_TABS, 'recent', 'top'];
+function renderKindHint() {
+  const box = $('#kindHint');
+  const n = {};
+  if (S.search && KIND_HINT_VIEWS.includes(S.view) && $('#settings').hidden) {
+    const own = S.kind;
+    for (const t of S.allTracks) { const k = kindOf(t); if (k !== own && matches(t)) n[k] = (n[k] || 0) + 1; }
+  }
+  const ks = Object.keys(S.kindNames).filter(k => n[k]);
+  box.hidden = !ks.length;
+  if (!ks.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<span>ほかの種類にも見つかりました：</span>${ks.map(k => `<button class="mini" data-hintkind="${k}" title="${esc(kindName(k))}に切り替えて、同じ言葉で探す">${esc(kindName(k))} ${n[k].toLocaleString()}曲</button>`).join('')}`;
+}
+$('#kindHint').onclick = e => {
+  const k = e.target.closest('[data-hintkind]')?.dataset.hintkind;
+  if (!k) return;
+  const v = S.view;
+  setKind(k, true);   // 検索の言葉はそのまま。表示（曲・アルバムなど）も今のまま
+  navigate(v, null, true);
+  toast(`${kindName(k)}に切り替えました`);
+};
 
 async function showListeningSummary(c) {
   $('#viewTitle').textContent = '聴いた記録';
