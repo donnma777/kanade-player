@@ -722,6 +722,7 @@ function updateChrome() {
   $$('#plNav button').forEach(b => b.classList.toggle('on', S.view === 'playlist' && +b.dataset.pl === S.arg));
   $$('#plNav button[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === S.view));
   $('#btnPlAll').classList.toggle('on', S.view === 'playlists');
+  $$('#toolsNav [data-pin]').forEach(b => b.classList.toggle('on', b.dataset.pin === 'listen' && S.view === 'listening'));
   $('#btnLabelAll').classList.toggle('on', S.view === 'label-list');
   $('#btnRatingAll').classList.toggle('on', S.view === 'rating-list');
   updateLabelNavActive();
@@ -10416,7 +10417,63 @@ function renderMusicNav() {
   applyNavHide();
   updateChrome();
 }
+// ---------- 左のメニューの並び・便利機能の固定表示 ----------
+// まとまりごとに並べ替える（CSS の order。要素は動かさない）
+const SIDE_BLOCKS = [['nowplaying', '再生中', '#nowplayingNav'], ['library', 'ライブラリ（種類・ミュージックビデオ）', '#nav'],
+  ['tools', '便利機能（上で選んだもの）', '#toolsNav'], ['devices', 'デバイス', '#devHead, #devNav'],
+  ['pl', 'プレイリスト', '.fold-head[data-fold="pl"], #plNav'], ['labels', 'ラベル', '#labelHead, #labelNav'], ['rating', '評価', '#ratingHead, #ratingNav']];
+const blockKeys = SIDE_BLOCKS.map(b => b[0]);
+const loadNavOrder = () => { const v = JSON.parse(localStorage.getItem('mp.navOrder') || '[]').filter(k => blockKeys.includes(k)); return [...v, ...blockKeys.filter(k => !v.includes(k))]; };
+let navOrder = loadNavOrder();
+function applyNavOrder() {
+  navOrder.forEach((k, i) => $$(SIDE_BLOCKS.find(b => b[0] === k)[2]).forEach(el => { el.style.order = i + 1; }));
+  $('.side-foot').style.order = 100;
+}
+const TOOL_PINS = [['listen', '聴いた記録'], ['export', '一覧を書き出す'], ['ytm', 'YouTube Music 照合'], ['obs', '配信（OBS）'],
+  ['lan', 'スマホ・ほかの PC から使う'], ['bt', 'スマホの音をこの PC で']];
+const navPins = new Set(JSON.parse(localStorage.getItem('mp.navPins') || '[]'));
+function renderToolsNav() {
+  const list = TOOL_PINS.filter(([k]) => navPins.has(k));
+  $('#toolsNav').hidden = !list.length;
+  $('#toolsNav').innerHTML = list.map(([k, l]) => `<button data-pin="${k}">${l}</button>`).join('');
+  updateChrome();
+}
+$('#toolsNav').onclick = e => {
+  const k = e.target.closest('[data-pin]')?.dataset.pin;
+  if (!k) return;
+  if (k === 'listen') { navigate('listening'); return; }
+  localStorage.setItem('mp.toolTab', k);
+  openSettings('tools');
+};
+function renderNavOrderOpts() {
+  $('#navPins').innerHTML = TOOL_PINS.map(([k, l]) => `<label class="check"><input type="checkbox" data-pinopt="${k}" ${navPins.has(k) ? 'checked' : ''}> ${l}</label>`).join('');
+  $('#navOrder').innerHTML = navOrder.map((k, i) => `<li><span>${esc(SIDE_BLOCKS.find(b => b[0] === k)[1])}</span>
+    <button class="ghost mini" data-ord="${i}" data-dir="-1" ${i ? '' : 'disabled'} title="上へ">↑</button><button class="ghost mini" data-ord="${i}" data-dir="1" ${i < navOrder.length - 1 ? '' : 'disabled'} title="下へ">↓</button></li>`).join('');
+}
+$('#navPins').onchange = e => {
+  const k = e.target.dataset.pinopt;
+  if (!k) return;
+  if (e.target.checked) navPins.add(k); else navPins.delete(k);
+  localStorage.setItem('mp.navPins', JSON.stringify([...navPins]));
+  renderToolsNav();
+};
+$('#navOrder').onclick = e => {
+  const b = e.target.closest('[data-ord]');
+  if (!b) return;
+  const i = +b.dataset.ord, j = i + +b.dataset.dir;
+  [navOrder[i], navOrder[j]] = [navOrder[j], navOrder[i]];
+  localStorage.setItem('mp.navOrder', JSON.stringify(navOrder));
+  applyNavOrder();
+  renderNavOrderOpts();
+};
+$('#navOrderReset').onclick = () => {
+  localStorage.removeItem('mp.navOrder');
+  navOrder = loadNavOrder();
+  applyNavOrder();
+  renderNavOrderOpts();
+};
 function renderNavOpts() {
+  renderNavOrderOpts();
   $('#navOpts').innerHTML = NAV_ITEMS.map(([k, l]) => `<label class="check"><input type="checkbox" data-navk="${k}" ${NAV_HIDE.has(k) ? '' : 'checked'}> ${l}</label>`).join('');
   $('#musicNavGrouped').checked = musicNavGrouped;
   const hidden = S.pls.filter(p => PL_HIDE.has(p.id));
@@ -10467,7 +10524,7 @@ const toggleSide = () => {
 narrowMQ.addEventListener('change', () => setDrawer(false));
 document.addEventListener('mousedown', e => { if ($('.app').classList.contains('side-open') && !e.target.closest('.side, #btnSide, .menu')) setDrawer(false); });
 $('.side').addEventListener('click', e => {
-  if (narrowMQ.matches && e.target.closest('button[data-nav], button[data-tab], button[data-kindhead], #plNav button, #labelNav button, #ratingNav button, #devNav button, #nowplayingNav button, #listeningNav button')) setTimeout(() => setDrawer(false), 80);
+  if (narrowMQ.matches && e.target.closest('button[data-nav], button[data-tab], button[data-kindhead], #plNav button, #labelNav button, #ratingNav button, #devNav button, #nowplayingNav button, #toolsNav button')) setTimeout(() => setDrawer(false), 80);
 });
 $('#btnSide').onclick = toggleSide;
 document.addEventListener('keydown', e => {
@@ -10475,6 +10532,8 @@ document.addEventListener('keydown', e => {
 });
 renderMusicNav();
 applySide();
+applyNavOrder();
+renderToolsNav();
 
 $('#nav').onclick = async e => {
   if (e.target.closest('[data-subtoggle]')) { SIDE.music = !SIDE.music; applySide(); updateChrome(); return; }

@@ -94,6 +94,9 @@ input[type=range] { accent-color: var(--accent); padding: 0; border: 0; backgrou
 .side .fold-head.closed .fold { transform: rotate(-90deg); }
 /* プレイリスト・ラベル・評価の見出し：ほかの項目と同じ大きさ。名前を押すと一覧 */
 .side-sec.fold-head { font-size: inherit; letter-spacing: 0; color: var(--text); padding: 10px 8px 0; gap: 4px; }
+.nav-order { margin: 4px 0 8px; padding-left: 22px; max-width: 420px; }
+.nav-order li { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+.nav-order li span { flex: 1; }
 .fold-title { flex: 1; display: flex; align-items: center; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
 .fold-title:hover { background: var(--bg3); }
 .fold-title.on { background: var(--sel); color: #fff; }
@@ -106,12 +109,12 @@ input[type=range] { accent-color: var(--accent); padding: 0; border: 0; backgrou
 #nav .subnav button.on { background: #232b40; color: #fff; }
 .side-sec .mini { padding: 0 6px; font-size: 15px; line-height: 1.3; color: var(--muted); }
 .side-sec .mini:hover, .side-sec .mini.drop { color: var(--text); background: var(--sel); }
-#nowplayingNav, #nav, #listeningNav, #plNav, #labelNav, #ratingNav { display: flex; flex-direction: column; padding: 0 8px; gap: 1px; }
+#nowplayingNav, #nav, #toolsNav, #plNav, #labelNav, #ratingNav { display: flex; flex-direction: column; padding: 0 8px; gap: 1px; }
 #plNav, #labelNav, #ratingNav { overflow-y: auto; min-height: 0; flex: 0 1 auto; }
-#nowplayingNav button, #nav button, #listeningNav button, #plNav button, #labelNav button, #ratingNav button { text-align: left; background: transparent; border-color: transparent; padding: 7px 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+#nowplayingNav button, #nav button, #toolsNav button, #plNav button, #labelNav button, #ratingNav button { text-align: left; background: transparent; border-color: transparent; padding: 7px 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 #plNav button span:first-child, #labelNav button span:first-child, #ratingNav button span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#nowplayingNav button:hover, #nav button:hover, #listeningNav button:hover, #plNav button:hover, #labelNav button:hover, #ratingNav button:hover { background: var(--bg3); }
-#nowplayingNav button.on, #nav button.on, #listeningNav button.on, #plNav button.on, #labelNav button.on, #ratingNav button.on { background: var(--sel); color: #fff; }
+#nowplayingNav button:hover, #nav button:hover, #toolsNav button:hover, #plNav button:hover, #labelNav button:hover, #ratingNav button:hover { background: var(--bg3); }
+#nowplayingNav button.on, #nav button.on, #toolsNav button.on, #plNav button.on, #labelNav button.on, #ratingNav button.on { background: var(--sel); color: #fff; }
 /* 種類（ミュージック・ポッドキャスト・ASMR など）の見出し。開くのは見ている種類だけ */
 .side.open-music .caret.off { transform: none; }
 #nav .mv-head .caret { transform: none; }
@@ -1089,7 +1092,7 @@ dialog code { background: var(--bg); border: 1px solid var(--line); border-radiu
 .search-tip[hidden] { display: none; }
 .search-tip code { background: var(--bg3); border-radius: 4px; padding: 0 4px; }
 .cv-url { width: 100%; margin-top: 6px; font-size: 12px; }
-[data-theme="light"] #nav button.on, [data-theme="light"] #nav .subnav button.on, [data-theme="light"] #nowplayingNav button.on, [data-theme="light"] #listeningNav button.on, [data-theme="light"] #plNav button.on,
+[data-theme="light"] #nav button.on, [data-theme="light"] #nav .subnav button.on, [data-theme="light"] #nowplayingNav button.on, [data-theme="light"] #toolsNav button.on, [data-theme="light"] #plNav button.on,
 [data-theme="light"] .vtabs button.on, [data-theme="light"] .queue-btn.on, [data-theme="light"] .org-tabs button.on { background: var(--sel); color: var(--accent2); font-weight: 600; }
 [data-theme="light"] .cast-btn.on, [data-theme="light"] .cast-btn:hover { background: var(--sel); color: var(--accent2); }
 /* 整理を開いているあいだの左のメニュー（設定と同じ並び） */
