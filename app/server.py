@@ -3221,9 +3221,11 @@ class RemoteHandler(Handler):
             if what == 'album':
                 return self._json(remote_lib.album(lib, arg('key')))
             if what == 'artists':
-                return self._json({'artists': remote_lib.artists(lib)})
+                return self._json({'artists': remote_lib.artists(lib, arg('by', 'alias'))})
             if what == 'artist':
-                return self._json(remote_lib.artist(lib, arg('name')))
+                return self._json(remote_lib.artist(lib, arg('name'), arg('by', 'alias')))
+            if what == 'info':
+                return self._json(remote_lib.info(lib, int(arg('id', '0') or 0)))
             if what == 'playlists':
                 return self._json({'playlists': remote_lib.playlists(lib)})
             if what == 'playlist':

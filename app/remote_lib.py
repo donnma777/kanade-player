@@ -145,9 +145,25 @@ def _primary(name, groups):
     return name
 
 
-def artists(lib):
+ARTIST_BY = ('album', 'track', 'alias', 'composer', 'lyricist')
+
+
+def _by_names(t, by, groups):
+    """by の分け方での、その曲の人（名義は代表名に）。album＝アルバムアーティスト、track＝曲のアーティスト、composer・lyricist＝作曲者・作詞者"""
+    v = {'album': a_artist(t), 'track': t.get('artist') or t.get('albumartist'), 'composer': t.get('composer'), 'lyricist': t.get('lyricist')}.get(by)
+    return [_primary(v, groups)] if v else []
+
+
+def artists(lib, by='alias'):
+    """アーティストの一覧。by は PC のアーティストのタブと同じ分け方（alias＝名義ごと：曲とアルバムのアーティストの両方を名義でまとめる）"""
     groups = _groups(lib)
     m = {}
+    if by in ARTIST_BY and by != 'alias':
+        for t in tracks(lib):
+            for p in _by_names(t, by, groups):
+                e = m.setdefault(p, {'name': p, 'count': 0, 'art': t['id']})
+                e['count'] += 1
+        return sorted(m.values(), key=lambda a: norm(a['name']))
     for t in tracks(lib):
         # 曲のアーティストとアルバムアーティストの両方から（コンピレーション・ゲストの人も出るように）。名義は代表名にまとめる
         for p in {_primary(n, groups) for n in (t.get('artist'), t.get('albumartist')) if n}:
@@ -164,14 +180,50 @@ def _person_words(name, groups, units=True):
     return [k]
 
 
-def artist(lib, name):
-    """その人の曲（登録した名義・参加しているユニットも。アーティスト・アルバムアーティスト・作曲者・作詞者）"""
-    words = [w for w in _person_words(name, _groups(lib)) if w]
-    hit = [t for t in tracks(lib) if any(_name_in(norm(t.get(f)), w) for f in ('artist', 'albumartist', 'composer', 'lyricist') for w in words)]
+def artist(lib, name, by='alias'):
+    """その人の曲。名義ごと（alias）なら登録した名義・参加しているユニットも（アーティスト・アルバムアーティスト・作曲者・作詞者）。
+    ほかの分け方なら、その分け方で同じ人の曲だけ（作曲者なら作曲した曲）"""
+    groups = _groups(lib)
+    if by in ARTIST_BY and by != 'alias':
+        hit = [t for t in tracks(lib) if name in _by_names(t, by, groups)]
+    else:
+        words = [w for w in _person_words(name, groups) if w]
+        hit = [t for t in tracks(lib) if any(_name_in(norm(t.get(f)), w) for f in ('artist', 'albumartist', 'composer', 'lyricist') for w in words)]
     al = _albums_of(hit)
     al.sort(key=lambda a: (a['year'] or '9999', norm(a['album'])))
     hit.sort(key=lambda t: (norm(t.get('album')), order(t)))
     return {'name': name, 'albums': al, 'tracks': [item(t) for t in hit[:500]], 'count': len(hit)}
+
+
+def info(lib, tid):
+    """基本情報（スマホの画面に出す [見出し, 値] の並び）"""
+    import os
+    from datetime import datetime
+    import library
+    t = next((x for x in _all(lib) if x['id'] == tid), None) or lib.get(tid)
+    if not t:
+        return {'title': '', 'rows': []}
+    day = lambda s: datetime.fromtimestamp(s).strftime('%Y/%m/%d %H:%M') if s else ''
+    mmss = lambda s: f'{int(s) // 3600}:{int(s) % 3600 // 60:02d}:{int(s) % 60:02d}' if s >= 3600 else f'{int(s) // 60}:{int(s) % 60:02d}'
+    size = t.get('size') or 0
+    dur = t.get('duration') or 0
+    fmt = (t.get('format') or os.path.splitext(t['path'])[1].lstrip('.')).upper()
+    sound = ' · '.join(x for x in [fmt, f"{round(size * 8 / dur / 1000)} kbps" if size and dur else '',
+                                   f"{(t.get('sample_rate') or 0) / 1000:g} kHz" if t.get('sample_rate') else '',
+                                   f"{t['bits']} bit" if t.get('bits') else ''] if x)
+    no = lambda n, tot: f'{n}' + (f' / {tot}' if tot else '') if n else ''
+    rows = [('タイトル', t.get('title') or os.path.splitext(t.get('file') or '')[0]), ('アーティスト', t.get('artist')),
+            ('アルバム', t.get('album') + ('（フォルダの名前）' if t.get('album_auto') else '') if t.get('album') else ''),
+            ('アルバムアーティスト', t.get('albumartist')), ('作曲者', t.get('composer')), ('作詞者', t.get('lyricist')),
+            ('ジャンル', t.get('genre')), ('年', str(t.get('year') or '')[:10]),
+            ('曲番号', no(t.get('track'), t.get('tracktotal'))), ('ディスク', no(t.get('disc'), t.get('disctotal'))),
+            ('種類', library.KINDS.get(t.get('kind', 'music'), t.get('kind'))), ('長さ', mmss(dur) if dur else ''), ('音', sound),
+            ('大きさ', (f'{size / 1e6:.1f} MB' if size >= 1e6 else f'{max(1, round(size / 1e3))} KB') if size else ''), ('評価', '★' * (t.get('rating') or 0)),
+            ('ラベル', '・'.join(t.get('labels') or [])), ('再生回数', f"{t.get('play_count') or 0}回"),
+            ('最後に再生', day(t.get('last_played'))), ('追加した日', day(t.get('added'))),
+            ('続きの位置', mmss(resume_of(t)) if resume_of(t) else ''),
+            ('ファイル', os.path.basename(t['path'])), ('フォルダ', os.path.dirname(t['path']))]
+    return {'title': rows[0][1], 'rows': [[k, str(v)] for k, v in rows if v]}
 
 
 def album(lib, key):
