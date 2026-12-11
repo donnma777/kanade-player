@@ -57,13 +57,20 @@ async function api(path, body) {
 }
 
 let toastTimer;
-function toast(msg, err = false) {
+function toast(msg, err = false, action = null) {
   const el = $('#toast');
   el.textContent = msg;
   el.className = 'toast' + (err ? ' err' : '');
+  if (action) {   // ボタンつき（押すとすぐ閉じる）
+    const b = document.createElement('button');
+    b.className = 'toast-act';
+    b.textContent = action.label;
+    b.onclick = () => { el.hidden = true; action.fn(); };
+    el.append(b);
+  }
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, err ? 6000 : 2500);
+  toastTimer = setTimeout(() => { el.hidden = true; }, err || action ? 6000 : 2500);
 }
 
 function ask(text, yes = 'OK', input = null) {
@@ -521,11 +528,15 @@ function flushResume() {
   const t = S.byId.get(RES.id);
   if (t && Math.abs(RES.cur - RES.saved) >= 1) storeResume(t, RES.cur, RES.dur);
 }
-function clearResume(ids) {
+function clearResume(ids, msg = false) {
   const ts = ids.map(id => S.byId.get(id)).filter(t => t && t.resume_pos);
-  for (const t of ts) { t.resume_pos = null; api('/api/tracks/resume', { id: t.id, pos: 0 }).catch(() => {}); }
+  if (!ts.length) return 0;
+  for (const t of ts) t.resume_pos = null;
+  api('/api/tracks/settings', { ids: ts.map(t => t.id), values: { resume_pos: null } }).catch(e => toast(e.message, true));
   if (RES.id != null && ids.includes(RES.id)) RES.saved = RES.cur;
-  drawRows();
+  if (S.mode === 'list') drawRows();
+  if (msg) toast(`${ts.length}曲の続きの位置を消しました（次は最初から流します）`);
+  return ts.length;
 }
 const kindName = k => S.kindNames[k] || k;
 const kindTitle = () => S.kind === 'music' ? 'ミュージック' : kindName(S.kind);
@@ -1042,6 +1053,7 @@ function renderList(container, ids, opts = {}) {
       setTrackSettings([t.id], { rating: (t.rating || 0) === +star.dataset.r ? 0 : +star.dataset.r });
       return;
     }
+    if (r && e.target.closest('[data-resume-clear]')) { clearResume([S.visible[+r.dataset.i]]); return; }
     if (r && S.pick) { togglePick(S.visible[+r.dataset.i]); return; }
     if (r) clickRow(+r.dataset.i, e);
     const jk = e.target.closest('.jk');
@@ -1396,7 +1408,7 @@ function drawRows() {
       const v = miss ? '（なし）' : String(c.val(t) ?? '');
       const fromFile = k === 'title' && !t.title;   // タグに曲名がないので、ファイル名を出している
       const tip = fromFile ? `タグに曲名がないので、ファイル名を出しています（${t.file}）` : k === 'title' ? t.file : v;
-      const res = k === resumeCol && resumeAt(t) ? `<i class="resume-mark" title="${fmt(t.resume_pos)} まで聴きました。次はその少し前から流します">続き ${fmt(t.resume_pos)}</i>` : '';
+      const res = k === resumeCol && resumeAt(t) ? `<i class="resume-mark" title="${fmt(t.resume_pos)} まで聴きました。次はその少し前から流します">続き ${fmt(t.resume_pos)}<b data-resume-clear title="続きの位置を消す（次は最初から）">×</b></i>` : '';
       return `<span class="c-${k}${c.num ? ' r' : ''}${miss ? ' missing' : ''}${fromFile ? ' from-file' : ''}" title="${esc(tip)}">${res}${esc(v)}</span>`;
     }).join('');
     html += `<div class="${cls}" data-i="${i}" draggable="true" style="top:${i * ROW}px">${cells}</div>`;
@@ -2276,11 +2288,12 @@ function showAlbum(c) {
   c.innerHTML = `<div class="detail fill">${detailHead({
     kind: 'アルバム', title: a.album || '（アルバムなし）', cover: albumArt(a.tracks, 'cover'),
     sub: `<a href="#" data-h="artist" style="color:inherit">${esc(a.artist || '不明なアーティスト')}</a>${a.year ? ' · ' + esc(a.year) : ''} · ${a.tracks.length}曲 · ${fmt(sum(a.tracks, t => t.duration))} · ${fmtSize(sum(a.tracks, t => t.size))}${pfChip}`,
-    buttons: headButtons(pickBtn + '<button data-h="edit">アルバムのタグを編集</button>'),
+    buttons: headButtons(pickBtn + (a.tracks.some(resumeAt) ? `<button data-h="unresume" title="この作品の曲の続きの位置を消します（次は最初から）">続きを消す（${a.tracks.filter(resumeAt).length}曲）</button>` : '') + '<button data-h="edit">アルバムのタグを編集</button>'),
   })}${picking ? '<div class="order-hint pick-bar" id="pickBar"></div>' : ''}</div>`;
   const d = c.firstElementChild;
   bindHead(d, ids, {
     pick: () => { S.pick = picking ? null : { key, ids: [] }; render(); },
+    unresume: () => { clearResume(a.tracks.map(t => t.id), true); render(); },
     edit: async () => { await setSel(new Set(a.tracks.map(t => t.id))); openPanel('tags'); },
     artist: () => navigate('group', { type: 'artist', value: a.artist }),
     pfall: () => { S.arg = key; render(); },
@@ -3912,7 +3925,7 @@ function playCurrent(autoplay = true, startAt = 0) {
   if (t.isVideo) { RES.id = null; playVideoItem(t, autoplay, startAt); return; }
   if (!startAt && autoplay && resumeAt(t)) {
     startAt = Math.max(0, resumeAt(t) - 3);   // 少し前から（どこまで聴いたか分かるように）
-    toast(`続きから再生します（${fmt(startAt)}）`);
+    toast(`続きから再生します（${fmt(startAt)}）`, false, { label: '最初から', fn: () => { clearResume([t.id]); if (curItem()?.id === t.id) seekTo(0); } });
   }
   RES.id = t.id; RES.cur = RES.saved = startAt; RES.dur = t.duration || 0;
   hideVideo();   // 曲に移ったら、動画は閉じる
@@ -7271,6 +7284,15 @@ function renderResumeKinds() {
   const box = $('#resumeKinds');
   if (!box) return;
   box.innerHTML = Object.keys(S.kindNames).map(k => `<label class="check"><input type="checkbox" data-rk="${k}"${S.resumeKinds.includes(k) ? ' checked' : ''}> ${esc(kindName(k))}</label>`).join('');
+  const n = S.allTracks.filter(t => t.resume_pos).length;
+  const clr = $('#resumeClearAll');
+  clr.textContent = `覚えている続きの位置をすべて消す（${n}曲）`;
+  clr.disabled = !n;
+  clr.onclick = async () => {
+    if (!(await ask(`${n}曲の続きの位置を消します。次からは最初から流します。よろしいですか？`, '消す'))) return;
+    clearResume(S.allTracks.filter(t => t.resume_pos).map(t => t.id), true);
+    renderResumeKinds();
+  };
   box.onchange = async () => {
     const kinds = $$('[data-rk]', box).filter(x => x.checked).map(x => x.dataset.rk);
     try {
