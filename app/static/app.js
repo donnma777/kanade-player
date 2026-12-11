@@ -572,16 +572,6 @@ function tagKindRow(ts) {
       ${Object.keys(S.kindNames).map(k => `<option value="${k}"${cur === k ? ' selected' : ''}>${esc(kindName(k))}</option>`).join('')}
     </select></label>`;
 }
-function kindMenu(ids) {
-  const ts = ids.map(id => S.byId.get(id)).filter(t => t && !t.isVideo);
-  if (!ts.length) return null;
-  const same = ts.every(t => kindOf(t) === kindOf(ts[0])) ? kindOf(ts[0]) : null;
-  const manual = ts.some(t => t.kind_set);
-  return { label: '種類', sub: [
-    ...Object.keys(S.kindNames).map(k => ({ label: `${same === k ? '●' : '　'} ${kindName(k)}`, fn: () => setTracksKind(ts.map(t => t.id), k) })),
-    ...(manual ? [{ sep: true }, { label: 'フォルダ・ジャンルから決める（手で選んだのをやめる）', fn: () => setTracksKind(ts.map(t => t.id), null) }] : []),
-  ] };
-}
 
 let pollTimer = null;
 async function pollStatus() {
@@ -3173,7 +3163,6 @@ function trackMenu(ids, { inPlaylist = false, noTags = false, top = null, editTa
     { sep: true },
     { label: 'ファイルの操作', sub: [
       { label: '基本情報を見る', fn: info || (() => openPanel('tags', false)), disabled: !ids.length },
-      ...[kindMenu(ids)].filter(Boolean),
       ...(noTags ? [] : [{ label: ids.length > 1 ? `タグを編集（${ids.length}曲）` : 'タグを編集', fn: editTags || (() => openPanel('tags')) }]),
       { label: ids.length > 1 ? `ファイルをコピー（${ids.length}曲）` : 'ファイルをコピー', fn: () => copyFiles(ids), disabled: !ids.length },
       { label: ids.length > 1 ? `共有…（${ids.length}曲）` : '共有…', fn: () => shareFiles(ids), disabled: !ids.length || !S.app },
