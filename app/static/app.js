@@ -558,6 +558,20 @@ async function setTracksKind(ids, kind) {
     toast(kind ? `${ids.length}曲を「${kindName(kind)}」にしました` : `${ids.length}曲の種類を、フォルダ・ジャンルから決めるように戻しました`);
   } catch (e) { toast(e.message, true); }
 }
+// 基本情報・タグの編集の「種類」の欄。自動（フォルダ・ジャンルから）か、手で選んだ種類
+function tagKindRow(ts) {
+  ts = ts.filter(t => t && !t.isVideo);
+  if (!ts.length) return '';
+  const sets = new Set(ts.map(t => t.kind_set || ''));
+  const cur = sets.size === 1 ? [...sets][0] : null;
+  const autoKinds = [...new Set(ts.filter(t => !t.kind_set).map(t => kindName(kindOf(t))))];
+  const autoLabel = `自動（フォルダ・ジャンルから${autoKinds.length === 1 ? `：${autoKinds[0]}` : ''}）`;
+  return `<label class="tag-kind" title="このアプリの中だけの分け方です（ファイルは書き換えません）。自動にすると、設定のフォルダの種類・ジャンルから決めます">種類
+    <select id="tagKind">${cur === null ? '<option value="" selected disabled>（曲ごとに違う）</option>' : ''}
+      <option value=""${cur === '' ? ' selected' : ''}>${esc(autoLabel)}</option>
+      ${Object.keys(S.kindNames).map(k => `<option value="${k}"${cur === k ? ' selected' : ''}>${esc(kindName(k))}</option>`).join('')}
+    </select></label>`;
+}
 function kindMenu(ids) {
   const ts = ids.map(id => S.byId.get(id)).filter(t => t && !t.isVideo);
   if (!ts.length) return null;
@@ -3155,11 +3169,11 @@ function trackMenu(ids, { inPlaylist = false, noTags = false, top = null, editTa
     { label: 'プレイリストに追加', sub: playlistSubmenu(ids) },
     ...(inPlaylist ? [{ label: 'プレイリストから外す', fn: removeFromPlaylist }] : []),
     ...labelMenu(ids),
-    ...[kindMenu(ids)].filter(Boolean),
     ...filterMenu(ids),
     { sep: true },
     { label: 'ファイルの操作', sub: [
       { label: '基本情報を見る', fn: info || (() => openPanel('tags', false)), disabled: !ids.length },
+      ...[kindMenu(ids)].filter(Boolean),
       ...(noTags ? [] : [{ label: ids.length > 1 ? `タグを編集（${ids.length}曲）` : 'タグを編集', fn: editTags || (() => openPanel('tags')) }]),
       { label: ids.length > 1 ? `ファイルをコピー（${ids.length}曲）` : 'ファイルをコピー', fn: () => copyFiles(ids), disabled: !ids.length },
       { label: ids.length > 1 ? `共有…（${ids.length}曲）` : '共有…', fn: () => shareFiles(ids), disabled: !ids.length || !S.app },
@@ -6583,10 +6597,11 @@ function renderTagPanelWith(tsBase, info, extra) {
     <div class="tag-file">${multi ? `${ts.length}曲をまとめて編集（空欄にした欄は消えます。触っていない欄はそのまま）` : esc(ts[0].title || ts[0].file)}</div>
     <div class="tag-stars stars" title="評価（このアプリだけに保存。同じ★をもう一度押すと消える）">${starsHtml(same('rating'))}</div>
     <div class="tag-labels" title="ラベル（自分で自由に付ける。検索の label:〇〇・条件のプレイリストで使えます）"></div>
+    ${tagKindRow(ts)}
     <div class="tag-tabs">${TAG_TABS.map(([k, l]) => `<button data-tt="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${S.tagEdit ? '' : `<div class="view-note">${PB.tagQuickEditLock
-      ? '見るだけの状態です。★とラベルも変更するには下の「✎ 編集する」を押してください。'
-      : 'ほかのタグは見るだけです。★とラベルはこの画面で直接変更できます。'}</div>`}
+      ? '見るだけの状態です。★・ラベル・種類も変更するには下の「✎ 編集する」を押してください。'
+      : 'ほかのタグは見るだけです。★・ラベル・種類はこの画面で直接変更できます。'}</div>`}
     <fieldset class="tag-fs" ${S.tagEdit ? '' : 'disabled'}>
     <section class="tt" data-tsec="play" ${tab === 'play' ? '' : 'hidden'}>
       <p class="muted tt-note">このアプリだけの設定です（ファイルは書き換えません）。下の「保存」で決まります。${multi ? `<b>選んだ ${ts.length}曲すべて</b>に同じ設定をします。` : ''}</p>
@@ -6701,6 +6716,12 @@ ${S.tagEdit ? '' : '<p class="muted tt-note">書き出しとコピーは今の�
   const jsonTabSave = () => { const b = $('#tagSave'); if (b) b.hidden = S.tagTab === 'json'; };
   jsonTabSave();
   if (!multi) bindPictures(body, tsBase[0]);
+  // 種類（★・ラベルと同じく、このアプリだけ。選んだらすぐ保存）
+  const kindSel = $('#tagKind', body);
+  if (kindSel) kindSel.onchange = () => {
+    if (!S.tagEdit && PB.tagQuickEditLock) { renderPanel(); toast('下の「✎ 編集する」を押してから変えてください'); return; }
+    setTracksKind(T.ids, kindSel.value || null);
+  };
   // 評価
   renderTagLabels($('.tag-labels', body), T.ids);
   $('.tag-stars', body).onclick = e => {
