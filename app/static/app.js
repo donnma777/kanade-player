@@ -722,6 +722,7 @@ function updateChrome() {
   $$('#setSide [data-ss]').forEach(b => b.classList.toggle('on', b.dataset.ss === (S.view === 'organize' ? 'org' : S.arg)));
   $$('#plNav button').forEach(b => b.classList.toggle('on', S.view === 'playlist' && +b.dataset.pl === S.arg));
   $$('#plNav button[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === S.view));
+  $('#btnPlAll').classList.toggle('on', S.view === 'playlists');
   $('#btnLabelAll').classList.toggle('on', S.view === 'label-list');
   $('#btnRatingAll').classList.toggle('on', S.view === 'rating-list');
   updateLabelNavActive();
@@ -2715,17 +2716,16 @@ for (const el of [$('#plNav'), $('#btnNewPl')]) {
     }
   });
 }
-$('#btnPlAll').onclick = e => { e.stopPropagation(); navigate('playlists'); };
-$('#btnLabelAll').onclick = e => {
+// プレイリスト・ラベル・評価の見出し：名前を押すと一覧、▾ で開く・たたむ
+const listHead = (sel, view, clear) => { $(sel).onclick = e => {
+  if (e.target.closest('.fold')) return;   // ▾ は下の fold-head（開く・たたむ）へ
   e.stopPropagation();
-  S.search = ''; $('#search').value = '';
-  navigate('label-list');
-};
-$('#btnRatingAll').onclick = e => {
-  e.stopPropagation();
-  S.search = ''; $('#search').value = '';
-  navigate('rating-list');
-};
+  if (clear) { S.search = ''; $('#search').value = ''; }
+  navigate(view);
+}; };
+listHead('#btnPlAll', 'playlists', false);
+listHead('#btnLabelAll', 'label-list', true);
+listHead('#btnRatingAll', 'rating-list', true);
 $('#btnNewPl').onclick = e => {
   e.stopPropagation();
   const r = e.currentTarget.getBoundingClientRect();
@@ -10453,6 +10453,7 @@ function applySide() {
 $$('.fold-head').forEach(h => {
   h.addEventListener('click', e => {
     if (e.target.closest('button')) return;  // 「＋」は別
+    if (h.querySelector('.fold-title') && !e.target.closest('.fold')) return;   // 名前は一覧へ（listHead）
     SIDE[h.dataset.fold] = !SIDE[h.dataset.fold];
     applySide();
   });
