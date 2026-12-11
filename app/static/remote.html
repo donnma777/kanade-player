@@ -43,6 +43,7 @@
   .nav-ttl { font-size: 18px; font-weight: 700; padding: 6px 10px 12px; }
   .nav button { display: block; width: 100%; text-align: left; background: transparent; padding: 11px 12px; font-size: 15px; border-radius: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .nav button.on { background: var(--bg3); color: var(--text); font-weight: 600; }
+  .nav .nav-now small { display: block; font-size: 12px; color: var(--muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
   .nav-sec { font-size: 12px; color: var(--muted); padding: 14px 12px 4px; }
   /* 鳴らす場所：1 つのボタンで PC ⇄ この機械 を切り替える */
   .mode-btn { display: flex; align-items: center; gap: 10px; width: calc(100% - 8px); margin: 0 4px 10px; text-align: left; padding: 10px 12px; background: var(--bg3); }
@@ -182,6 +183,8 @@
 <aside class="drawer left" id="left">
   <div class="nav-ttl">Kanade</div>
   <nav class="nav" id="nav">
+    <button id="navNow" class="nav-now" title="再生中の画面を開く（操作・歌詞・キュー）">再生中<small id="navNowSub"></small></button>
+    <div class="nav-sec">ライブラリ</div>
     <button data-v="songs">曲</button><button data-v="albums">アルバム</button><button data-v="artists">アーティスト</button>
     <button data-v="genres">ジャンル</button><button data-v="years">年</button><button data-v="folders">フォルダ</button>
     <div class="nav-sec">よく使う</div>
@@ -282,6 +285,7 @@ $('#mini').onclick = e => { if (!e.target.closest('button')) openFull(); };
 $('#fullClose').onclick = () => history.back();
 $('#fullQueue').onclick = () => { history.back(); setTimeout(() => drawer('right', true), 60); };
 $('#mPlay').onclick = () => $('#play').click();
+$('#navNow').onclick = () => { drawer(null, false); openFull(); };   // 左のメニューの「再生中」
 $('#mNext').onclick = () => $('#next').click();
 $('#mPrev').onclick = () => $('#prev').click();
 
@@ -297,6 +301,7 @@ function render() {
   $('#play').textContent = playing ? '❚❚' : '▶';
   $('#mArt').style.backgroundImage = art ? `url("${art}")` : ''; $('#mArt').textContent = art ? '' : '♪';
   $('#mTitle').textContent = $('#title').textContent; $('#mArtist').textContent = t.artist || '';
+  $('#navNowSub').textContent = t.title ? `${playing ? '▶ ' : '❚❚ '}${t.title}` : '何も再生していません';
   $('#mPlay').textContent = playing ? '❚❚' : '▶';
   $('#shuffle').classList.toggle('on', mode === 'remote' && !!ST.shuffle); $('#repeat').classList.toggle('on', mode === 'remote' && ST.repeat && ST.repeat !== 'off');
   $('#repeat').textContent = mode === 'remote' && ST.repeat === 'one' ? '↻¹' : '↻';
