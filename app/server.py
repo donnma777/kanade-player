@@ -3179,6 +3179,7 @@ class RemoteHandler(Handler):
         self._role, self._perms, self._hide = '', {}, set()
         import remote_lib
         remote_lib.use_hidden(())   # 同じつながり（スレッド）で続けて来るので、毎回もどす
+        remote_lib.use_guest(False)
         url = urlparse(self.path)
         if not write and url.path in ('/', '/remote', '/remote.webmanifest', '/static/icon.png'):
             return
@@ -3194,6 +3195,7 @@ class RemoteHandler(Handler):
             self._role, self._perms = 'guest', LanRemote.guest_perms(c)
             self._hide = set(LanRemote.guest_hide(c))
             remote_lib.use_hidden(self._hide)
+            remote_lib.use_guest(True)
         else:
             raise ApiError(403, '合言葉が違います（QR コードを読み直してください）')
 
@@ -3252,9 +3254,17 @@ class RemoteHandler(Handler):
                 return self._json(remote_lib.artist(lib, arg('name'), arg('by', 'alias')))
             if what == 'info':
                 o = remote_lib.info(lib, int(arg('id', '0') or 0))
-                if self._role != 'owner' and isinstance(o, dict) and o.get('rows'):   # ゲストには PC のフォルダの場所を見せない
-                    o['rows'] = [r for r in o['rows'] if r[0] != 'フォルダ']
+                if self._role != 'owner' and isinstance(o, dict) and o.get('rows'):   # ゲストには PC のフォルダの場所・ラベル（自分のメモ）を見せない
+                    o['rows'] = [r for r in o['rows'] if r[0] not in ('フォルダ', 'ラベル')]
                 return self._json(o)
+            if what == 'labels':
+                self._need()
+                return self._json({'labels': remote_lib.labels(lib)})
+            if what == 'label':
+                self._need()
+                return self._json(remote_lib.label(lib, arg('name')))
+            if what == 'rated':
+                return self._json({'tracks': remote_lib.rated(lib)})
             if what == 'playlists':
                 return self._json({'playlists': remote_lib.playlists(lib)})
             if what == 'playlist':
@@ -3551,6 +3561,18 @@ class RemoteHandler(Handler):
             lib.set_user([tid], {'rating': max(0, min(5, int(b.get('rating') or 0)))})
             EVENTS.publish('subsonic', {}, to='main')
             return self._json({'ok': True})
+        if path == '/r/labels':
+            # ラベルを足す・外す（自分用の合言葉だけ。名前を変える・消すは PC で）
+            self._need()
+            b = self._body()
+            ids = [int(i) for i in (b.get('ids') or []) if str(i).isdigit() and lib.get(int(i))][:5000]
+            if not ids:
+                raise ApiError(400, '曲がありません')
+            self.labels_api({'ids': ids, 'add': [str(x) for x in b.get('add') or []][:20], 'remove': [str(x) for x in b.get('remove') or []][:20]})
+            import remote_lib
+            remote_lib.forget()
+            EVENTS.publish('subsonic', {}, to='main')
+            return
         if path == '/r/resume':
             # この機械で聴いたときの、続きから再生する位置（pos 0 で消す。ids でまとめて消す）。ゲストは残さない
             self._need()

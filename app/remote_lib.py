@@ -33,6 +33,11 @@ def forget():
 _local = threading.local()
 
 
+def use_guest(on):
+    """ゲスト用の合言葉の問い合わせか（ラベルは自分のメモなので、ゲストには出さない）"""
+    _local.guest = bool(on)
+
+
 def use_hidden(kinds):
     """この問い合わせで見せない種類（ゲスト用の合言葉で、PC の設定で隠した種類）。どの一覧・検索にも出さない"""
     _local.hide = set(kinds or ())
@@ -88,7 +93,8 @@ def item(t):
     return {'id': t['id'], 'title': t.get('title') or os.path.splitext(t.get('file') or '')[0],
             'artist': t.get('artist') or t.get('albumartist') or '', 'album': t.get('album') or '', 'duration': t.get('duration') or 0,
             'rating': t.get('rating') or 0, 'kind': t.get('kind', 'music'), 'resume': resume_of(t), 'size': t.get('size') or 0,
-            'resume_on': t.get('kind', 'music') in RESUME_KINDS}
+            'resume_on': t.get('kind', 'music') in RESUME_KINDS,
+            'labels': [] if getattr(_local, 'guest', False) else (t.get('labels') or [])}
 
 
 def _albums_of(ts):
@@ -256,6 +262,28 @@ def playlist(lib, pid):
         return {'name': '', 'tracks': []}
     by = {t['id']: t for t in _all(lib)}
     return {'name': p['name'], 'tracks': [item(by[i]) for i in p['ids'] if i in by]}
+
+
+def labels(lib):
+    """ラベルの一覧（種類に関係なく全部。曲の数と、ジャケットに使う曲）"""
+    out = {}
+    for t in _all(lib):
+        for n in t.get('labels') or []:
+            e = out.setdefault(n, {'name': n, 'count': 0, 'art': t['id']})
+            e['count'] += 1
+    return sorted(out.values(), key=lambda e: norm(e['name']))
+
+
+def label(lib, name):
+    ts = [t for t in _all(lib) if name in (t.get('labels') or [])]
+    ts.sort(key=lambda t: (norm(a_artist(t)), norm(t.get('album')), order(t)))
+    return {'name': name, 'tracks': [item(t) for t in ts]}
+
+
+def rated(lib):
+    """★を付けた曲（いま見ている種類。★の多い順）"""
+    ts = sorted([t for t in tracks(lib) if t.get('rating')], key=lambda t: (-(t.get('rating') or 0), norm(a_artist(t)), norm(t.get('album')), order(t)))
+    return [item(t) for t in ts]
 
 
 def top(lib):

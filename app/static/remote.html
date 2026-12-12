@@ -35,7 +35,7 @@
   .hd button { background: transparent; font-size: 20px; padding: 6px 10px; flex: none; }
   .hd b { flex: 1; min-width: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .hd .guest-badge { flex: none; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
-  body.no-rate #nowStars, body.no-rate .sheet .stars, body.no-pl #plBtn { display: none !important; }
+  body.no-rate .sheet .stars, body.no-pl #plBtn { display: none !important; }
   body.lock-pc #shuffle, body.lock-pc #prev, body.lock-pc #play, body.lock-pc #next, body.lock-pc #repeat,
   body.lock-pc #mPrev, body.lock-pc #mPlay, body.lock-pc #mNext, body.lock-pc #rates, body.lock-pc #rateBtn,
   body.lock-pc #karaBtn, body.lock-pc #eqBtn, body.lock-pc #sleepBtn, body.lock-pc .vol { display: none !important; }
@@ -116,6 +116,10 @@
   .stars button.on { color: #ffcc4d; background: transparent; }
   .sheet .stars { justify-content: flex-start; margin: 0; }
   .row .rt { color: #ffcc4d; font-size: 11px; margin-left: 4px; }
+  .row .lb { display: inline-block; font-size: 10px; line-height: 1.5; padding: 0 6px; margin-left: 4px; border-radius: 8px; background: var(--bg3); color: var(--muted); }
+  .sheet .lbls { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 8px; }
+  .sheet .lbls .lb { font-size: 12px; padding: 2px 10px; border-radius: 10px; background: var(--bg3); color: var(--muted); }
+  body.no-rate #nowStars { pointer-events: none; }
   .row .res { color: var(--accent); font-size: 11px; margin-left: 6px; }
   /* キュー：≡ をつかんで並べ替える */
   .row .qh { touch-action: none; user-select: none; -webkit-user-select: none; color: var(--muted); padding: 8px 4px 8px 2px; font-size: 18px; line-height: 1; cursor: grab; }
@@ -211,8 +215,11 @@
     <button data-v="genres">ジャンル</button><button data-v="years">年</button><button data-v="folders">フォルダ</button>
     <div class="nav-sec">よく使う</div>
     <button data-v="top">よく聴く</button><button data-v="recent">最近追加</button>
+    <button data-v="rated">★ 評価した曲</button>
     <div class="nav-sec">プレイリスト</div>
     <div id="plNav"></div>
+    <div class="nav-sec" id="lbSec" hidden>ラベル</div>
+    <div id="lbNav"></div>
   </nav>
 </aside>
 <!-- 右：鳴らす場所の切り替えとキュー -->
@@ -768,7 +775,7 @@ const LIB = { view: localStorage.getItem('kanade.view') || 'albums', albumSort: 
 let lists = [];   // 画面に出している曲の一覧（押した曲から続けて流す）
 function trackRows(ts, listNo, base = 0) {
   return ts.map((t, j) => { const i = base + j; return `<div class="row" data-l="${listNo}" data-t="${i}"><span class="pick-n" hidden></span><div class="thumb" style="${thumb(t.id)}"></div>
-    <div class="m"><b>${esc(t.title)}</b><small>${esc([t.artist, t.album].filter(Boolean).join(' — '))}${t.plays ? ` · ${t.plays}回` : ''}${t.resume ? `<span class="res">続き ${fmt(t.resume)}</span>` : ''}</small></div>
+    <div class="m"><b>${esc(t.title)}</b><small>${esc([t.artist, t.album].filter(Boolean).join(' — '))}${t.plays ? ` · ${t.plays}回` : ''}${t.rating ? `<span class="rt">${'★'.repeat(t.rating)}</span>` : ''}${(t.labels || []).map(x => `<span class="lb">${esc(x)}</span>`).join('')}${t.resume ? `<span class="res">続き ${fmt(t.resume)}</span>` : ''}</small></div>
     <button class="more" data-more="${listNo}:${i}">⋯</button></div>`; }).join('');
 }
 // ジャンル・年・フォルダの行
@@ -780,7 +787,7 @@ const videoRows = vs => vs.map(v => `<div class="row" data-video="${esc(v.id)}">
 const groupPage = (back, a, icon) => back + `<div class="head"><div class="ph" style="${thumb(a.tracks[0]?.id)}">${a.tracks[0] ? '' : icon}</div><div><div class="ttl">${esc(a.name)}</div><small>${a.count}曲${a.albums.length ? ` · アルバム ${a.albums.length}枚` : ''}</small></div></div>`
   + listActs(0) + (a.albums.length ? '<div class="sec">アルバム</div>' + albumCards(a.albums) : '') + '<div class="sec">曲</div>' + trackRows(a.tracks, 0);
 const ARTIST_BY = [['alias', '名義ごと'], ['album', 'アルバムアーティスト'], ['track', '曲のアーティスト'], ['composer', '作曲者'], ['lyricist', '作詞者']];
-const VIEWS = { now: '再生中', songs: '曲', albums: 'アルバム', artists: 'アーティスト', genres: 'ジャンル', years: '年', folders: 'フォルダ', top: 'よく聴く', recent: '最近追加' };
+const VIEWS = { rated: '★ 評価した曲', now: '再生中', songs: '曲', albums: 'アルバム', artists: 'アーティスト', genres: 'ジャンル', years: '年', folders: 'フォルダ', top: 'よく聴く', recent: '最近追加' };
 // アルバムは「ジャケットを並べる」か「1 行ずつ」（名前が長くても全部読める）。どの画面のアルバムも同じ切り替え
 function albumCards(al) {
   if (LIB.albumMode === 'list') return `<div class="al-list">${al.map(a => `<div class="row" data-album="${esc(a.key)}"><div class="thumb" style="${thumb(a.art)}"></div><div class="m"><b>${esc(a.album)}</b><small>${esc(a.artist)}${a.year ? ' · ' + esc(a.year) : ''}${a.count ? ` · ${a.count}曲` : ''}</small></div></div>`).join('')}</div>`;
@@ -874,7 +881,7 @@ async function libRender() {
   const box = $('#libView');
   const top = LIB.stack[LIB.stack.length - 1];
   const q = $('#q').value.trim();
-  $('#viewTitle').textContent = top ? top.title : q ? `「${q}」を探す` : LIB.view.startsWith('pl:') ? LIB.plNames[LIB.view] || 'プレイリスト' : VIEWS[LIB.view] || 'アルバム';
+  $('#viewTitle').textContent = top ? top.title : q ? `「${q}」を探す` : LIB.view.startsWith('pl:') ? LIB.plNames[LIB.view] || 'プレイリスト' : LIB.view.startsWith('lb:') ? `ラベル「${LIB.view.slice(3)}」` : VIEWS[LIB.view] || 'アルバム';
   document.querySelectorAll('#nav [data-v]').forEach(b => b.classList.toggle('on', !q && !top && b.dataset.v === LIB.view));
   document.body.classList.toggle('now-view', !q && !top && LIB.view === 'now');
   lists = [];
@@ -941,7 +948,17 @@ async function libRender() {
       renderQueue();
       return;
     }
-    if (LIB.view.startsWith('pl:')) {   // 左のメニューのプレイリスト
+    if (LIB.view.startsWith('lb:')) {   // 左のメニューのラベル（種類に関係なく全部）
+      const p = await lget('/r/lib/label?name=' + encodeURIComponent(LIB.view.slice(3)));
+      lists[0] = p.tracks;
+      box.innerHTML = `<div class="head"><div class="ph" style="${thumb(p.tracks[0]?.id)}"></div><div><div class="ttl">${esc(p.name)}</div><small>ラベル · ${p.tracks.length}曲</small></div></div>` + (p.tracks.length ? listActs(0) + trackRows(p.tracks, 0) : '<div class="msg">このラベルの曲はありません</div>');
+    } else if (LIB.view === 'rated') {   // ★を付けた曲（★の多い順に、★ごとに分けて）
+      const r = await lget('/r/lib/rated');
+      lists[0] = r.tracks;
+      let html = '', last = -1;
+      r.tracks.forEach((t, i) => { if (t.rating !== last) { last = t.rating; html += `<div class="sec">${'★'.repeat(t.rating)}</div>`; } html += trackRows([t], 0, i); });
+      box.innerHTML = r.tracks.length ? `<div class="crumb"><span style="color:var(--muted);font-size:13px">${r.tracks.length}曲</span></div>` + listActs(0) + html : '<div class="msg">★を付けた曲はまだありません</div>';
+    } else if (LIB.view.startsWith('pl:')) {   // 左のメニューのプレイリスト
       const p = await lget('/r/lib/playlist?id=' + LIB.view.slice(3));
       lists[0] = p.tracks;
       box.innerHTML = `<div class="head"><div class="ph" style="${thumb(p.tracks[0]?.id)}"></div><div><div class="ttl">${esc(p.name)}</div><small>${p.tracks.length}曲</small></div></div>` + (p.tracks.length ? listActs(0) + trackRows(p.tracks, 0) : '<div class="msg">曲がありません</div>');
@@ -1028,6 +1045,12 @@ async function loadPlaylists() {
     const r = await lget('/r/lib/playlists');
     r.playlists.forEach(p => { LIB.plNames['pl:' + p.id] = p.name; });
     $('#plNav').innerHTML = r.playlists.map(p => `<button data-v="pl:${p.id}">${esc(p.name)}</button>`).join('') || '<div class="nav-sec" style="padding-top:2px">ありません</div>';
+    if (G.role !== 'guest') {   // ラベル（自分のメモなので、ゲストには出さない）
+      const lb = (await lget('/r/lib/labels')).labels;
+      LIB.labels = lb.map(x => x.name);
+      $('#lbSec').hidden = !lb.length;
+      $('#lbNav').innerHTML = lb.map(x => `<button data-v="lb:${esc(x.name)}">${esc(x.name)}<small style="color:var(--muted);margin-left:6px">${x.count}</small></button>`).join('');
+    }
     document.querySelectorAll('#nav [data-v]').forEach(b => b.classList.toggle('on', !$('#q').value.trim() && !LIB.stack.length && b.dataset.v === LIB.view));
   } catch {}
 }
@@ -1050,12 +1073,35 @@ function act(ts, how, start = 0) {
     toast(how === 'play' ? 'この機械で再生します' : 'キューに足しました');
   }
 }
+// ラベルを足す・外す（押すと付ける・外す。新しいラベルも作れる）。名前を変える・消すは PC で
+async function editLabels(t, add, remove) {
+  try {
+    const r = await fetch('/r/labels', { method: 'POST', headers: { 'X-Kanade-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [t.id], add, remove }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.error || 'ラベルを変えられませんでした'); return; }
+    const nt = (j.tracks || []).find(x => x && x.id === t.id);
+    t.labels = nt ? nt.labels || [] : (t.labels || []).filter(x => !remove.includes(x)).concat(add.filter(x => !(t.labels || []).includes(x)));
+    for (const ls of lists) for (const x of ls || []) if (x.id === t.id) x.labels = t.labels;
+    toast(add.length ? `「${add.join('・')}」を付けました` : `「${remove.join('・')}」を外しました`);
+    loadPlaylists();
+    libRender();
+  } catch { toast('ラベルを変えられませんでした'); }
+}
+function labelSheet(t) {
+  const has = t.labels || [];
+  const names = [...new Set([...has, ...(LIB.labels || [])])];
+  pickSheet(`「${t.title}」のラベル`, [
+    { label: '＋ 新しいラベル', fn: () => { const v = prompt('付けるラベル', ''); if (v && v.trim()) editLabels(t, [v.trim()], []); } },
+    ...names.map(n => ({ label: has.includes(n) ? `✓ ${n}（押すと外す）` : n, on: has.includes(n), fn: () => has.includes(n) ? editLabels(t, [], [n]) : editLabels(t, [n], []) })),
+  ]);
+}
 function sheet(t, list, i) {
   const sh = document.createElement('div'); sh.className = 'sheet';
   sh.innerHTML = `<div class="ttl">${esc(t.title)}</div>` + (can('rate') ? `<div class="stars">${starsHtml(t.rating || 0)}</div>` : '')
     + (pcOk() ? '<button data-h="from">ここから続けて再生</button><button data-h="one">この曲だけ再生</button>' : '')
     + (queueOk() ? '<button data-h="next">次に再生</button><button data-h="queue">キューの最後に足す</button>' : '')
     + (can('playlist') ? '<button data-h="pl">プレイリストに足す</button>' : '')
+    + (G.role !== 'guest' ? `<button data-h="labels">ラベル${(t.labels || []).length ? `（${t.labels.map(esc).join('・')}）` : 'を付ける'}</button>` : '')
     + '<button data-h="info">基本情報</button>'
     + (can('save') ? `<button data-h="save">⤓ この機械に保存${t.size ? `（${fmtSize(t.size)}）` : ''}</button>` : '')
     + (t.resume && G.role !== 'guest' ? `<button data-h="unresume">続きの位置を消す（${fmt(t.resume)}）</button>` : '')
@@ -1068,6 +1114,7 @@ function sheet(t, list, i) {
     if (h === 'unresume') { clearResume([t]); return; }
     if (h === 'save') { saveFiles([t]); return; }
     if (h === 'info') { showInfo(t.id); return; }
+    if (h === 'labels') { labelSheet(t); return; }
     if (h === 'from') act(list, 'play', i);
     else if (h === 'one') act([t], 'play');
     else if (h === 'next' || h === 'queue') act([t], h);
