@@ -228,6 +228,8 @@ const SEARCH_FIELDS = {
   year: { names: ['year', '年'], num: t => parseInt(t.year, 10) },
   rating: { names: ['rating', '評価'], num: t => t.rating || 0, atLeast: true },
   plays: { names: ['plays', '回数'], num: t => t.play_count || 0, atLeast: true },
+  // 長さ（秒。len:>=300・長さ:<3:30・len:2分-5分）
+  len: { names: ['len', 'length', '長さ'], num: t => t.duration || 0, dur: true },
   bits: { names: ['bits', 'bit'], num: t => t.bits || 0, atLeast: true },
   khz: { names: ['khz'], num: t => (t.sample_rate || 0) / 1000, atLeast: true },
   // 何日前か（played:<30 ＝ 30 日以内に再生、added:<7 ＝ 7 日以内に追加）。再生したことがなければ ∞
@@ -241,6 +243,12 @@ const SEARCH_FLAGS = {
 const FIELD_BY_NAME = {};
 for (const [k, f] of Object.entries(SEARCH_FIELDS)) for (const n of f.names) FIELD_BY_NAME[normStr(n)] = k;
 
+// 長さの書き方（3:30・1:02:03・5分・90秒・2分30秒）を秒に
+const durToSec = v => String(v)
+  .replace(/(\d+):(\d{1,2}):(\d{1,2})/g, (_, h, m, s) => +h * 3600 + +m * 60 + +s)
+  .replace(/(\d+):(\d{1,2})/g, (_, m, s) => +m * 60 + +s)
+  .replace(/(\d+(?:\.\d+)?)分(?:(\d+)秒)?/g, (_, m, s) => Math.round(+m * 60 + (+s || 0)))
+  .replace(/(\d+(?:\.\d+)?)秒/g, '$1');
 // 「年:2010-2015」「>=4」などを判定の関数に
 function numTest(v, atLeast) {
   let m;
@@ -291,7 +299,7 @@ function tokenTests(tokens) {
       if (!v) continue;
       if (f.person) test = personTest(v);
       else if (f.num) {
-        const nt = numTest(v, f.atLeast);
+        const nt = numTest(f.dur ? durToSec(v) : v, f.atLeast);
         test = nt ? t => nt(f.num(t)) : () => false;
       } else if (f.exact) test = t => f.get(t).some(x => normStr(x) === v);
       // 「artist:^DECO」＝で始まる、「artist:=DECO*27」＝と同じ
@@ -2522,6 +2530,7 @@ const COND_FIELDS = {
   year: { label: '年', kind: 'years' },
   rating: { label: '評価', kind: 'stars' },
   plays: { label: '再生回数', kind: 'plays' },
+  len: { label: '長さ', kind: 'len', ops: [['ge', '以上'], ['lt', '未満']] },
   played: { label: '最後に再生した日', kind: 'days', ops: [['in', '以内に再生した'], ['out', '再生していない（その期間）']] },
   added: { label: '追加した日', kind: 'days', ops: [['in', '以内に追加した'], ['out', 'より前に追加した']] },
   hr: { label: 'ハイレゾ', kind: 'flag', ops: [['yes', 'ハイレゾだけ'], ['no', 'ハイレゾ以外']] },
@@ -2545,6 +2554,7 @@ function condToQuery(c) {
   if (f.kind === 'years') return `year:${c.a}-${c.b}`;
   if (f.kind === 'stars') return `rating:${c.v}`;
   if (f.kind === 'plays') return `plays:${{ le: '<=', eq: '=' }[c.op] || '>='}${c.v}`;
+  if (f.kind === 'len') return `len:${c.op === 'lt' ? '<' : '>='}${c.v}`;
   if (f.kind === 'days') return `${c.op === 'out' ? '-' : ''}${c.f}:<${c.v}`;
   if (f.kind === 'flag') return `${c.op === 'no' ? '-' : ''}${c.f}`;
   return '';
@@ -2573,6 +2583,7 @@ function queryToConds(q) {
     else if (k === 'year' && !neg && /^\d{4}$/.test(v)) out.push({ f: 'year', a: +v, b: +v });
     else if (k === 'rating' && !neg && /^[1-5]$/.test(v)) out.push({ f: 'rating', v: +v });
     else if (k === 'plays' && !neg && (m = /^(>=|<=|=)?(\d+)$/.exec(v))) out.push({ f: 'plays', op: m[1] === '<=' ? 'le' : m[1] === '=' ? 'eq' : 'ge', v: +m[2] });
+    else if (k === 'len' && !neg && (m = /^(>=|<)(\d+)$/.exec(durToSec(v)))) out.push({ f: 'len', op: m[1] === '<' ? 'lt' : 'ge', v: +m[2] });
     else if ((k === 'played' || k === 'added') && (m = /^<(\d+)$/.exec(v))) out.push({ f: k, op: neg ? 'out' : 'in', v: +m[1] });
     else return null;
   }
@@ -2584,7 +2595,7 @@ function yearRange() {
 }
 function newCond(f) {
   const [y0, y1] = yearRange();
-  return { artist: { f, op: 'has', v: '' }, year: { f, a: y0, b: y1 }, rating: { f, v: 4 }, plays: { f, op: 'ge', v: 3 },
+  return { artist: { f, op: 'has', v: '' }, year: { f, a: y0, b: y1 }, rating: { f, v: 4 }, plays: { f, op: 'ge', v: 3 }, len: { f, op: 'ge', v: 300 },
     played: { f, op: 'in', v: 30 }, added: { f, op: 'in', v: 30 }, hr: { f, op: 'yes' }, lossless: { f, op: 'yes' },
     format: { f, v: 'flac' }, kind: { f, op: 'is', v: S.kind } }[f] || { f, op: 'has', v: '' };
 }
@@ -2611,6 +2622,9 @@ function renderConds(box, conds, onChange) {
     } else if (f.kind === 'plays') {
       w = `<input type="range" data-k="v" min="0" max="${maxPlays}" value="${c.v}"><b>${c.v}</b>回
         <select data-k="op">${[['ge', '以上'], ['le', '以下'], ['eq', 'ちょうど']].map(([k, l]) => `<option value="${k}"${(c.op || 'ge') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    } else if (f.kind === 'len') {   // 分と秒で入れる（中は秒）
+      w = `<input type="number" class="len-in" data-k="lm" min="0" max="999" value="${Math.floor(c.v / 60)}" > 分 <input type="number" class="len-in" data-k="ls" min="0" max="59" value="${c.v % 60}" > 秒
+        <select data-k="op">${f.ops.map(([k, l]) => `<option value="${k}"${(c.op || 'ge') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
     } else if (f.kind === 'days') {
       const idx = Math.max(0, DAY_STEPS.findIndex(d => d >= c.v));
       w = `<input type="range" data-k="days" min="0" max="${DAY_STEPS.length - 1}" value="${idx}"><b>${dayLabel(c.v)}</b>
@@ -2634,7 +2648,11 @@ function renderConds(box, conds, onChange) {
     }
     const k = e.target.dataset.k;
     if (!k) return;
-    if (k === 'days') { c.v = DAY_STEPS[+e.target.value]; e.target.nextElementSibling.textContent = dayLabel(c.v); }
+    if (k === 'lm' || k === 'ls') {
+      const r = e.target.closest('.rule-row');
+      c.v = Math.max(0, (+r.querySelector('[data-k="lm"]').value || 0) * 60 + Math.min(59, +r.querySelector('[data-k="ls"]').value || 0));
+    }
+    else if (k === 'days') { c.v = DAY_STEPS[+e.target.value]; e.target.nextElementSibling.textContent = dayLabel(c.v); }
     else if (k === 'a' || k === 'b') {
       c[k] = +e.target.value;
       if (c.a > c.b) { if (k === 'a') c.b = c.a; else c.a = c.b; renderConds(box, conds, onChange); onChange(); return; }

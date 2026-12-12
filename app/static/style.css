@@ -243,6 +243,7 @@ label.field input, label.field select { font-size: 13px; }
 .rule-row .rf { width: 150px; flex: none; }
 .rule-row .rv { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .rule-row .rv input:not([type=range]) { flex: 1; min-width: 120px; }
+.rule-row .rv input.len-in { flex: none; min-width: 0; width: 64px; }
 .rule-row .rv input[type=range] { flex: 1; min-width: 80px; accent-color: var(--accent); }
 .rule-row .rv b { min-width: 3em; font-variant-numeric: tabular-nums; }
 .rule-row .rng { display: flex; align-items: center; gap: 6px; flex: 1; }
