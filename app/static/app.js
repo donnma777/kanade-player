@@ -672,6 +672,7 @@ async function navigate(view, arg = null, push = true, scroll = 0) {
     localStorage.setItem('mp.tab', view);
     if (KIND_TABS[S.kind] !== view) { KIND_TABS[S.kind] = view; localStorage.setItem('mp.kindTabs', JSON.stringify(KIND_TABS)); }
   }
+  if (MV_VIEWS.includes(view) && !MV_VIEWS.includes(S.view) && typeof openSection === 'function' && !SIDE.mv) openSection('mv');
   S.view = view; S.arg = arg;
   S.plFilter = null;   // プレイリストの中の絞り込み（アルバム・アーティストなどのタブから）は、画面を移ったら外す
   S.sort = { key: null, dir: 1 };
@@ -737,9 +738,8 @@ function updateChrome() {
   $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab
     ? (lib && b.dataset.tab === S.tab) || (mv && b.dataset.tab === mvTab())
     : b.dataset.nav === 'library' ? lib && (b.classList.contains('kind-head') ? !SIDE.music : musicNavGrouped) : !lib && !mv && b.dataset.nav === S.view));
-  // ミュージックビデオ：見ているあいだだけ ビデオ・アーティスト を開く
-  const mvSub = $('#mvSub');
-  if (mvSub) { mvSub.hidden = !mv; $('#nav .mv-head .caret')?.classList.toggle('open', mv); }
+  // ミュージックビデオ：たたんでいるときは見出しを光らせる（種類の見出しと同じ）
+  $('#nav .mv-head')?.classList.toggle('on', mv && !SIDE.mv);
   $('#nowplayingNav [data-nav="nowplaying"]').classList.toggle('on', S.view === 'nowplaying');
   requestAnimationFrame(dockVideo);   // 描き終わったあと、再生中の画面なら MV をジャケットの場所へ
   const setMode = S.view === 'organize' || S.view === 'settings';
@@ -10497,8 +10497,8 @@ function renderMusicNav() {
       : tabs;
   // ミュージックビデオ：種類とは別の見出し（動画が 1 本もなければ出さない）
   const nv = (S.videos || []).length;
-  const mvNav = nv ? `<button data-nav="videos" class="kind-head mv-head" title="ミュージックビデオ（読み込むフォルダの中の動画）"><span><i class="caret">▸</i>ミュージックビデオ</span><span class="n">${nv.toLocaleString()}</span></button>
-    <div class="subnav" id="mvSub" hidden><button data-tab="videos">ビデオ</button><button data-tab="vartists">アーティスト</button></div>` : '';
+  const mvNav = nv ? `<button data-nav="videos" class="kind-head mv-head" title="ミュージックビデオ（読み込むフォルダの中の動画）"><span><i class="caret" data-mvtoggle title="開く・たたむ">▸</i>ミュージックビデオ</span><span class="n">${nv.toLocaleString()}</span></button>
+    <div class="subnav" id="mvSub"><button data-tab="videos">ビデオ</button><button data-tab="vartists">アーティスト</button></div>` : '';
   $('#nav').innerHTML = `${grouped}${mvNav}<button data-nav="cd" id="navCd"${cdHidden ? ' hidden' : ''} title="CD を取り込む">CD の取り込み <span class="badge cd-badge" id="cdBadge">${esc(cdBadge)}</span></button>`;
   $('#nav').dataset.ready = '1';
   applyNavHide();
@@ -10624,6 +10624,7 @@ delete SIDE.lib;
 const FOLDS = ['tools', 'pl', 'labels', 'rating'];
 function openSection(k) {
   SIDE.music = k === 'music';
+  SIDE.mv = k === 'mv';
   for (const o of FOLDS) SIDE[o] = o === k;
   applySide();
   updateChrome();
@@ -10631,6 +10632,7 @@ function openSection(k) {
 function applySide() {
   $('.app').classList.toggle('no-side', !!SIDE.hidden);
   $('.side').classList.toggle('open-music', !!SIDE.music);
+  $('.side').classList.toggle('open-mv', !!SIDE.mv);
   for (const k of FOLDS) {
     const closed = !SIDE[k] && (k !== 'tools' || toolsGrouped);   // 便利機能を見出しにまとめていないときは、たたまない
     $(`.fold-head[data-fold="${k}"]`).classList.toggle('closed', closed);
@@ -10663,13 +10665,14 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleSide(); }
 });
 // 前の版で 2 つ以上開いたままなら、1 つにする（種類 → プレイリスト → ほかの順に残す）
-{ const keep = SIDE.music ? 'music' : ['pl', ...FOLDS].find(k => SIDE[k]); if (keep) { SIDE.music = keep === 'music'; for (const o of FOLDS) SIDE[o] = o === keep; } }
+{ const keep = SIDE.music ? 'music' : SIDE.mv ? 'mv' : ['pl', ...FOLDS].find(k => SIDE[k]); if (keep) { SIDE.music = keep === 'music'; SIDE.mv = keep === 'mv'; for (const o of FOLDS) SIDE[o] = o === keep; } }
 renderMusicNav();
 applySide();
 applyNavOrder();
 renderToolsNav();
 
 $('#nav').onclick = async e => {
+  if (e.target.closest('[data-mvtoggle]')) { if (SIDE.mv) { SIDE.mv = false; applySide(); updateChrome(); } else openSection('mv'); return; }
   if (e.target.closest('[data-subtoggle]')) { if (SIDE.music) { SIDE.music = false; applySide(); updateChrome(); } else openSection('music'); return; }
   const kh = e.target.closest('[data-kindhead]');
   if (kh) { openSection('music'); setKind(kh.dataset.kindhead); return; }
@@ -10678,6 +10681,7 @@ $('#nav').onclick = async e => {
   const b = e.target.closest('button[data-nav]');
   if (!b) return;
   if (b.dataset.nav === 'library') openSection('music');
+  if (b.classList.contains('mv-head')) openSection('mv');
   navigate(b.dataset.nav === 'library' ? S.tab : b.dataset.nav);
 };
 $('#nowplayingNav').onclick = () => navigate('nowplaying');

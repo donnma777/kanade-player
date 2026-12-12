@@ -111,7 +111,7 @@ body.tool-view #settings .set-head, body.tool-view #setTabs, body.tool-view #set
 [data-fold-body].closed { display: none !important; }
 .kind-start { display: grid; grid-template-columns: max-content max-content; gap: 6px 12px; align-items: center; margin: 4px 0 8px; }
 .subnav { display: none; flex-direction: column; gap: 1px; margin: 1px 0 4px; }
-.side.open-music .subnav { display: flex; }
+.side.open-music #libSub, .side.open-mv #mvSub { display: flex; }
 #nav .subnav button { padding: 5px 10px 5px 30px; font-size: 13px; color: #c3c6cf; }
 #nav .subnav button.on { background: #232b40; color: #fff; }
 .side-sec .mini { padding: 0 6px; font-size: 15px; line-height: 1.3; color: var(--muted); }
@@ -125,7 +125,7 @@ body.tool-view #settings .set-head, body.tool-view #setTabs, body.tool-view #set
 /* 種類（ミュージック・ポッドキャスト・ASMR など）の見出し。開くのは見ている種類だけ */
 .side.open-music .caret.off { transform: none; }
 #nav .mv-head .caret { transform: none; }
-#nav .mv-head .caret.open { transform: rotate(90deg); }
+.side.open-mv #nav .mv-head .caret { transform: rotate(90deg); }
 .mv-only-chip { margin: 0 0 10px; }
 #nav .kind-head .n { color: var(--muted); font-size: 12px; }
 #nav .kind-head.on .n { color: inherit; }
