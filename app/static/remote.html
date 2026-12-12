@@ -51,6 +51,7 @@
   .nav button { display: block; width: 100%; text-align: left; background: transparent; padding: 11px 12px; font-size: 15px; border-radius: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .nav button.on { background: var(--bg3); color: var(--text); font-weight: 600; }
   .nav .nav-now small { display: block; font-size: 12px; color: var(--muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+  body.allkind-view .kinds,
   body.now-view .kinds { display: none; }   /* 再生中の画面では種類は関係ない */
   .seg-by { display: flex; gap: 6px; overflow-x: auto; padding: 0 8px 10px; scrollbar-width: none; }
   .seg-by button { flex: none; padding: 5px 12px; border-radius: 999px; font-size: 13px; background: var(--bg2); border: 1px solid var(--line); color: var(--muted); }
@@ -116,6 +117,9 @@
   .stars button.on { color: #ffcc4d; background: transparent; }
   .sheet .stars { justify-content: flex-start; margin: 0; }
   .row .rt { color: #ffcc4d; font-size: 11px; margin-left: 4px; }
+  .row[hidden] { display: none; }
+  .nav .nav-n { color: var(--muted); margin-left: 6px; font-size: 12px; }
+  .lfilter { display: block; width: calc(100% - 16px); margin: 4px 8px 8px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2, transparent); color: inherit; font-size: 15px; }
   .row .lb { display: inline-block; font-size: 10px; line-height: 1.5; padding: 0 6px; margin-left: 4px; border-radius: 8px; background: var(--bg3); color: var(--muted); }
   .sheet .lbls { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 8px; }
   .sheet .lbls .lb { font-size: 12px; padding: 2px 10px; border-radius: 10px; background: var(--bg3); color: var(--muted); }
@@ -216,10 +220,9 @@
     <div class="nav-sec">よく使う</div>
     <button data-v="top">よく聴く</button><button data-v="recent">最近追加</button>
     <button data-v="rated">★ 評価した曲</button>
-    <div class="nav-sec">プレイリスト</div>
-    <div id="plNav"></div>
-    <div class="nav-sec" id="lbSec" hidden>ラベル</div>
-    <div id="lbNav"></div>
+    <div class="nav-sec">まとめ</div>
+    <button data-v="playlists">プレイリスト<small id="plCount" class="nav-n"></small></button>
+    <button data-v="labels" id="lbBtn" hidden>ラベル<small id="lbCount" class="nav-n"></small></button>
   </nav>
 </aside>
 <!-- 右：鳴らす場所の切り替えとキュー -->
@@ -787,8 +790,15 @@ const videoRows = vs => vs.map(v => `<div class="row" data-video="${esc(v.id)}">
 const groupPage = (back, a, icon) => back + `<div class="head"><div class="ph" style="${thumb(a.tracks[0]?.id)}">${a.tracks[0] ? '' : icon}</div><div><div class="ttl">${esc(a.name)}</div><small>${a.count}曲${a.albums.length ? ` · アルバム ${a.albums.length}枚` : ''}</small></div></div>`
   + listActs(0) + (a.albums.length ? '<div class="sec">アルバム</div>' + albumCards(a.albums) : '') + '<div class="sec">曲</div>' + trackRows(a.tracks, 0);
 const ARTIST_BY = [['alias', '名義ごと'], ['album', 'アルバムアーティスト'], ['track', '曲のアーティスト'], ['composer', '作曲者'], ['lyricist', '作詞者']];
-const VIEWS = { rated: '★ 評価した曲', now: '再生中', songs: '曲', albums: 'アルバム', artists: 'アーティスト', genres: 'ジャンル', years: '年', folders: 'フォルダ', top: 'よく聴く', recent: '最近追加' };
+const VIEWS = { playlists: 'プレイリスト', labels: 'ラベル', rated: '★ 評価した曲', now: '再生中', songs: '曲', albums: 'アルバム', artists: 'アーティスト', genres: 'ジャンル', years: '年', folders: 'フォルダ', top: 'よく聴く', recent: '最近追加' };
 // アルバムは「ジャケットを並べる」か「1 行ずつ」（名前が長くても全部読める）。どの画面のアルバムも同じ切り替え
+// プレイリスト・ラベルの一覧の上の絞り込み（打つとその場で行を隠す）
+const lfilter = (n, what) => n > 8 ? `<input class="lfilter" type="search" placeholder="${what}を絞り込む（${n}件）" autocomplete="off">` : '';
+$('#libView').addEventListener('input', e => {
+  if (!e.target.matches('.lfilter')) return;
+  const w = e.target.value.trim().toLowerCase();
+  e.target.parentNode.querySelectorAll('.row[data-name]').forEach(r => { r.hidden = !!w && !r.dataset.name.toLowerCase().includes(w); });
+});
 function albumCards(al) {
   if (LIB.albumMode === 'list') return `<div class="al-list">${al.map(a => `<div class="row" data-album="${esc(a.key)}"><div class="thumb" style="${thumb(a.art)}"></div><div class="m"><b>${esc(a.album)}</b><small>${esc(a.artist)}${a.year ? ' · ' + esc(a.year) : ''}${a.count ? ` · ${a.count}曲` : ''}</small></div></div>`).join('')}</div>`;
   return `<div class="grid">${al.map(a => `<div class="card" data-album="${esc(a.key)}"><div class="ph" style="${thumb(a.art)}"></div><b>${esc(a.album)}</b><small>${esc(a.artist)}${a.year ? ' · ' + esc(a.year) : ''}</small></div>`).join('')}</div>`;
@@ -884,6 +894,8 @@ async function libRender() {
   $('#viewTitle').textContent = top ? top.title : q ? `「${q}」を探す` : LIB.view.startsWith('pl:') ? LIB.plNames[LIB.view] || 'プレイリスト' : LIB.view.startsWith('lb:') ? `ラベル「${LIB.view.slice(3)}」` : VIEWS[LIB.view] || 'アルバム';
   document.querySelectorAll('#nav [data-v]').forEach(b => b.classList.toggle('on', !q && !top && b.dataset.v === LIB.view));
   document.body.classList.toggle('now-view', !q && !top && LIB.view === 'now');
+  // プレイリスト・ラベルは種類に関係なく全部なので、種類のボタンは出さない
+  document.body.classList.toggle('allkind-view', !q && (top ? ['playlist', 'label'].includes(top.kind) : ['playlists', 'labels'].includes(LIB.view) || /^(pl|lb):/.test(LIB.view)));
   lists = [];
   try {
     if (top) {   // 開いているもの
@@ -904,6 +916,10 @@ async function libRender() {
         const p = await lget('/r/lib/playlist?id=' + top.id);
         lists[0] = p.tracks;
         box.innerHTML = back + `<div class="head"><div class="ph" style="${thumb(p.tracks[0]?.id)}"></div><div><div class="ttl">${esc(p.name)}</div><small>${p.tracks.length}曲</small></div></div>` + listActs(0) + trackRows(p.tracks, 0);
+      } else if (top.kind === 'label') {
+        const p = await lget('/r/lib/label?name=' + encodeURIComponent(top.name));
+        lists[0] = p.tracks;
+        box.innerHTML = back + `<div class="head"><div class="ph" style="${thumb(p.tracks[0]?.id)}"></div><div><div class="ttl">${esc(p.name)}</div><small>ラベル · ${p.tracks.length}曲</small></div></div>` + (p.tracks.length ? listActs(0) + trackRows(p.tracks, 0) : '<div class="msg">このラベルの曲はありません</div>');
       } else if (top.kind === 'genre') {
         const a = await lget('/r/lib/genre?name=' + encodeURIComponent(top.name));
         lists[0] = a.tracks; box.innerHTML = groupPage(back, a, '♪');
@@ -985,10 +1001,14 @@ async function libRender() {
       const r = await lget('/r/lib/artists?by=' + LIB.artistBy);
       box.innerHTML = `<div class="seg-by">${ARTIST_BY.map(([k, l]) => `<button data-by="${k}" class="${k === LIB.artistBy ? 'on' : ''}">${l}</button>`).join('')}</div>`
         + (artistRows(r.artists) || `<div class="msg">${{ composer: '作曲者', lyricist: '作詞者' }[LIB.artistBy] || 'アーティスト'}の入った曲がありません</div>`);
-    } else if (LIB.view === 'playlists') {
+    } else if (LIB.view === 'playlists') {   // 多くても探せるように、上に絞り込み
       const r = await lget('/r/lib/playlists');
-      box.innerHTML = r.playlists.map(p => `<div class="row" data-pl="${p.id}" data-name="${esc(p.name)}"><div class="thumb" style="${thumb(p.art)}"></div><div class="m"><b>${esc(p.name)}</b><small>${p.count}曲</small></div></div>`).join('')
-        || '<div class="msg">プレイリストがありません（自動のプレイリストは PC の画面で）</div>';
+      box.innerHTML = r.playlists.length ? lfilter(r.playlists.length, 'プレイリスト') + r.playlists.map(p => `<div class="row" data-pl="${p.id}" data-name="${esc(p.name)}"><div class="thumb" style="${thumb(p.art)}"></div><div class="m"><b>${esc(p.name)}</b><small>${p.count}曲</small></div></div>`).join('')
+        : '<div class="msg">プレイリストがありません（自動のプレイリストは PC の画面で）</div>';
+    } else if (LIB.view === 'labels') {
+      const r = await lget('/r/lib/labels');
+      box.innerHTML = r.labels.length ? lfilter(r.labels.length, 'ラベル') + r.labels.map(x => `<div class="row" data-lbl="${esc(x.name)}" data-name="${esc(x.name)}"><div class="thumb" style="${thumb(x.art)}"></div><div class="m"><b>${esc(x.name)}</b><small>${x.count}曲</small></div></div>`).join('')
+        : '<div class="msg">ラベルはまだありません（曲の ⋯ から付けられます）</div>';
     } else {
       const r = await lget('/r/lib/' + (['top', 'recent'].includes(LIB.view) ? LIB.view : 'top'));
       lists[0] = r.tracks;
@@ -1044,12 +1064,12 @@ async function loadPlaylists() {
   try {
     const r = await lget('/r/lib/playlists');
     r.playlists.forEach(p => { LIB.plNames['pl:' + p.id] = p.name; });
-    $('#plNav').innerHTML = r.playlists.map(p => `<button data-v="pl:${p.id}">${esc(p.name)}</button>`).join('') || '<div class="nav-sec" style="padding-top:2px">ありません</div>';
+    $('#plCount').textContent = r.playlists.length || '';
     if (G.role !== 'guest') {   // ラベル（自分のメモなので、ゲストには出さない）
       const lb = (await lget('/r/lib/labels')).labels;
       LIB.labels = lb.map(x => x.name);
-      $('#lbSec').hidden = !lb.length;
-      $('#lbNav').innerHTML = lb.map(x => `<button data-v="lb:${esc(x.name)}">${esc(x.name)}<small style="color:var(--muted);margin-left:6px">${x.count}</small></button>`).join('');
+      $('#lbBtn').hidden = false;
+      $('#lbCount').textContent = lb.length || '';
     }
     document.querySelectorAll('#nav [data-v]').forEach(b => b.classList.toggle('on', !$('#q').value.trim() && !LIB.stack.length && b.dataset.v === LIB.view));
   } catch {}
@@ -1171,6 +1191,7 @@ $('#libView').onclick = e => {
     const by = ar.closest('.row') && !LIB.stack.length && !$('#q').value.trim() && LIB.view === 'artists' ? LIB.artistBy : 'alias';
     libOpen({ kind: 'artist', name: ar.dataset.artist, title: ar.dataset.artist, by }); return;
   }
+  const lb = e.target.closest('[data-lbl]'); if (lb) { libOpen({ kind: 'label', name: lb.dataset.lbl, title: lb.dataset.lbl }); return; }
   const pl = e.target.closest('[data-pl]'); if (pl) { libOpen({ kind: 'playlist', id: +pl.dataset.pl, title: pl.dataset.name }); return; }
   const r = e.target.closest('[data-t]'); if (r) act(lists[+r.dataset.l], 'play', +r.dataset.t);   // 押した曲から続けて
 };
