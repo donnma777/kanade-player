@@ -1216,6 +1216,7 @@ function renderLabelNav() {
   const show = names.length > 0;
   head.hidden = !show;
   nav.hidden = !show;
+  $('#labelHeadN').textContent = names.length || '';
   nav.innerHTML = names.map(name => `<button data-label="${esc(name)}" title="${esc(name)}"><span>${esc(name)}</span><span class="n">${S.labels[name]}</span></button>`).join('');
   updateLabelNavActive();
 }
@@ -1236,6 +1237,7 @@ function renderRatingNav() {
   const scroll = nav.scrollTop;
   head.hidden = !ratings.length;
   nav.hidden = !ratings.length;
+  $('#ratingHeadN').textContent = counts.reduce((a, b) => a + b, 0) || '';
   nav.innerHTML = ratings.map(rating => `<button data-rating="${rating}" title="★${rating} の曲"><span class="rating-stars"><b>${'★'.repeat(rating)}</b><i>${'☆'.repeat(5 - rating)}</i></span><span class="n">${counts[rating]}</span></button>`).join('');
   nav.scrollTop = scroll;
   updateRatingNavActive();
@@ -2491,6 +2493,7 @@ function renderPlNav() {
   const nav = $('#plNav');
   const shown = S.pls.filter(p => !PL_HIDE.has(p.id));
   const hid = S.pls.length - shown.length;
+  $('#plHeadN').textContent = S.pls.length || '';
   const smart = [['recent', '最近追加'], ['top', 'よく聴く']];
   const smartHtml = smart.map(([view, label]) => `<button data-nav="${view}">${label}</button>`).join('');
   const smartSep = smart.some(([view]) => !NAV_HIDE.has(view)) ? '<div class="pl-nav-sep"></div>' : '';
@@ -2796,6 +2799,7 @@ const listHead = (sel, view, clear) => { $(sel).onclick = e => {
   if (e.target.closest('.fold')) return;   // ▾ は下の fold-head（開く・たたむ）へ
   e.stopPropagation();
   if (clear) { S.search = ''; $('#search').value = ''; }
+  openSection(sel === '#btnPlAll' ? 'pl' : sel === '#btnLabelAll' ? 'labels' : 'rating');
   navigate(view);
 }; };
 listHead('#btnPlAll', 'playlists', false);
@@ -10529,7 +10533,7 @@ $('#toolsNav').onclick = e => {
   if (k === 'listen') { navigate('listening'); return; }
   navigate('tool', k);   // 設定を開かずに、その機能のページだけ（左のメニューはそのまま）
 };
-$('#btnToolsAll').addEventListener('click', e => { if (!e.target.closest('.fold')) navigate('tool', ''); });
+$('#btnToolsAll').addEventListener('click', e => { if (!e.target.closest('.fold')) { openSection('tools'); navigate('tool', ''); } });
 $('#toolsGrouped').onchange = e => {
   toolsGrouped = e.target.checked;
   localStorage.setItem('mp.toolsGrouped', toolsGrouped ? '1' : '0');
@@ -10616,12 +10620,19 @@ $('#musicNavGrouped').onchange = e => {
 $('#plHiddenBox').onclick = e => { const b = e.target.closest('[data-plshow]'); if (b) setPlHidden(+b.dataset.plshow, false); };
 const SIDE = Object.assign({ music: true, pl: true, labels: true, rating: true, tools: true }, JSON.parse(localStorage.getItem('mp.side') || '{}'));
 delete SIDE.lib;
+// 便利機能・プレイリスト・ラベル・評価：種類と同じく、見出し（名前）を押すとその中だけ開き、ほかはたたむ。▸ はそれだけ開く・たたむ
+const FOLDS = ['tools', 'pl', 'labels', 'rating'];
+function openSection(k) {
+  for (const o of FOLDS) SIDE[o] = o === k;
+  applySide();
+}
 function applySide() {
   $('.app').classList.toggle('no-side', !!SIDE.hidden);
   $('.side').classList.toggle('open-music', !!SIDE.music);
-  for (const k of ['pl', 'labels', 'rating', 'tools']) {
-    $(`.fold-head[data-fold="${k}"]`).classList.toggle('closed', !SIDE[k]);
-    $(`[data-fold-body="${k}"]`).classList.toggle('closed', !SIDE[k]);
+  for (const k of FOLDS) {
+    const closed = !SIDE[k] && (k !== 'tools' || toolsGrouped);   // 便利機能を見出しにまとめていないときは、たたまない
+    $(`.fold-head[data-fold="${k}"]`).classList.toggle('closed', closed);
+    $(`[data-fold-body="${k}"]`).classList.toggle('closed', closed);
   }
   localStorage.setItem('mp.side', JSON.stringify(SIDE));
 }
