@@ -11043,6 +11043,8 @@ async function renderLan(r = null) {
   }
   gc.style.visibility = gurl ? '' : 'hidden';
   $$('#lanGuestPerms [data-gperm]').forEach(c => { c.checked = !!(r.guest_perms || {})[c.dataset.gperm]; });
+  $('#lanGuestKinds').innerHTML = '<label class="check"><input type="checkbox" checked disabled> ミュージック</label>'
+    + (r.kinds || []).map(([k, n]) => `<label class="check"><input type="checkbox" data-ghide="${esc(k)}"${(r.guest_hide || []).includes(k) ? '' : ' checked'}> ${esc(n)}</label>`).join('');
   // 音楽アプリから使う（Subsonic 互換）
   $('#ssOn').checked = r.subsonic;
   $('#ssBox').hidden = !r.subsonic;
@@ -11075,6 +11077,7 @@ $('#lanCopy').onclick = () => navigator.clipboard.writeText($('#lanUrl').textCon
 $('#lanGuestOn').onchange = e => lanSet({ guest_on: e.target.checked });
 $('#lanGuestNewKey').onclick = async () => { if (await ask('ゲスト用の QR コードを作り直しますか？ 前に渡したゲスト用の QR コード・URL は使えなくなります。', '作り直す')) lanSet({ guest_new_token: true }); };
 $('#lanGuestCopy').onclick = () => navigator.clipboard.writeText($('#lanGuestUrl').textContent).then(() => toast('URL をコピーしました'));
+$('#lanGuestKinds').addEventListener('change', () => lanSet({ guest_hide: $$('#lanGuestKinds [data-ghide]').filter(c => !c.checked).map(c => c.dataset.ghide) }));
 $('#lanGuestPerms').addEventListener('change', e => {
   const c = e.target.closest('[data-gperm]');
   if (c) lanSet({ guest_perms: { [c.dataset.gperm]: c.checked } });

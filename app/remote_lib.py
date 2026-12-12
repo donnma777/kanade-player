@@ -19,7 +19,9 @@ def _all(lib):
         if time.time() - _cache['at'] > 20:
             _cache['tracks'] = lib.all()
             _cache['at'] = time.time()
-        return _cache['tracks']
+        ts = _cache['tracks']
+    hide = getattr(_local, 'hide', None)
+    return [t for t in ts if t.get('kind', 'music') not in hide] if hide else ts
 
 
 def forget():
@@ -29,6 +31,11 @@ def forget():
 
 
 _local = threading.local()
+
+
+def use_hidden(kinds):
+    """この問い合わせで見せない種類（ゲスト用の合言葉で、PC の設定で隠した種類）。どの一覧・検索にも出さない"""
+    _local.hide = set(kinds or ())
 
 
 def use_kind(kind):
@@ -200,7 +207,7 @@ def info(lib, tid):
     import os
     from datetime import datetime
     import library
-    t = next((x for x in _all(lib) if x['id'] == tid), None) or lib.get(tid)
+    t = next((x for x in _all(lib) if x['id'] == tid), None) or (None if getattr(_local, 'hide', None) else lib.get(tid))
     if not t:
         return {'title': '', 'rows': []}
     day = lambda s: datetime.fromtimestamp(s).strftime('%Y/%m/%d %H:%M') if s else ''

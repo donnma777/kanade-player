@@ -3176,7 +3176,9 @@ class RemoteHandler(Handler):
     操作の画面のほかは、合言葉（k）がないと何も返さない。Kanade のふつうの画面・API は出さない"""
     def _check(self, write):
         self._dlna_media = self._dlna_server = False   # 同じつながりで続けて来るので、毎回もどす
-        self._role, self._perms = '', {}
+        self._role, self._perms, self._hide = '', {}, set()
+        import remote_lib
+        remote_lib.use_hidden(())   # 同じつながり（スレッド）で続けて来るので、毎回もどす
         url = urlparse(self.path)
         if not write and url.path in ('/', '/remote', '/remote.webmanifest', '/static/icon.png'):
             return
@@ -3190,8 +3192,17 @@ class RemoteHandler(Handler):
             self._role, self._perms = 'owner', dict.fromkeys(GUEST_PERMS, True)
         elif c.get('guest_on') and c.get('guest_token') and secrets.compare_digest(key, c['guest_token']):
             self._role, self._perms = 'guest', LanRemote.guest_perms(c)
+            self._hide = set(LanRemote.guest_hide(c))
+            remote_lib.use_hidden(self._hide)
         else:
             raise ApiError(403, '合言葉が違います（QR コードを読み直してください）')
+
+    def _shown(self, tid):
+        """ゲストに見せない種類の曲なら断る（見つからないことにする）"""
+        if self._hide:
+            t = lib.get(int(tid))
+            if not t or t.get('kind', 'music') in self._hide:
+                raise ApiError(404, '曲が見つかりません')
 
     def _need(self, *perms):
         """ゲストの合言葉なら、許可されている操作か確かめる（どれか一つでも許可されていればよい）"""
@@ -3228,7 +3239,7 @@ class RemoteHandler(Handler):
             remote_lib.use_kind(arg('kind', 'music'))
             if what == 'kinds':
                 hk = hidden_kinds()
-                return self._json({'kinds': remote_lib.kinds(lib, {k: v for k, v in library.KINDS.items() if k not in hk})})
+                return self._json({'kinds': remote_lib.kinds(lib, {k: v for k, v in library.KINDS.items() if k not in hk and k not in self._hide})})
             if what == 'search':
                 return self._json(remote_lib.search(lib, arg('q')))
             if what == 'albums':
@@ -3276,6 +3287,7 @@ class RemoteHandler(Handler):
             return self._json({'tracks': remote_search((q.get('q') or [''])[0])})
         m = re.fullmatch(r'/r/lyrics/(\d+)', path)
         if m:
+            self._shown(m.group(1))
             return self._json(remote_lyrics(m.group(1)))
         if path == '/r/phone':
             self._need()
@@ -3283,14 +3295,17 @@ class RemoteHandler(Handler):
         m = re.fullmatch(r'/r/dl/(\d+)', path)
         if m:
             self._need('save')
+            self._shown(m.group(1))
             return self.download(self._track(m.group(1)))
         if path == '/r/dlzip':
             self._need('save')
             return self.download_zip(q)
         if re.fullmatch(r'/audio/\d+', path):
             self._need('local', 'save')
+            self._shown(path.rsplit('/', 1)[1])
             return Handler.route_get(self, path, q)
         if re.fullmatch(r'/(cover|thumb)/\d+', path):
+            self._shown(path.rsplit('/', 1)[1])
             return Handler.route_get(self, path, q)
         raise ApiError(404, 'not found')
 
@@ -3323,7 +3338,7 @@ class RemoteHandler(Handler):
         """まとめてスマホに保存する（ZIP。縮めない。作りながら送るので、大きさは先に分からない → 送り終えたらつながりを閉じる）"""
         import zipfile
         ids = [int(i) for i in (q.get('ids') or [''])[0].split(',') if i.isdigit()][:3000]
-        ts = [t for t in (lib.get(i) for i in ids) if t and os.path.isfile(t['path'])]
+        ts = [t for t in (lib.get(i) for i in ids) if t and os.path.isfile(t['path']) and t.get('kind', 'music') not in self._hide]
         if not ts:
             raise ApiError(404, '曲が見つかりません')
         name = (q.get('name') or ['Kanade'])[0][:120] or 'Kanade'
@@ -3532,6 +3547,7 @@ class RemoteHandler(Handler):
             tid = int(b.get('id') or 0)
             if not lib.get(tid):
                 raise ApiError(404, '曲が見つかりません')
+            self._shown(tid)
             lib.set_user([tid], {'rating': max(0, min(5, int(b.get('rating') or 0)))})
             EVENTS.publish('subsonic', {}, to='main')
             return self._json({'ok': True})
@@ -3552,6 +3568,8 @@ class RemoteHandler(Handler):
             self._need('playlist')
             b = self._body()
             ids = [int(i) for i in (b.get('ids') or []) if str(i).isdigit() and lib.get(int(i))][:5000]
+            if self._hide:
+                ids = [i for i in ids if lib.get(i).get('kind', 'music') not in self._hide]
             if not ids:
                 raise ApiError(400, '曲がありません')
             name = str(b.get('name') or '').strip()[:200]
@@ -3574,6 +3592,11 @@ class RemoteHandler(Handler):
             arg = b.get('arg')
             if cmd in ('play_ids', 'queue_ids'):
                 arg = {**(arg if isinstance(arg, dict) else {}), 'from': 'remote'}
+                if self._hide:   # ゲストに見せない種類の曲は流さない
+                    ids = [i for i in (arg.get('ids') or []) if str(i).isdigit() and (t := lib.get(int(i))) and t.get('kind', 'music') not in self._hide]
+                    if not ids:
+                        raise ApiError(404, '曲が見つかりません')
+                    arg['ids'] = ids
             remote_command(cmd, arg)
             return self._json({'ok': True})
         raise ApiError(404, 'not found')
@@ -3678,6 +3701,10 @@ class LanRemote:
                 **(lib.get_setting('lan_remote') or {})}
 
     @staticmethod
+    def guest_hide(c):
+        return [k for k in (c.get('guest_hide') or []) if k in library.KINDS and k != 'music']
+
+    @staticmethod
     def guest_perms(c):
         g = c.get('guest_perms') if isinstance(c.get('guest_perms'), dict) else {}
         return {k: bool(g.get(k, GUEST_DEFAULT[k])) for k in GUEST_PERMS}
@@ -3729,6 +3756,7 @@ class LanRemote:
         return {'on': c['on'], 'host': c['host'], 'port': c['port'], 'running': self.server is not None, 'error': self.error,
                 'addresses': self.addresses(), 'url': url,
                 'guest_on': bool(c['guest_on']), 'guest_url': gurl, 'guest_perms': self.guest_perms(c),
+                'guest_hide': self.guest_hide(c), 'kinds': [[k, v] for k, v in library.KINDS.items() if k != 'music'],
                 'subsonic': c['subsonic'], 'ss_user': c['ss_user'], 'ss_pass': c['ss_pass'],
                 'ss_url': f"http://{c['host']}:{c['port']}" if c['host'] else '',
                 'dlna': c['dlna'], 'dlna_name': self.dlna_name(), 'dlna_running': bool(self.ssdp), 'dlna_error': self.dlna_error}
@@ -3785,6 +3813,8 @@ class LanRemote:
             c['guest_on'] = bool(body['guest_on'])
         if body.get('guest_new_token') or (c['guest_on'] and not c['guest_token']):
             c['guest_token'] = secrets.token_urlsafe(18)   # 作り直すと前のゲスト用 QR コードは使えなくなる
+        if isinstance(body.get('guest_hide'), list):
+            c['guest_hide'] = self.guest_hide({'guest_hide': body['guest_hide']})
         if isinstance(body.get('guest_perms'), dict):
             g = self.guest_perms(c)
             g.update({k: bool(v) for k, v in body['guest_perms'].items() if k in GUEST_PERMS})
