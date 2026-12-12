@@ -369,7 +369,8 @@ body.set-search #btnAdvSearch, body.set-search #searchTip { display: none !impor
 .sort-btn:not([hidden]) + .zoom { margin-left: 10px; }
 
 /* 曲の一覧 */
-.tlist { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+/* 列が広くてはみ出すときは、曲の行（.tbody）だけ横にスクロールし、見出しはそれに合わせて動かす（横のバーを 1 本に） */
+.tlist { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; overflow: hidden; }
 .thead, .trow {
   display: grid; align-items: center; gap: 10px; padding: 0 20px;
   grid-template-columns: var(--cols);
@@ -377,7 +378,7 @@ body.set-search #btnAdvSearch, body.set-search #searchTip { display: none !impor
 .thead .col-btn { padding: 0 4px; font-size: 14px; color: var(--muted); line-height: 1; justify-self: end; }
 .thead .col-btn:hover { color: var(--text); }
 .trow .r { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
-.thead { height: 30px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; flex: none; }
+.thead { height: 30px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; flex: none; overflow: hidden; }
 .thead span { cursor: pointer; user-select: none; white-space: nowrap; }
 .thead span:hover { color: var(--text); }
 .thead .num { text-align: right; }

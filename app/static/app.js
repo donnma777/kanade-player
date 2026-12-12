@@ -1035,6 +1035,7 @@ function renderList(container, ids, opts = {}) {
   const tl = container.lastElementChild;
   const body = $('.tbody', tl);
   const head = $('.thead', tl);
+  body.addEventListener('scroll', () => { if (head.scrollLeft !== body.scrollLeft) head.scrollLeft = body.scrollLeft; }, { passive: true });   // 見出しも一緒に横へ
   head.onclick = e => {
     if (e.target.closest('[data-cols]')) {
       const r = e.target.closest('[data-cols]').getBoundingClientRect();
