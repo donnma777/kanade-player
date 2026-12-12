@@ -11031,6 +11031,18 @@ async function renderLan(r = null) {
     try { QrCore.draw(g, QrCore.encode(r.url, 'M'), { margin: 2, fg: '#000000', bg: '#ffffff' }, cv.width); } catch (e) { console.error(e); }
   }
   cv.style.visibility = r.running ? '' : 'hidden';
+  // ゲスト用
+  $('#lanGuestOn').checked = r.guest_on;
+  $('#lanGuestBox').hidden = !r.guest_on;
+  const gurl = r.running ? r.guest_url || '' : '';
+  $('#lanGuestUrl').textContent = gurl;
+  const gc = $('#lanGuestQr'), gg = gc.getContext('2d');
+  gg.clearRect(0, 0, gc.width, gc.height);
+  if (gurl && window.QrCore) {
+    try { QrCore.draw(gg, QrCore.encode(gurl, 'M'), { margin: 2, fg: '#000000', bg: '#ffffff' }, gc.width); } catch (e) { console.error(e); }
+  }
+  gc.style.visibility = gurl ? '' : 'hidden';
+  $$('#lanGuestPerms [data-gperm]').forEach(c => { c.checked = !!(r.guest_perms || {})[c.dataset.gperm]; });
   // 音楽アプリから使う（Subsonic 互換）
   $('#ssOn').checked = r.subsonic;
   $('#ssBox').hidden = !r.subsonic;
@@ -11060,6 +11072,13 @@ $('#ssBox').addEventListener('click', e => {
 $('#lanApply').onclick = () => lanSet({ host: $('#lanHost').value, port: +$('#lanPort').value });
 $('#lanNewKey').onclick = async () => { if (await ask('合言葉を作り直しますか？ 今までの QR コード・URL は使えなくなります。', '作り直す')) lanSet({ new_token: true }); };
 $('#lanCopy').onclick = () => navigator.clipboard.writeText($('#lanUrl').textContent).then(() => toast('URL をコピーしました'));
+$('#lanGuestOn').onchange = e => lanSet({ guest_on: e.target.checked });
+$('#lanGuestNewKey').onclick = async () => { if (await ask('ゲスト用の QR コードを作り直しますか？ 前に渡したゲスト用の QR コード・URL は使えなくなります。', '作り直す')) lanSet({ guest_new_token: true }); };
+$('#lanGuestCopy').onclick = () => navigator.clipboard.writeText($('#lanGuestUrl').textContent).then(() => toast('URL をコピーしました'));
+$('#lanGuestPerms').addEventListener('change', e => {
+  const c = e.target.closest('[data-gperm]');
+  if (c) lanSet({ guest_perms: { [c.dataset.gperm]: c.checked } });
+});
 // 起動するポート
 async function renderPort() {
   try {

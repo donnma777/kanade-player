@@ -3176,6 +3176,7 @@ class RemoteHandler(Handler):
     操作の画面のほかは、合言葉（k）がないと何も返さない。Kanade のふつうの画面・API は出さない"""
     def _check(self, write):
         self._dlna_media = self._dlna_server = False   # 同じつながりで続けて来るので、毎回もどす
+        self._role, self._perms = '', {}
         url = urlparse(self.path)
         if not write and url.path in ('/', '/remote', '/remote.webmanifest', '/static/icon.png'):
             return
@@ -3183,10 +3184,21 @@ class RemoteHandler(Handler):
             return   # Subsonic 互換：中で自分の合言葉（ユーザー名・パスワード）を確かめる。オフなら 404
         if url.path.startswith('/dlna/'):
             return   # DLNA：合言葉のしくみがない。オンのときだけ（中で確かめる）。見るだけで変えることはできない
-        key = self.headers.get('X-Kanade-Key') or (parse_qs(url.query).get('k') or [''])[0]
-        tok = LAN_REMOTE.conf()['token']
-        if not tok or not secrets.compare_digest(str(key), tok):
+        key = str(self.headers.get('X-Kanade-Key') or (parse_qs(url.query).get('k') or [''])[0])
+        c = LAN_REMOTE.conf()
+        if c['token'] and secrets.compare_digest(key, c['token']):
+            self._role, self._perms = 'owner', dict.fromkeys(GUEST_PERMS, True)
+        elif c.get('guest_on') and c.get('guest_token') and secrets.compare_digest(key, c['guest_token']):
+            self._role, self._perms = 'guest', LanRemote.guest_perms(c)
+        else:
             raise ApiError(403, '合言葉が違います（QR コードを読み直してください）')
+
+    def _need(self, *perms):
+        """ゲストの合言葉なら、許可されている操作か確かめる（どれか一つでも許可されていればよい）"""
+        if getattr(self, '_role', '') == 'owner':
+            return
+        if getattr(self, '_role', '') != 'guest' or not any(self._perms.get(p) for p in perms):
+            raise ApiError(403, 'ゲストではこの操作はできません')
 
     def route_get(self, path, q):
         if path == '/':
@@ -3200,7 +3212,10 @@ class RemoteHandler(Handler):
             with open(os.path.join(STATIC, fn), 'rb') as f:
                 return self._send(200, f.read(), 'text/html; charset=utf-8' if fn.endswith('html') else 'image/png',
                                   {'Cache-Control': 'no-cache'})
+        if path == '/r/whoami':
+            return self._json({'role': self._role, 'perms': self._perms})
         if path == '/r/state':
+            self._need('pc', 'queue')
             return self._json(remote_view_state())
         if path.startswith('/r/lib/'):
             # ライブラリを見る・探す（アルバム・アーティスト・プレイリスト・よく聴く・最近追加・検索）
@@ -3225,7 +3240,10 @@ class RemoteHandler(Handler):
             if what == 'artist':
                 return self._json(remote_lib.artist(lib, arg('name'), arg('by', 'alias')))
             if what == 'info':
-                return self._json(remote_lib.info(lib, int(arg('id', '0') or 0)))
+                o = remote_lib.info(lib, int(arg('id', '0') or 0))
+                if self._role != 'owner' and isinstance(o, dict) and o.get('rows'):   # ゲストには PC のフォルダの場所を見せない
+                    o['rows'] = [r for r in o['rows'] if r[0] != 'フォルダ']
+                return self._json(o)
             if what == 'playlists':
                 return self._json({'playlists': remote_lib.playlists(lib)})
             if what == 'playlist':
@@ -3260,13 +3278,19 @@ class RemoteHandler(Handler):
         if m:
             return self._json(remote_lyrics(m.group(1)))
         if path == '/r/phone':
+            self._need()
             return self.phone(q)
         m = re.fullmatch(r'/r/dl/(\d+)', path)
         if m:
+            self._need('save')
             return self.download(self._track(m.group(1)))
         if path == '/r/dlzip':
+            self._need('save')
             return self.download_zip(q)
-        if re.fullmatch(r'/audio/\d+', path) or re.fullmatch(r'/(cover|thumb)/\d+', path):
+        if re.fullmatch(r'/audio/\d+', path):
+            self._need('local', 'save')
+            return Handler.route_get(self, path, q)
+        if re.fullmatch(r'/(cover|thumb)/\d+', path):
             return Handler.route_get(self, path, q)
         raise ApiError(404, 'not found')
 
@@ -3495,6 +3519,7 @@ class RemoteHandler(Handler):
 
     def route_post(self, path, q):
         if path == '/r/phone':
+            self._need()
             return self.phone(q)
         if path.startswith('/dlna/'):
             return self.dlna_post(path)
@@ -3502,6 +3527,7 @@ class RemoteHandler(Handler):
             return self.subsonic(path, q)
         if path == '/r/rate':
             # 評価（★0〜5）。PC の画面にも知らせて読み直してもらう
+            self._need('rate')
             b = self._body()
             tid = int(b.get('id') or 0)
             if not lib.get(tid):
@@ -3510,7 +3536,8 @@ class RemoteHandler(Handler):
             EVENTS.publish('subsonic', {}, to='main')
             return self._json({'ok': True})
         if path == '/r/resume':
-            # この機械で聴いたときの、続きから再生する位置（pos 0 で消す。ids でまとめて消す）
+            # この機械で聴いたときの、続きから再生する位置（pos 0 で消す。ids でまとめて消す）。ゲストは残さない
+            self._need()
             b = self._body()
             ids = [int(i) for i in (b.get('ids') or [b.get('id')]) if str(i).isdigit()][:5000]
             pos = float(b.get('pos') or 0)
@@ -3522,6 +3549,7 @@ class RemoteHandler(Handler):
             return self._json({'ok': True})
         if path == '/r/playlist-add':
             # プレイリストに足す（name があれば新しく作る）
+            self._need('playlist')
             b = self._body()
             ids = [int(i) for i in (b.get('ids') or []) if str(i).isdigit() and lib.get(int(i))][:5000]
             if not ids:
@@ -3542,6 +3570,7 @@ class RemoteHandler(Handler):
             cmd = b.get('cmd')
             if cmd not in REMOTE_CMDS - {'open_main', 'lyrics'}:
                 raise ApiError(400, '知らない操作です')
+            self._need('queue' if cmd in ('queue_ids', 'queue_remove', 'queue_move', 'queue_clear_after') else 'pc')
             arg = b.get('arg')
             if cmd in ('play_ids', 'queue_ids'):
                 arg = {**(arg if isinstance(arg, dict) else {}), 'from': 'remote'}
@@ -3629,8 +3658,13 @@ def remote_search(q):
     return [_remote_track(t) for t in out[:80]]
 
 
+GUEST_PERMS = ('local', 'pc', 'queue', 'playlist', 'rate', 'save')
+GUEST_DEFAULT = {'local': True, 'pc': True, 'queue': True, 'playlist': False, 'rate': False, 'save': False}
+
+
 class LanRemote:
-    """設定でオンにしたときだけ、家のネットの住所で RemoteHandler を待つ。設定は lib の lan_remote：{on, host, port, token}"""
+    """設定でオンにしたときだけ、家のネットの住所で RemoteHandler を待つ。設定は lib の lan_remote：{on, host, port, token}
+    ゲスト用（guest_on・guest_token・guest_perms）は友だちなどに渡す別の合言葉。できることを guest_perms で選ぶ"""
     def __init__(self):
         self.server = None
         self.error = ''
@@ -3640,7 +3674,13 @@ class LanRemote:
 
     def conf(self):
         return {'on': False, 'host': '', 'port': 8767, 'token': '', 'subsonic': False, 'ss_user': 'kanade', 'ss_pass': '',
-                'dlna': False, 'dlna_uuid': '', **(lib.get_setting('lan_remote') or {})}
+                'dlna': False, 'dlna_uuid': '', 'guest_on': False, 'guest_token': '', 'guest_perms': {},
+                **(lib.get_setting('lan_remote') or {})}
+
+    @staticmethod
+    def guest_perms(c):
+        g = c.get('guest_perms') if isinstance(c.get('guest_perms'), dict) else {}
+        return {k: bool(g.get(k, GUEST_DEFAULT[k])) for k in GUEST_PERMS}
 
     @staticmethod
     def dlna_name():
@@ -3685,8 +3725,10 @@ class LanRemote:
     def status(self):
         c = self.conf()
         url = f"http://{c['host']}:{c['port']}/remote?k={c['token']}" if c['host'] and c['token'] else ''
+        gurl = f"http://{c['host']}:{c['port']}/remote?k={c['guest_token']}" if c['host'] and c['guest_token'] and c['guest_on'] else ''
         return {'on': c['on'], 'host': c['host'], 'port': c['port'], 'running': self.server is not None, 'error': self.error,
                 'addresses': self.addresses(), 'url': url,
+                'guest_on': bool(c['guest_on']), 'guest_url': gurl, 'guest_perms': self.guest_perms(c),
                 'subsonic': c['subsonic'], 'ss_user': c['ss_user'], 'ss_pass': c['ss_pass'],
                 'ss_url': f"http://{c['host']}:{c['port']}" if c['host'] else '',
                 'dlna': c['dlna'], 'dlna_name': self.dlna_name(), 'dlna_running': bool(self.ssdp), 'dlna_error': self.dlna_error}
@@ -3739,6 +3781,14 @@ class LanRemote:
             c['port'] = p
         if body.get('new_token') or not c['token']:
             c['token'] = secrets.token_urlsafe(18)
+        if 'guest_on' in body:
+            c['guest_on'] = bool(body['guest_on'])
+        if body.get('guest_new_token') or (c['guest_on'] and not c['guest_token']):
+            c['guest_token'] = secrets.token_urlsafe(18)   # 作り直すと前のゲスト用 QR コードは使えなくなる
+        if isinstance(body.get('guest_perms'), dict):
+            g = self.guest_perms(c)
+            g.update({k: bool(v) for k, v in body['guest_perms'].items() if k in GUEST_PERMS})
+            c['guest_perms'] = g
         if 'subsonic' in body:
             c['subsonic'] = bool(body['subsonic'])
         if 'dlna' in body:

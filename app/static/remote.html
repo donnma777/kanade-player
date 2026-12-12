@@ -34,6 +34,13 @@
   .hd { display: flex; align-items: center; gap: 6px; padding: 8px 8px; position: sticky; top: 0; background: var(--bg); z-index: 5; height: 52px; }
   .hd button { background: transparent; font-size: 20px; padding: 6px 10px; flex: none; }
   .hd b { flex: 1; min-width: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hd .guest-badge { flex: none; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+  body.no-rate #nowStars, body.no-rate .sheet .stars, body.no-pl #plBtn { display: none !important; }
+  body.lock-pc #shuffle, body.lock-pc #prev, body.lock-pc #play, body.lock-pc #next, body.lock-pc #repeat,
+  body.lock-pc #mPrev, body.lock-pc #mPlay, body.lock-pc #mNext, body.lock-pc #rates, body.lock-pc #rateBtn,
+  body.lock-pc #karaBtn, body.lock-pc #eqBtn, body.lock-pc #sleepBtn, body.lock-pc .vol { display: none !important; }
+  body.lock-pc #seek { pointer-events: none; }
+  body.lock-q .qh, body.lock-q [data-qclear] { display: none !important; }
   .hd .qbtn { font-size: 13px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 16px; }
   .drawer { position: fixed; top: 0; bottom: 0; z-index: 7; width: min(82vw, 300px); background: var(--bg2); overflow-y: auto; padding: calc(env(safe-area-inset-top) + 10px) 8px calc(env(safe-area-inset-bottom) + 90px); transition: transform .2s; }
   .drawer.left { left: 0; transform: translateX(-105%); border-right: 1px solid var(--line); }
@@ -255,6 +262,25 @@ const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s /
 const params = new URLSearchParams(location.search);
 if (params.get('k')) { localStorage.setItem('kanade.key', params.get('k')); history.replaceState(null, '', '/remote'); }
 const KEY = localStorage.getItem('kanade.key') || '';
+// ゲスト用の合言葉で開いたときは、PC の設定で許可された操作だけ出す（PC 側でも断る）
+const G = { role: 'owner', perms: {} };
+const can = p => G.role !== 'guest' || !!G.perms[p];
+const canRemote = () => can('pc') || can('queue');
+const pcOk = () => mode !== 'remote' || can('pc');      // 今の鳴らす場所で、再生を変えられるか
+const queueOk = () => mode !== 'remote' || can('queue'); // 今の鳴らす場所で、キューを変えられるか
+function applyGuest() {
+  const gb = document.body.classList;
+  gb.toggle('guest', G.role === 'guest');
+  gb.toggle('no-rate', !can('rate')); gb.toggle('no-pl', !can('playlist')); gb.toggle('no-save', !can('save'));
+  if (G.role === 'guest' && !$('.guest-badge')) $('#viewTitle').insertAdjacentHTML('afterend', '<span class="guest-badge" title="ゲスト用の QR コードで開いています。できる操作は PC の設定で決まっています">ゲスト</span>');
+  const both = canRemote() && can('local');
+  document.querySelectorAll('[data-mode-toggle]').forEach(b => { b.style.display = both ? '' : 'none'; });
+}
+function fitMode(m) {
+  if (m === 'remote' && !canRemote() && can('local')) return 'local';
+  if (m === 'local' && !can('local') && canRemote()) return 'remote';
+  return m;
+}
 const withKey = u => u + (u.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(KEY);
 async function get(p) { const r = await fetch(p, { headers: { 'X-Kanade-Key': KEY } }); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; }
 async function cmd(c, arg) {
@@ -272,7 +298,10 @@ const audio = $('#audio');
 let seeking = false;
 
 function setMode(m) {
-  mode = m; localStorage.setItem('kanade.mode', m);
+  mode = m = fitMode(m); localStorage.setItem('kanade.mode', m);
+  document.body.classList.toggle('lock-pc', m === 'remote' && !can('pc'));
+  document.body.classList.toggle('lock-q', m === 'remote' && !can('queue'));
+  if (G.role === 'guest' && typeof libRender === 'function' && KEY && $('#libView').innerHTML) libRender();   // ボタンの文字（全部再生／キューへ）を合わせる
   // 今どちらで鳴らしているかを出し、押すともう一方へ
   document.querySelectorAll('[data-mode-toggle]').forEach(b => {
     b.innerHTML = m === 'remote' ? '<span class="ic"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg></span><span><b>PC で鳴らしています</b><small>押すと、この機械で聴く</small></span>'
@@ -442,6 +471,7 @@ box.onclick = e => {
   if (e.target.closest('[data-qclear]')) { queueOp('clear'); return; }
   const r = e.target.closest('[data-i]'); if (!r) return;
   const i = +r.dataset.i;
+  if (!pcOk()) { toast('ゲストでは PC の再生を変えられません'); return; }
   if (mode === 'remote') cmd('play_at', i); else playLocal(i);
   if (inDrawer && !wideR.matches) drawer(null, false);
 };
@@ -543,7 +573,7 @@ $('#eqBtn').onclick = () => {
 // ---------- 評価（★） ----------
 const starsHtml = r => [1, 2, 3, 4, 5].map(n => `<button data-star="${n}" class="${n <= r ? 'on' : ''}" title="★${n}">★</button>`).join('');
 async function rate(t, n) {
-  if (!t?.id) return;
+  if (!t?.id || !can('rate')) return;
   const v = (t.rating || 0) === n ? 0 : n;   // 同じ★をもう一度押すと 0 に
   try {
     await fetch('/r/rate', { method: 'POST', headers: { 'X-Kanade-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: t.id, rating: v }) });
@@ -614,7 +644,7 @@ $('#lyrBtn').onclick = () => {
 // ---------- プレイリストに足す ----------
 async function addToPlaylist(ts) {
   ts = ts.filter(t => t?.id);
-  if (!ts.length) return;
+  if (!ts.length || !can('playlist')) return;
   let pls = [];
   try { pls = (await lget('/r/lib/playlists')).playlists; } catch (e) { toast(e.message); return; }
   const send = async body => {
@@ -662,14 +692,15 @@ function queueSheet(i) {
   const t = items.find(x => x.i === i); if (!t) return;
   const cur = mode === 'remote' ? ST.qi : L.qi, len = mode === 'remote' ? ST.queue_len || items.length : L.queue.length;
   const sh = document.createElement('div'); sh.className = 'sheet';
+  const qok = queueOk();
   const opts = [
-    ['play', i === cur ? '最初から再生' : 'ここから再生'],
-    ...(i !== cur && i !== cur + 1 ? [['next', '次に再生する（今の曲のすぐあとへ）']] : []),
-    ...(i > 0 ? [['up', '↑ 1 つ上へ']] : []), ...(i < len - 1 ? [['down', '↓ 1 つ下へ']] : []),
-    ['remove', i === cur ? 'キューから外す（次の曲へ）' : 'キューから外す'],
-    ...(t.id ? [['pl', 'プレイリストに足す'], ['info', '基本情報']] : []),
+    ...(pcOk() ? [['play', i === cur ? '最初から再生' : 'ここから再生']] : []),
+    ...(qok && i !== cur && i !== cur + 1 ? [['next', '次に再生する（今の曲のすぐあとへ）']] : []),
+    ...(qok && i > 0 ? [['up', '↑ 1 つ上へ']] : []), ...(qok && i < len - 1 ? [['down', '↓ 1 つ下へ']] : []),
+    ...(qok ? [['remove', i === cur ? 'キューから外す（次の曲へ）' : 'キューから外す']] : []),
+    ...(t.id && can('playlist') ? [['pl', 'プレイリストに足す']] : []), ...(t.id ? [['info', '基本情報']] : []),
   ];
-  sh.innerHTML = `<div class="ttl">${esc(t.title)}</div>${t.id ? `<div class="stars">${starsHtml(t.rating || 0)}</div>` : ''}${opts.map(([k, l]) => `<button data-h="${k}">${l}</button>`).join('')}<button data-h="x" style="background:transparent">やめる</button>`;
+  sh.innerHTML = `<div class="ttl">${esc(t.title)}</div>${t.id && can('rate') ? `<div class="stars">${starsHtml(t.rating || 0)}</div>` : ''}${opts.map(([k, l]) => `<button data-h="${k}">${l}</button>`).join('')}<button data-h="x" style="background:transparent">やめる</button>`;
   sh.onclick = ev => {
     const st = ev.target.closest('[data-star]');
     if (st) { sh.remove(); rate(t, +st.dataset.star); return; }
@@ -690,7 +721,7 @@ function queueSheet(i) {
 const LR = { id: null, saved: 0, dirty: false };   // id：位置を読めるようになった曲（読み込み中に前の曲の位置で上書きしないように）
 function saveResume(final) {
   const t = L.queue[L.qi];
-  if (!t || !t.id || !t.resume_on || LR.id !== t.id) return;
+  if (!t || !t.id || !t.resume_on || LR.id !== t.id || G.role === 'guest') return;
   const cur = audio.currentTime || 0, dur = audio.duration || t.duration || 0;
   const pos = cur < 5 || (dur && cur > dur - 15) ? 0 : Math.floor(cur);   // 始めたばかり・終わり近くは最初から
   LR.saved = cur;
@@ -759,25 +790,26 @@ function artistRows(ar) {
   return ar.map(a => `<div class="row" data-artist="${esc(a.name)}"><div class="thumb" style="${thumb(a.art)};border-radius:50%"></div><div class="m"><b>${esc(a.name)}</b><small>${a.count}曲</small></div></div>`).join('');
 }
 // 一覧のボタン：よく使う「全部再生」「シャッフル」だけ並べ、ほかは「⋯」の中（listMore）
-const listActs = n => `<div class="acts"><button data-la="${n}:play">▶ 全部再生</button><button data-la="${n}:shuffle">⤮ シャッフル</button><button data-la="${n}:more" class="acts-more" title="キューへ・プレイリストへ・順番を選んで再生・この機械に保存など">⋯</button></div>`;
+const listActs = n => `<div class="acts"><button data-la="${n}:play">${pcOk() ? '▶ 全部再生' : '＋ 全部キューへ'}</button><button data-la="${n}:shuffle">${pcOk() ? '⤮ シャッフル' : '⤮ 混ぜてキューへ'}</button><button data-la="${n}:more" class="acts-more" title="キューへ・プレイリストへ・順番を選んで再生・この機械に保存など">⋯</button></div>`;
 const fmtSize = b => !b ? '' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
 function listMore(n) {
   const ts = lists[n] || [], rs = ts.filter(t => t.resume).length;
   if (!ts.length) return;
   const size = fmtSize(ts.reduce((a, t) => a + (t.size || 0), 0));
-  pickSheet(`${$('#viewTitle').textContent}（${ts.length}曲）`, [
-    { label: '次に再生', fn: () => act(ts, 'next') },
-    { label: '＋ キューの最後に足す', fn: () => act(ts, 'queue') },
-    { label: 'プレイリストに足す', fn: () => addToPlaylist(ts) },
-    ...(ts.length > 1 ? [{ label: '順番を選んで再生（押した順に番号を付ける）', fn: () => startPick(n) }] : []),
-    ...(rs ? [{ label: `続きの位置を消す（${rs}曲。次は最初から）`, fn: () => clearResume(ts) }] : []),
-    { label: `⤓ この機械に保存（${[ts.length > 1 ? 'ZIP' : '', size].filter(Boolean).join('・') || 'ファイル'}）`, fn: () => saveFiles(ts, $('#viewTitle').textContent.replace(/^「(.*)」を探す$/, '$1')) },
-  ]);
+  const items = [
+    ...(queueOk() ? [{ label: '次に再生', fn: () => act(ts, 'next') }, { label: '＋ キューの最後に足す', fn: () => act(ts, 'queue') }] : []),
+    ...(can('playlist') ? [{ label: 'プレイリストに足す', fn: () => addToPlaylist(ts) }] : []),
+    ...(ts.length > 1 && pcOk() ? [{ label: '順番を選んで再生（押した順に番号を付ける）', fn: () => startPick(n) }] : []),
+    ...(rs && G.role !== 'guest' ? [{ label: `続きの位置を消す（${rs}曲。次は最初から）`, fn: () => clearResume(ts) }] : []),
+    ...(can('save') ? [{ label: `⤓ この機械に保存（${[ts.length > 1 ? 'ZIP' : '', size].filter(Boolean).join('・') || 'ファイル'}）`, fn: () => saveFiles(ts, $('#viewTitle').textContent.replace(/^「(.*)」を探す$/, '$1')) }] : []),
+  ];
+  if (!items.length) { toast('ゲストではできる操作がありません'); return; }
+  pickSheet(`${$('#viewTitle').textContent}（${ts.length}曲）`, items);
 }
 // この機械に保存する（1 曲はそのファイル、2 曲以上は ZIP）。オフライン用なので、保存したものは画面とはつながない
 function saveFiles(ts, name) {
   ts = ts.filter(t => t?.id);
-  if (!ts.length) return;
+  if (!ts.length || !can('save')) return;
   const url = ts.length === 1 ? withKey(`/r/dl/${ts[0].id}`)
     : withKey(`/r/dlzip?ids=${ts.map(t => t.id).join(',')}&name=${encodeURIComponent(name || 'Kanade')}`);
   const a = document.createElement('a');
@@ -1002,6 +1034,12 @@ async function loadPlaylists() {
 function act(ts, how, start = 0) {
   if (!ts.length) return;
   if (how === 'shuffle') { ts = ts.slice(); for (let i = ts.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ts[i], ts[j]] = [ts[j], ts[i]]; } how = 'play'; start = 0; }
+  if (mode === 'local' && !can('local')) { toast('ゲストではこの機械で聴けません'); return; }
+  if (mode === 'remote' && how === 'play' && !can('pc')) {
+    if (!can('queue')) { toast('ゲストでは PC の再生を変えられません'); return; }
+    ts = ts.slice(start); how = 'queue';   // 押した曲から後ろを、キューの最後に足す
+  }
+  if (mode === 'remote' && how !== 'play' && !can('queue')) { toast('ゲストではキューを変えられません'); return; }
   const ids = ts.map(t => t.id);
   if (mode === 'remote') {
     if (how === 'play') cmd('play_ids', { ids, start }); else cmd('queue_ids', { ids, next: how === 'next' });
@@ -1014,10 +1052,13 @@ function act(ts, how, start = 0) {
 }
 function sheet(t, list, i) {
   const sh = document.createElement('div'); sh.className = 'sheet';
-  sh.innerHTML = `<div class="ttl">${esc(t.title)}</div><div class="stars">${starsHtml(t.rating || 0)}</div><button data-h="from">ここから続けて再生</button><button data-h="one">この曲だけ再生</button><button data-h="next">次に再生</button><button data-h="queue">キューの最後に足す</button><button data-h="pl">プレイリストに足す</button>`
+  sh.innerHTML = `<div class="ttl">${esc(t.title)}</div>` + (can('rate') ? `<div class="stars">${starsHtml(t.rating || 0)}</div>` : '')
+    + (pcOk() ? '<button data-h="from">ここから続けて再生</button><button data-h="one">この曲だけ再生</button>' : '')
+    + (queueOk() ? '<button data-h="next">次に再生</button><button data-h="queue">キューの最後に足す</button>' : '')
+    + (can('playlist') ? '<button data-h="pl">プレイリストに足す</button>' : '')
     + '<button data-h="info">基本情報</button>'
-    + `<button data-h="save">⤓ この機械に保存${t.size ? `（${fmtSize(t.size)}）` : ''}</button>`
-    + (t.resume ? `<button data-h="unresume">続きの位置を消す（${fmt(t.resume)}）</button>` : '')
+    + (can('save') ? `<button data-h="save">⤓ この機械に保存${t.size ? `（${fmtSize(t.size)}）` : ''}</button>` : '')
+    + (t.resume && G.role !== 'guest' ? `<button data-h="unresume">続きの位置を消す（${fmt(t.resume)}）</button>` : '')
     + (t.album ? '<button data-h="album">アルバムを開く</button>' : '') + (t.artist ? '<button data-h="artist">アーティストを開く</button>' : '') + '<button data-h="x" style="background:transparent">やめる</button>';
   sh.onclick = async ev => {
     const st = ev.target.closest('[data-star]');
@@ -1061,7 +1102,7 @@ $('#libView').onclick = e => {
   const ge = e.target.closest('[data-genre]'); if (ge) { libOpen({ kind: 'genre', name: ge.dataset.genre, title: ge.dataset.genre }); return; }
   const ye = e.target.closest('[data-year]'); if (ye) { libOpen({ kind: 'year', name: ye.dataset.year, title: ye.dataset.year + '年' }); return; }
   const vi = e.target.closest('[data-video]');
-  if (vi) { if (mode === 'remote') { cmd('play_video', vi.dataset.video); toast('PC で MV を流します'); } else toast('MV は PC で流します。右の「鳴らす場所」を PC にしてください'); return; }
+  if (vi) { if (mode === 'remote' && !can('pc')) { toast('ゲストでは PC で MV を流せません'); return; } if (mode === 'remote') { cmd('play_video', vi.dataset.video); toast('PC で MV を流します'); } else toast('MV は PC で流します。右の「鳴らす場所」を PC にしてください'); return; }
   const fo = e.target.closest('[data-folder]'); if (fo) { libOpen({ kind: 'folder', path: fo.dataset.folder, title: fo.dataset.name }); return; }
   const la = e.target.closest('[data-la]');
   if (la) {
@@ -1086,8 +1127,12 @@ $('#libView').onclick = e => {
   const pl = e.target.closest('[data-pl]'); if (pl) { libOpen({ kind: 'playlist', id: +pl.dataset.pl, title: pl.dataset.name }); return; }
   const r = e.target.closest('[data-t]'); if (r) act(lists[+r.dataset.l], 'play', +r.dataset.t);   // 押した曲から続けて
 };
-setMode(mode);
-if (KEY) { libRender(); loadPlaylists(); loadKinds(); }
+(async () => {
+  if (KEY) { try { const w = await get('/r/whoami'); G.role = w.role || 'owner'; G.perms = w.perms || {}; } catch {} }
+  applyGuest();
+  setMode(mode);
+  if (KEY) { libRender(); loadPlaylists(); loadKinds(); }
+})();
 </script>
 </body>
 </html>

@@ -136,6 +136,17 @@
             <p class="muted" style="word-break:break-all;font-size:12px"><span id="lanUrl"></span> <button class="ghost small" id="lanCopy">コピー</button></p>
             <p class="muted" style="font-size:12px">URL に合言葉が入っています。家の人以外には見せないでください。漏れたら「合言葉を作り直す」で古い QR コードは使えなくなります。</p>
             <button id="lanNewKey" class="ghost">合言葉を作り直す</button></div></div>
+        <h4 style="margin:18px 0 6px">ゲスト用（友だちなどに使ってもらう）</h4>
+        <p class="muted" style="font-size:12px">自分用とは別の QR コードです。ゲストができることは下のチェックで選べます（できない操作のボタンはゲストの画面に出ません。PC 側でも断ります）。チェックを外すと、すぐに使えなくなります。音楽アプリ（Subsonic）・テレビ（DLNA）はゲストの対象外です。</p>
+        <label class="check"><input type="checkbox" id="lanGuestOn"> ゲスト用の QR コードを使えるようにする</label>
+        <div id="lanGuestBox" hidden>
+          <div class="lan-qr"><canvas id="lanGuestQr" width="180" height="180"></canvas>
+            <div><p>友だちにこの QR コードを読んでもらいます。開いた画面の上に「ゲスト」と出ます。</p>
+              <p class="muted" style="word-break:break-all;font-size:12px"><span id="lanGuestUrl"></span> <button class="ghost small" id="lanGuestCopy">コピー</button></p>
+              <button id="lanGuestNewKey" class="ghost">作り直す</button>
+              <p class="muted" style="font-size:12px">作り直すと、前に渡したゲスト用の QR コード・URL は使えなくなります。</p></div></div>
+          <div class="guest-perms" id="lanGuestPerms"><p style="margin:6px 0 2px">ゲストができること</p><label class="check"><input type="checkbox" data-gperm="local"> この機械で聴く</label><label class="check"><input type="checkbox" data-gperm="pc"> PC で鳴らす・PC の再生を操作する</label><label class="check"><input type="checkbox" data-gperm="queue"> キューを変える（足す・並べ替え・外す）</label><label class="check"><input type="checkbox" data-gperm="playlist"> プレイリストに足す</label><label class="check"><input type="checkbox" data-gperm="rate"> ★を付ける</label><label class="check"><input type="checkbox" data-gperm="save"> この機械に保存</label></div>
+        </div>
         <p class="muted" style="font-size:12px">はじめてオンにすると、Windows のファイアウォールの確認が出ることがあります。「プライベート ネットワーク」だけ許可してください。開けるのは操作と再生の画面だけで、タグの書き換えや設定はできません。</p>
         <p class="err-text" id="lanErr"></p>
         <h4 style="margin:18px 0 6px">音楽アプリから使う（Subsonic 互換）</h4>
