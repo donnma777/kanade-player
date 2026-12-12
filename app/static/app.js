@@ -10620,11 +10620,13 @@ $('#musicNavGrouped').onchange = e => {
 $('#plHiddenBox').onclick = e => { const b = e.target.closest('[data-plshow]'); if (b) setPlHidden(+b.dataset.plshow, false); };
 const SIDE = Object.assign({ music: true, pl: true, labels: true, rating: true, tools: true }, JSON.parse(localStorage.getItem('mp.side') || '{}'));
 delete SIDE.lib;
-// 便利機能・プレイリスト・ラベル・評価：種類と同じく、見出し（名前）を押すとその中だけ開き、ほかはたたむ。▸ はそれだけ開く・たたむ
+// 左のメニューで開くのは 1 つだけ：種類（music）・便利機能・プレイリスト・ラベル・評価。開くとほかはたたむ（▸ でたたむのはそれだけ）
 const FOLDS = ['tools', 'pl', 'labels', 'rating'];
 function openSection(k) {
+  SIDE.music = k === 'music';
   for (const o of FOLDS) SIDE[o] = o === k;
   applySide();
+  updateChrome();
 }
 function applySide() {
   $('.app').classList.toggle('no-side', !!SIDE.hidden);
@@ -10640,8 +10642,8 @@ $$('.fold-head').forEach(h => {
   h.addEventListener('click', e => {
     if (e.target.closest('button')) return;  // 「＋」は別
     if (h.querySelector('.fold-title') && !e.target.closest('.fold')) return;   // 名前は一覧へ（listHead）
-    SIDE[h.dataset.fold] = !SIDE[h.dataset.fold];
-    applySide();
+    if (!SIDE[h.dataset.fold]) openSection(h.dataset.fold);
+    else { SIDE[h.dataset.fold] = false; applySide(); }
   });
 });
 // 狭いウィンドウ（1100px 以下）：左のメニューは引き出し式（上に重ねて出す）。項目を押すか外を押すと閉じる
@@ -10660,19 +10662,22 @@ $('#btnSide').onclick = toggleSide;
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleSide(); }
 });
+// 前の版で 2 つ以上開いたままなら、1 つにする（種類 → プレイリスト → ほかの順に残す）
+{ const keep = SIDE.music ? 'music' : ['pl', ...FOLDS].find(k => SIDE[k]); if (keep) { SIDE.music = keep === 'music'; for (const o of FOLDS) SIDE[o] = o === keep; } }
 renderMusicNav();
 applySide();
 applyNavOrder();
 renderToolsNav();
 
 $('#nav').onclick = async e => {
-  if (e.target.closest('[data-subtoggle]')) { SIDE.music = !SIDE.music; applySide(); updateChrome(); return; }
+  if (e.target.closest('[data-subtoggle]')) { if (SIDE.music) { SIDE.music = false; applySide(); updateChrome(); } else openSection('music'); return; }
   const kh = e.target.closest('[data-kindhead]');
-  if (kh) { SIDE.music = true; applySide(); setKind(kh.dataset.kindhead); return; }
+  if (kh) { openSection('music'); setKind(kh.dataset.kindhead); return; }
   const tab = e.target.closest('button[data-tab]');
   if (tab) { navigate(tab.dataset.tab); return; }
   const b = e.target.closest('button[data-nav]');
   if (!b) return;
+  if (b.dataset.nav === 'library') openSection('music');
   navigate(b.dataset.nav === 'library' ? S.tab : b.dataset.nav);
 };
 $('#nowplayingNav').onclick = () => navigate('nowplaying');
