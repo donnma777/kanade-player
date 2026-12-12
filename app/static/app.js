@@ -661,10 +661,12 @@ async function navigate(view, arg = null, push = true, scroll = 0) {
   const inSet = v => v === 'settings' || v === 'organize';
   if (inSet(view) && !inSet(S.view)) S.beforeSettings = { view: S.view, arg: S.arg };
   if (push) {
-    S.history.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop });
+    // 検索の文字もいっしょに覚える（ラベル・評価の一覧から開くと検索欄に label:= などが入るので、戻ったら元の文字に）
+    S.history.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop, search: S.shownSearch ?? S.search });
     if (S.history.length > 100) S.history.shift();
     S.fwd = [];
   }
+  if (S.searchAuto && ['playlists', 'label-list', 'rating-list'].includes(view)) { S.search = ''; $('#search').value = ''; S.searchAuto = false; }
   if (LIB_TABS.includes(view)) {
     S.tab = view;
     localStorage.setItem('mp.tab', view);
@@ -678,10 +680,16 @@ async function navigate(view, arg = null, push = true, scroll = 0) {
   $('#content').scrollTop = 0;
   if (view === 'organize') await loadOrganize();
   render();
+  S.shownSearch = S.search;   // この画面を出したときの検索の文字（次に移るとき履歴に積む）
   if (scroll) $('#content').scrollTop = scroll;   // 戻る・進むでは見ていた場所へ
   if (S.panel === 'tags') { S.tagEdit = false; renderPanel(); }
 }
 
+// ラベル・評価から曲を開く（検索欄に label:= などを入れて曲の画面へ）。一覧のページへ移るときは外す（一覧が検索の文字で絞られて空にならないように）
+function openSearch(q) {
+  S.search = q; $('#search').value = q; S.searchAuto = true;
+  navigate('songs');
+}
 // 戻る・進む（ボタン・マウスの横のボタン・Alt+←→・Backspace）
 const historyOk = h => h.view !== 'playlist' || S.pls.some(p => p.id === h.arg);   // 消したプレイリストは飛ばす
 function goHistory(dir) {
@@ -691,7 +699,8 @@ function goHistory(dir) {
   let h;
   while ((h = from.pop()) && (!historyOk(h) || (skipSet && h.view === 'settings')));
   if (!h) return;
-  to.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop });
+  to.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop, search: S.search });
+  if (h.search != null && h.search !== S.search) { S.search = h.search; $('#search').value = h.search; S.searchAuto = /^(label|rating):=/.test(h.search); }
   navigate(h.view, h.arg, false, h.scroll);
 }
 const goBack = () => goHistory(-1), goForward = () => goHistory(1);
@@ -1249,7 +1258,7 @@ function labelMenu(ids) {
       const v = await askText(`${ts.length > 1 ? `${ts.length}曲に` : ''}付けるラベル（「;」で区切るといくつも）`, '', '付ける');
       if (v) editLabels(ts.map(t => t.id), { add: v.split(/[;；]/).map(x => x.trim()).filter(Boolean) });
     } },
-    ...(names.length ? [{ label: 'このラベルの曲を見る', sub: names.map(n => ({ label: n, fn: () => { S.search = `label:=${qq(n)}`; $('#search').value = S.search; navigate('songs'); } })) }] : []),
+    ...(names.length ? [{ label: 'このラベルの曲を見る', sub: names.map(n => ({ label: n, fn: () => openSearch(`label:=${qq(n)}`) })) }] : []),
   ] }];
 }
 let tagLabelListSeq = 0;
@@ -2728,16 +2737,12 @@ $('#plNav').onclick = e => {
 $('#labelNav').onclick = e => {
   const b = e.target.closest('[data-label]');
   if (!b) return;
-  S.search = `label:=${qq(b.dataset.label)}`;
-  $('#search').value = S.search;
-  navigate('songs');
+  openSearch(`label:=${qq(b.dataset.label)}`);
 };
 $('#ratingNav').onclick = e => {
   const b = e.target.closest('[data-rating]');
   if (!b) return;
-  S.search = `rating:=${b.dataset.rating}`;
-  $('#search').value = S.search;
-  navigate('songs');
+  openSearch(`rating:=${b.dataset.rating}`);
 };
 $('#plNav').oncontextmenu = e => {
   const b = e.target.closest('[data-pl]');
@@ -3025,9 +3030,7 @@ function showLabelList(c) {
     box.onclick = e => {
       const b = e.target.closest('[data-label-item]');
       if (!b) return;
-      S.search = `label:=${qq(b.dataset.labelItem)}`;
-      $('#search').value = S.search;
-      navigate('songs');
+      openSearch(`label:=${qq(b.dataset.labelItem)}`);
     };
     box.oncontextmenu = e => {
       const b = e.target.closest('[data-label-item]');
@@ -3075,9 +3078,7 @@ function showRatingList(c) {
     box.onclick = e => {
       const b = e.target.closest('[data-rating-item]');
       if (!b) return;
-      S.search = `rating:=${b.dataset.ratingItem}`;
-      $('#search').value = S.search;
-      navigate('songs');
+      openSearch(`rating:=${b.dataset.ratingItem}`);
     };
     box.oncontextmenu = e => {
       const b = e.target.closest('[data-rating-item]');
@@ -10687,7 +10688,7 @@ $('#search').addEventListener('input', () => {
     return;
   }
   searchTimer = setTimeout(() => {
-    S.search = $('#search').value.trim();
+    S.search = S.shownSearch = $('#search').value.trim(); S.searchAuto = false;
     // 種類を指定した検索（kind:asmr など）なら、その種類へ切り替える
     const sk = searchKind(S.search);
     if (sk && sk !== S.kind) { setKind(sk, true); toast(`${kindName(sk)}に切り替えました`); }
