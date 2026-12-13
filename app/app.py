@@ -30,6 +30,21 @@ def message(text):
     ctypes.windll.user32.MessageBoxW(None, text, 'Kanade', 0x40)
 
 
+def send_to_running_app(paths, mode):
+    """もう開いている Kanade に、エクスプローラーで開いた曲を渡す（起動の途中かもしれないので少し待つ）"""
+    import time
+    body = json.dumps({'paths': paths, 'mode': mode}).encode('utf-8')
+    for _ in range(30):
+        req = urllib.request.Request(server.URL + 'api/open-files', data=body, method='POST',
+                                     headers={'X-MP': '1', 'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(req, timeout=5):
+                return True
+        except Exception:
+            time.sleep(0.5)
+    return False
+
+
 def ask_running_app_to_focus():
     req = urllib.request.Request(server.URL + 'api/focus', data=b'{}', method='POST',
                                  headers={'X-MP': '1', 'Content-Type': 'application/json'})
@@ -434,8 +449,12 @@ def main():
 
     # Windows にサインインしたときに開いた（スタートアップのショートカット。Kanade.exe からは「startup」）
     startup = '--startup' in sys.argv or sys.argv[1:] == ['startup']
+    import filereg
+    mode, paths = filereg.parse_args(sys.argv[1:], ('open', 'next'))   # エクスプローラーの「プログラムから開く」・右クリックから
     httpd = server.create_server()
     if httpd is None:
+        if paths and send_to_running_app(paths, mode):
+            return
         # もう起動している（サインインのときなら、前に出さずにそのまま終わる）
         if startup:
             return
@@ -444,6 +463,8 @@ def main():
                     f'（data フォルダの port.json を消すと 8765 に戻ります）')
         return
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    if paths:
+        server.open_files(paths, mode)   # 画面ができたら、画面のほうから取りに来る
     server.MCP_HTTP.autostart()   # 設定で「別の PC の AI から使う」をオンにしていれば
     portable_shortcut()
 

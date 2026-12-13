@@ -834,6 +834,77 @@ def album_out_folder(name, artist, files):
         return None
 
 
+# ---------- エクスプローラーから開く（「プログラムから開く」・右クリックの「Kanade で再生」「Kanade で次に再生」） ----------
+# ライブラリの外の曲は、マイナスの番号で一時的に流す（ライブラリには入れない。アプリを閉じれば消える）
+OPEN_EXTS = {'.mp3', '.flac', '.m4a', '.ogg', '.oga', '.opus', '.wav'}   # 動画（.mp4）は登録しない
+EXT = {}
+EXT_BY_PATH = {}
+OPEN = {'queue': [], 'last': 0.0, 'lock': threading.Lock()}
+
+
+def ext_track(path):
+    key = os.path.normcase(path)
+    mid = EXT_BY_PATH.get(key)
+    if mid is None:
+        mid = EXT_BY_PATH[key] = -(len(EXT_BY_PATH) + 1)
+    st = os.stat(path)
+    old = EXT.get(mid)
+    if old and old['mtime'] == st.st_mtime:
+        return old
+    info = tags.read(path)
+    d = {c: (library._to_int(info.get(c)) if c in library.INT_COLS else info.get(c)) for c in library.COLS}
+    d.update({c: None for c in library.USER_COLS})
+    d.update(id=mid, path=path, mtime=st.st_mtime, size=st.st_size, added=None, play_count=0, last_played=None, labels=[],
+             folder_cover=0, fc_mtime=0, format=os.path.splitext(path)[1].lstrip('.').lower(), file=os.path.basename(path),
+             kind='music', kind_auto=['music', 'default', ''], outside=1)
+    if not d.get('title'):
+        d['title'] = os.path.splitext(os.path.basename(path))[0]
+    EXT[mid] = d
+    return d
+
+
+def open_files(paths, mode='open'):
+    """エクスプローラーから開かれた曲。mode：open（今すぐ再生）・next（次に再生）。
+    エクスプローラーは選んだファイルごとに別々にアプリを起動するので、2 秒以内に続いて来た「再生」は、さっきの曲のうしろに続ける"""
+    paths = [os.path.abspath(p) for p in paths if os.path.isfile(p) and os.path.splitext(p)[1].lower() in tags.EXTS]
+    if not paths:
+        return {'ok': False, 'error': '曲のファイルではありません'}
+    ids, ext = [], []
+    by_dir = {}
+    for p in paths:
+        d = os.path.dirname(p)
+        if d not in by_dir:
+            by_dir[d] = {os.path.normcase(t['path']): t for t in lib.by_dir(d)}
+        t = by_dir[d].get(os.path.normcase(p))
+        if not t:
+            try:
+                t = ext_track(p)
+            except Exception as e:
+                print('曲を読めませんでした:', p, e)
+                continue
+            ext.append(t)
+        ids.append(t['id'])
+    if not ids:
+        return {'ok': False, 'error': '曲を読めませんでした'}
+    with OPEN['lock']:
+        now = time.time()
+        follow = mode == 'open' and now - OPEN['last'] < 2
+        if mode == 'open':
+            OPEN['last'] = now
+        OPEN['queue'].append({'mode': mode, 'ids': ids, 'ext': ext, 'follow': follow})
+    EVENTS.publish('open-files', {}, to='main')
+    if hooks['focus'] and mode == 'open' and not follow:
+        hooks['focus']()
+    return {'ok': True, 'count': len(ids)}
+
+
+def filereg_conf():
+    import filereg
+    return filereg.FileReg('Kanade', 'Kanade.Audio', 'Kanade の曲', os.path.join(STATIC, 'icon.ico'),
+                           filereg.launch_command(ROOT, BASE, 'Kanade.exe'), OPEN_EXTS,
+                           [('play', 'Kanade で再生', 'open'), ('next', 'Kanade で次に再生', 'next')])
+
+
 def remote_command(cmd, arg=None):
     """ミニプレイヤー・タスクバーのボタンから本体の画面へ"""
     if cmd not in REMOTE_CMDS:
@@ -1284,6 +1355,11 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(SCROBBLER.public())
 
     def _track(self, tid):
+        if int(tid) < 0:   # エクスプローラーから開いた、ライブラリの外の曲
+            t = EXT.get(int(tid))
+            if not t:
+                raise ApiError(404, '曲が見つかりません')
+            return t
         t = lib.get(int(tid))
         if not t:
             raise ApiError(404, '曲が見つかりません')
@@ -1309,6 +1385,8 @@ class Handler(BaseHTTPRequestHandler):
             if end <= start or end - start > 366 * 86400:
                 raise ApiError(400, '期間は1年以内にしてください')
             return self._json(lib.listening_summary(start, end))
+        if path == '/api/filereg':
+            return self._json(filereg_conf().status())
         if path == '/api/status':
             return self._json(lib.status)
         if path == '/api/events':
@@ -1334,10 +1412,10 @@ class Handler(BaseHTTPRequestHandler):
             configured = str(lib.get_setting('rsgain_path', '') or '').strip()
             executable = configured if configured and os.path.isfile(configured) else shutil.which(configured or 'rsgain')
             return self._json({'path': configured, 'available': bool(executable), 'executable': executable or ''})
-        m = re.fullmatch(r'/audio/(\d+)', path)
+        m = re.fullmatch(r'/audio/(-?\d+)', path)
         if m:
             return self.audio(self._track(m.group(1)))
-        m = re.fullmatch(r'/(cover|thumb)/(\d+)', path)
+        m = re.fullmatch(r'/(cover|thumb)/(-?\d+)', path)
         if m:
             src = (q.get('src') or ['auto'])[0]
             return self.art(self._track(m.group(2)), src, small=m.group(1) == 'thumb')
@@ -1467,7 +1545,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/api/related/(\d+)', path)   # 再生中の「おすすめ」
         if m:
             return self._json({'together': lib.related(int(m.group(1)))})
-        m = re.fullmatch(r'/api/tracks/(\d+)/info', path)
+        m = re.fullmatch(r'/api/tracks/(-?\d+)/info', path)
         if m:
             t = self._track(m.group(1))
             if not os.path.isfile(t['path']):
@@ -1486,7 +1564,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'lrc': lrc, 'extra': tags.read_extra(t['path']), 'audio': tags.audio_info(t['path']),
                                'pictures': tags.list_pictures(t['path']),
                                'file': {'size': st.st_size, 'created': st.st_ctime, 'modified': st.st_mtime}})
-        m = re.fullmatch(r'/api/tracks/(\d+)/lyrics-online', path)
+        m = re.fullmatch(r'/api/tracks/(-?\d+)/lyrics-online', path)
         if m:
             return self._json(LYRICS.lookup(self._track(m.group(1))))
         m = re.fullmatch(r'/api/tracks/(\d+)/picture/(\d+)', path)
@@ -1561,7 +1639,8 @@ class Handler(BaseHTTPRequestHandler):
         返り値: (読み出す関数, サムネイルの名前の元)"""
         d = os.path.dirname(t['path'])
         if src in ('embed', 'auto') and t['has_cover'] and os.path.isfile(t['path']):
-            return (lambda: tags.read_cover(t['path'])), f'{t["id"]}_{int(t["mtime"] or 0)}'
+            tid = t['id'] if t['id'] > 0 else 'x' + hashlib.md5(os.path.normcase(t['path']).encode('utf-8')).hexdigest()[:12]   # 外の曲は番号が毎回変わるので場所で
+            return (lambda: tags.read_cover(t['path'])), f'{tid}_{int(t["mtime"] or 0)}'
         fc = lib.folder_cover(d) if src in ('folder', 'auto') else None
         if fc:
             def read():
@@ -1815,6 +1894,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'ok': False})  # ブラウザで開いているとき
             hooks['fullscreen'](bool(body.get('on')))
             return self._json({'ok': True})
+        if path == '/api/open-files':   # 2 つ目に起動された Kanade から（エクスプローラーで開いた曲）
+            return self._json(open_files([str(x) for x in (body.get('paths') or [])][:500], 'next' if body.get('mode') == 'next' else 'open'))
+        if path == '/api/open-files/take':
+            with OPEN['lock']:
+                q_, OPEN['queue'] = OPEN['queue'], []
+            return self._json({'requests': q_})
+        if path == '/api/filereg':
+            fr = filereg_conf()
+            return self._json(fr.register() if body.get('on') else fr.unregister())
         if path == '/api/focus':
             if hooks['focus']:
                 hooks['focus']()
@@ -2193,6 +2281,9 @@ class Handler(BaseHTTPRequestHandler):
             from urllib.parse import quote
             webbrowser.open(site.format(q=quote(words)))
             return self._json({'ok': True})
+        m = re.fullmatch(r'/api/(play|now-playing)/-\d+', path)
+        if m:   # ライブラリの外の曲は記録しない
+            return self._json({'ok': True, 'event_id': None})
         m = re.fullmatch(r'/api/play/(\d+)', path)
         if m:
             try:
@@ -2289,7 +2380,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, 'フォルダが見つかりません')
             subprocess.Popen(['explorer', p])
             return self._json({'ok': True})
-        m = re.fullmatch(r'/api/reveal/(\d+)', path)
+        m = re.fullmatch(r'/api/reveal/(-?\d+)', path)
         if m:
             p = self._track(m.group(1))['path']
             if not os.path.isfile(p):

@@ -20,7 +20,7 @@ const GROUP_NAMES = { artist: 'アルバムアーティスト', tartist: 'アー
 const VIEW_TITLES = { recent: '最近追加', top: 'よく聴く', listening: '聴いた記録', untagged: 'タグが足りない曲', nowplaying: '再生中' };
 
 const S = {
-  tracks: [], allTracks: [], byId: new Map(), pls: [],
+  tracks: [], allTracks: [], byId: new Map(), pls: [], ext: new Map(), openPos: -1,   // ext：エクスプローラーから開いた、ライブラリの外の曲
   kind: localStorage.getItem('kanade.kind') || 'music',   // 見ている種類（ミュージック・ポッドキャスト・ASMR など）
   kindNames: { music: 'ミュージック', podcast: 'ポッドキャスト', asmr: 'ASMR', drama: 'ドラマCD', audiobook: 'オーディオブック' },
   resumeKinds: [], pick: null,   // 続きから再生する種類・順番を選んで再生（アルバムの画面）
@@ -488,6 +488,7 @@ async function loadTracks() {
   S.byId = new Map(S.allTracks.map(t => [t.id, t]));
   // ミュージックビデオもキューに入れられるように残す（読み直すたびに消えて、MV を選んでも流れなくなっていた）
   for (const v of S.videos || []) S.byId.set('v:' + v.id, videoItem(v));
+  for (const t of S.ext.values()) S.byId.set(t.id, t);   // ライブラリの外の曲もキューに残す
   S.pls = p.playlists;
   const cur = S.queue[S.qi];
   S.queue = S.queue.filter(id => S.byId.has(id));
@@ -4130,6 +4131,41 @@ function setPlayingUI(playing) {
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
 }
 
+// エクスプローラーから開いた曲：「再生」は今の曲のうしろに差し込んで流す（選んで開いた続きの曲はそのうしろへ）、「次に再生」はキューへ
+async function takeOpenFiles() {
+  let r; try { r = await api('/api/open-files/take', {}); } catch { return; }
+  for (const q of r.requests) {
+    for (const t of q.ext || []) { S.ext.set(t.id, t); S.byId.set(t.id, t); }
+    const ids = q.ids.filter(id => S.byId.has(id));
+    if (!ids.length) continue;
+    if (q.mode === 'next') { addToQueue(ids, true); continue; }
+    if (q.follow && S.openPos >= 0 && S.openPos < S.queue.length) {
+      S.queue.splice(S.openPos + 1, 0, ...ids); S.openPos += ids.length;
+      if (S.panel === 'queue') renderPanel();
+      if (S.view === 'nowplaying') render();
+      saveState(); castHintNext();
+      continue;
+    }
+    if (S.qi < 0 || !S.queue.length) { S.queue = ids.slice(); S.qi = 0; }
+    else { S.queue.splice(S.qi + 1, 0, ...ids); S.qi++; }
+    S.openPos = S.qi + ids.length - 1;
+    playCurrent(true);
+    if (S.panel === 'queue') renderPanel();
+  }
+}
+// エクスプローラーから開けるようにする（設定の「起動」）
+async function renderFreg() {
+  let st; try { st = await api('/api/filereg'); } catch { return; }
+  $('#fregNote').textContent = st.registered ? (st.moved ? '登録してあります（前の場所の Kanade を指しています。登録し直してください）' : '登録してあります') : 'まだ登録していません';
+  $('#fregOn').textContent = st.registered && !st.moved ? '外す' : st.moved ? '登録し直す' : '登録する';
+  $('#fregOn').dataset.on = st.registered && !st.moved ? '0' : '1';
+}
+$('#fregOn').onclick = async e => {
+  const on = e.target.dataset.on === '1';
+  try { await api('/api/filereg', { on }); toast(on ? 'エクスプローラーから開けるようにしました' : 'エクスプローラーの登録を外しました'); } catch (er) { toast(er.message, true); }
+  renderFreg();
+};
+
 function addToQueue(ids, playNext) {
   if (!ids.length) return;
   if (S.qi < 0 || !S.queue.length) {
@@ -4735,6 +4771,7 @@ window.addEventListener('pywebviewready', () => api('/api/client', { cid: CID, a
     toast(`AI からタグの変更案が届きました（${d.count}曲）。右上の ⚙（設定）→「AI 連携」の「AI からの変更案を見る」で確かめてください`);
     loadAiProposals();
   });
+  es.addEventListener('open-files', () => takeOpenFiles());   // エクスプローラーの「Kanade で再生」など
   es.addEventListener('dragend', () => endDrag());   // Windows のドラッグが終わった
   es.addEventListener('drop', e => {   // エクスプローラーから落とされた（このアプリの曲を窓の中で動かしただけのときは取り込まない）
     if (S.drag?.native || Date.now() - (S.dragEndAt || 0) < 3000) return;
@@ -7545,7 +7582,7 @@ function showSettingsTab(tab) {
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops' || tab === 'view') { $('#mouseSide').value = PB.mouseSide || 'nav'; $('#setBack').value = PB.setBack || 'tab'; $('#tagQuickEditLock').checked = !!PB.tagQuickEditLock; }
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `バージョン ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
-  if (tab === 'ops' || tab === 'view') { renderAutoStart(); renderNavOpts(); renderPort(); }
+  if (tab === 'ops' || tab === 'view') { renderAutoStart(); renderNavOpts(); renderPort(); renderFreg(); }
   if (tab === 'ops' || tab === 'view') { $('#showAlbumArtist').checked = localStorage.getItem('mp.showAlbumArtist') !== '0'; $('#showTrackArtist').checked = localStorage.getItem('mp.showTrackArtist') !== '0'; $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
@@ -10843,6 +10880,7 @@ window.addEventListener('beforeunload', saveState);
   try {
     await loadTracks();
     restoreState();
+    takeOpenFiles();   // エクスプローラーから開かれて起動したとき
     renderEqBands();  // 「EQ」ボタンの色（使っているか）
     updateCastUI();   // 📺 ボタンに、選んでいる機器の名前
     const st = await api('/api/status');

@@ -56,7 +56,7 @@ def _boot():
     # 引数なし、か「startup」（Windows にサインインしたときに開く）だけのとき
     # （「--startup」は Python がオプションとして止めてしまうので使わない。「startup」はファイル名とみなされるが、ここで先に動かして終わる）
     args = getattr(sys, 'orig_argv', [])[1:]
-    if os.path.basename(sys.executable).lower() != 'kanade.exe' or args not in ([], ['startup']):
+    if os.path.basename(sys.executable).lower() != 'kanade.exe' or not (args in ([], ['startup']) or args[0] in ('open', 'next')):
         return
     base = os.path.dirname(os.path.abspath(sys.executable))
     app = os.path.join(base, 'app', 'app.py')
