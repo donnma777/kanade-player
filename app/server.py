@@ -840,6 +840,7 @@ OPEN_EXTS = {'.mp3', '.flac', '.m4a', '.ogg', '.oga', '.opus', '.wav'}   # 動�
 EXT = {}
 EXT_BY_PATH = {}
 OPEN = {'queue': [], 'last': 0.0, 'lock': threading.Lock()}
+OPEN_DIR_LIMIT = 3000   # フォルダを開いたときに入れる曲の数の上限
 
 
 def ext_track(path):
@@ -866,12 +867,14 @@ def ext_track(path):
 def open_files(paths, mode='open'):
     """エクスプローラーから開かれた曲。mode：open（今すぐ再生）・next（次に再生）。
     エクスプローラーは選んだファイルごとに別々にアプリを起動するので、2 秒以内に続いて来た「再生」は、さっきの曲のうしろに続ける"""
-    paths = [os.path.abspath(p) for p in paths if os.path.isfile(p) and os.path.splitext(p)[1].lower() in tags.EXTS]
+    is_song = lambda p: os.path.splitext(p)[1].lower() in tags.EXTS   # noqa: E731
+    paths = [os.path.abspath(p) for p in paths if os.path.isdir(p) or (os.path.isfile(p) and is_song(p))]
     if not paths:
         return {'ok': False, 'error': '曲のファイルではありません'}
     ids, ext = [], []
     by_dir = {}
-    for p in paths:
+
+    def track_of(p):
         d = os.path.dirname(p)
         if d not in by_dir:
             by_dir[d] = {os.path.normcase(t['path']): t for t in lib.by_dir(d)}
@@ -881,9 +884,28 @@ def open_files(paths, mode='open'):
                 t = ext_track(p)
             except Exception as e:
                 print('曲を読めませんでした:', p, e)
-                continue
+                return None
             ext.append(t)
-        ids.append(t['id'])
+        return t
+
+    for p in paths:
+        if not os.path.isdir(p):
+            t = track_of(p)
+            if t:
+                ids.append(t['id'])
+            continue
+        # フォルダ：中のフォルダの分も。フォルダごとに、ディスク・曲番号・名前の順
+        got = []
+        for d, subs, files in os.walk(p):
+            subs.sort(key=lambda s: s.lower())
+            for n in sorted(files, key=lambda s: s.lower()):
+                if is_song(n) and len(got) < OPEN_DIR_LIMIT:
+                    t = track_of(os.path.join(d, n))
+                    if t:
+                        got.append(t)
+        got.sort(key=lambda t: (os.path.normcase(os.path.dirname(t['path'])), t.get('disc') or 0, t.get('track') or 0,
+                                os.path.basename(t['path']).lower()))
+        ids += [t['id'] for t in got]
     if not ids:
         return {'ok': False, 'error': '曲を読めませんでした'}
     with OPEN['lock']:
@@ -902,7 +924,19 @@ def filereg_conf():
     import filereg
     return filereg.FileReg('Kanade', 'Kanade.Audio', 'Kanade の曲', os.path.join(STATIC, 'icon.ico'),
                            filereg.launch_command(ROOT, BASE, 'Kanade.exe'), OPEN_EXTS,
-                           [('play', 'Kanade で再生', 'open'), ('next', 'Kanade で次に再生', 'next')])
+                           [('play', 'Kanade で再生', 'open'), ('next', 'Kanade で次に再生', 'next')],
+                           folder_verbs=[('play', 'Kanade で再生', 'open'), ('next', 'Kanade で次に再生', 'next')])
+
+
+def filereg_refresh():
+    """前の版の形で登録してあれば、起動したときに今の形へ直す（フォルダを動かしたときは触らない）"""
+    try:
+        fr = filereg_conf()
+        st = fr.status()
+        if st['registered'] and st['old'] and not st['moved']:
+            fr.register()
+    except Exception as e:
+        print('エクスプローラーの登録を直せませんでした:', e)
 
 
 def remote_command(cmd, arg=None):
@@ -1902,7 +1936,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'requests': q_})
         if path == '/api/filereg':
             fr = filereg_conf()
-            return self._json(fr.register() if body.get('on') else fr.unregister())
+            return self._json(fr.register(body.get('folders')) if body.get('on') else fr.unregister())
         if path == '/api/focus':
             if hooks['focus']:
                 hooks['focus']()

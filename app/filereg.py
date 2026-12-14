@@ -4,6 +4,7 @@
 import os
 
 CLASSES = r'Software\Classes'
+VERSION = '2'   # 登録の形を変えたら上げる（古い登録は「登録し直す」に）。2：フォルダの右クリック・たくさん選んでも出る
 
 
 class WinReg:
@@ -98,11 +99,14 @@ def _notify():
 
 class FileReg:
     """app：表示名（Kasane）、progid：登録の名前（Kasane.Media）、launch：起動のコマンド（引数の前まで）、
-    exts：拡張子（.jpg など）、verbs：右クリックに出す [(id, 表示, 引数)]。最初の verb が「プログラムから開く」のときの動き"""
-    def __init__(self, app, progid, desc, icon, launch, exts, verbs, reg=None):
+    exts：拡張子（.jpg など）、verbs：右クリックに出す [(id, 表示, 引数)]。最初の verb が「プログラムから開く」のときの動き。
+    folder_verbs：フォルダの右クリックに出す [(id, 表示, 引数)]（設定で外せる）。
+    MultiSelectModel=Player：これがないと、16 個以上選んだときにメニューから消える（Windows の決まり）"""
+    def __init__(self, app, progid, desc, icon, launch, exts, verbs, folder_verbs=(), reg=None):
         self.app, self.progid, self.desc, self.icon, self.launch = app, progid, desc, icon, launch
         self.exts = sorted({e.lower() if e.startswith('.') else '.' + e.lower() for e in exts})
         self.verbs = verbs
+        self.folder_verbs = list(folder_verbs)
         self.reg = reg or backend()
 
     def command(self, arg):
@@ -111,21 +115,39 @@ class FileReg:
     def _verb_key(self, ext, vid):
         return rf'{CLASSES}\SystemFileAssociations\{ext}\shell\{self.progid}.{vid}'
 
-    def register(self):
+    def _folder_key(self, vid):
+        return rf'{CLASSES}\Directory\shell\{self.progid}.{vid}'
+
+    def _verb(self, k, label, arg):
+        r = self.reg
+        r.set(k, 'MUIVerb', label)
+        r.set(k, 'Icon', self.icon)
+        r.set(k, 'MultiSelectModel', 'Player')
+        r.set(k + r'\command', '', self.command(arg))
+
+    def register(self, folders=None):
+        """folders：フォルダの右クリックにも出すか（None は今のまま。まだ登録していなければ出す）"""
         r, base = self.reg, rf'{CLASSES}\{self.progid}'
+        if folders is None:
+            st = self.status()
+            folders = st['folders'] or not st['registered'] or st['old']
         r.set(base, '', self.desc)
+        r.set(base, 'KanadeKasaneVersion', VERSION)
         r.set(base + r'\DefaultIcon', '', self.icon)
         r.set(base + r'\Application', 'ApplicationName', self.app)
         r.set(base + r'\Application', 'ApplicationIcon', self.icon)
         r.set(base + r'\shell\open', 'FriendlyAppName', self.app)   # 「プログラムから開く」の一覧に出る名前
+        r.set(base + r'\shell\open', 'MultiSelectModel', 'Player')
         r.set(base + r'\shell\open\command', '', self.command(self.verbs[0][2]))
         for ext in self.exts:
             r.set(rf'{CLASSES}\{ext}\OpenWithProgids', self.progid, '')
             for vid, label, arg in self.verbs:
-                k = self._verb_key(ext, vid)
-                r.set(k, 'MUIVerb', label)
-                r.set(k, 'Icon', self.icon)
-                r.set(k + r'\command', '', self.command(arg))
+                self._verb(self._verb_key(ext, vid), label, arg)
+        for vid, label, arg in self.folder_verbs:
+            if folders:
+                self._verb(self._folder_key(vid), label, arg)
+            else:
+                r.delete_tree(self._folder_key(vid))
         _notify()
         return self.status()
 
@@ -136,13 +158,21 @@ class FileReg:
             r.delete_value(rf'{CLASSES}\{ext}\OpenWithProgids', self.progid)
             for vid, _label, _arg in self.verbs:
                 r.delete_tree(self._verb_key(ext, vid))
+        for vid, _label, _arg in self.folder_verbs:
+            r.delete_tree(self._folder_key(vid))
         _notify()
         return self.status()
 
     def status(self):
-        """registered：登録してある、moved：登録はあるが別の場所のアプリを指している（フォルダを動かした）"""
+        """registered：登録してある、moved：登録はあるが別の場所のアプリを指している（フォルダを動かした）、
+        old：前の版の形で登録してある、folders：フォルダの右クリックにも出している"""
         cur = self.reg.get(rf'{CLASSES}\{self.progid}\shell\open\command')
+        ver = self.reg.get(rf'{CLASSES}\{self.progid}', 'KanadeKasaneVersion')
+        fv = self.folder_verbs
         return {'registered': bool(cur), 'moved': bool(cur) and cur != self.command(self.verbs[0][2]),
+                'old': bool(cur) and ver != VERSION,
+                'folders': bool(fv) and bool(self.reg.get(self._folder_key(fv[0][0]) + r'\command')),
+                'can_folders': bool(fv),
                 'exts': len(self.exts), 'verbs': [v[1] for v in self.verbs]}
 
 
@@ -155,11 +185,25 @@ def launch_command(root, base, exe_name):
     return f'"{pyw}" "{os.path.join(base, "app.py")}"'
 
 
+def forward(port, body):
+    """もう開いているアプリに渡す。重いものを読み込む前に 1 回だけ試す
+    （たくさん選んで開くと、エクスプローラーはファイルごとにアプリを起動するので、2 つ目からは早く終わるように）"""
+    import json
+    import urllib.request
+    req = urllib.request.Request(f'http://127.0.0.1:{port}/api/open-files', data=json.dumps(body).encode('utf-8'),
+                                 method='POST', headers={'X-MP': '1', 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=10):
+            return True
+    except Exception:
+        return False
+
+
 def parse_args(argv, modes):
-    """起動の引数から (mode, paths)。mode は modes の最初の言葉（なければ modes[0]）。ファイルだけ拾う"""
+    """起動の引数から (mode, paths)。mode は modes の最初の言葉（なければ modes[0]）。ファイルとフォルダを拾う"""
     args = list(argv)
     mode = modes[0]
     if args and args[0] in modes:
         mode = args.pop(0)
-    paths = [os.path.abspath(a) for a in args if a not in ('startup', '--startup') and os.path.isfile(a)]
+    paths = [os.path.abspath(a) for a in args if a not in ('startup', '--startup') and os.path.exists(a)]
     return mode, paths

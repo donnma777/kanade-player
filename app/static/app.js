@@ -4156,10 +4156,18 @@ async function takeOpenFiles() {
 // エクスプローラーから開けるようにする（設定の「起動」）
 async function renderFreg() {
   let st; try { st = await api('/api/filereg'); } catch { return; }
-  $('#fregNote').textContent = st.registered ? (st.moved ? '登録してあります（前の場所の Kanade を指しています。登録し直してください）' : '登録してあります') : 'まだ登録していません';
-  $('#fregOn').textContent = st.registered && !st.moved ? '外す' : st.moved ? '登録し直す' : '登録する';
-  $('#fregOn').dataset.on = st.registered && !st.moved ? '0' : '1';
+  const redo = st.moved || st.old;
+  $('#fregNote').textContent = st.registered ? (st.moved ? '登録してあります（前の場所の Kanade を指しています。登録し直してください）' : st.old ? '登録してあります（前の版の形です。登録し直してください）' : '登録してあります') : 'まだ登録していません';
+  $('#fregOn').textContent = st.registered && !redo ? '外す' : redo ? '登録し直す' : '登録する';
+  $('#fregOn').dataset.on = st.registered && !redo ? '0' : '1';
+  $('#fregDirRow').hidden = !st.registered;
+  $('#fregDir').checked = !!st.folders;
 }
+$('#fregDir').onchange = async e => {
+  const on = e.target.checked;
+  try { await api('/api/filereg', { on: true, folders: on }); toast(on ? 'フォルダの右クリックにも出すようにしました' : 'フォルダの右クリックから外しました'); } catch (er) { toast(er.message, true); }
+  renderFreg();
+};
 $('#fregOn').onclick = async e => {
   const on = e.target.dataset.on === '1';
   try { await api('/api/filereg', { on }); toast(on ? 'エクスプローラーから開けるようにしました' : 'エクスプローラーの登録を外しました'); } catch (er) { toast(er.message, true); }
