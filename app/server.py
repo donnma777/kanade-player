@@ -1429,6 +1429,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(remote_state_lean())
         if path == '/api/settings':
             return self._json({'folders': lib.folders(), **lib.excludes(),
+                               'offline': [f for f in lib.folders() if not os.path.isdir(f)],
                                'auto_folders': lib.get_setting('auto_rename_folders', []) or [],
                                'hidden_files': lib.get_setting('hidden_files', []),
                                'folder_kinds': lib.get_setting('folder_kinds', {}) or {}, 'kinds': library.KINDS,
@@ -1841,7 +1842,9 @@ class Handler(BaseHTTPRequestHandler):
             def dirs(key):
                 return list(dict.fromkeys(os.path.normpath(f.strip()) for f in body.get(key, []) if f.strip()))
             folders, ex_dirs = dirs('folders'), dirs('exclude_dirs')
-            bad = [f for f in folders + ex_dirs if not os.path.isdir(f)]
+            # 前から入っている読み込むフォルダは、見つからなくても残せる（外付けをつないでいない・付け替える前）
+            was = {os.path.normcase(os.path.normpath(f)) for f in lib.folders()}
+            bad = [f for f in folders + ex_dirs if not os.path.isdir(f) and not (f in folders and os.path.normcase(f) in was)]
             if bad:
                 raise ApiError(400, 'フォルダが見つかりません: ' + ', '.join(bad))
             patterns = list(dict.fromkeys(p.strip() for p in body.get('exclude_patterns', []) if p.strip()))
@@ -1876,6 +1879,37 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'auto_folders': lib.get_setting('auto_rename_folders', [])})
         if path == '/api/pick-folder':
             return self._json({'path': (hooks['pick_folder'] or pick_folder)()})
+        if path == '/api/relocate':   # 場所を付け替える（別の PC に移した・ドライブの文字が変わった）
+            old = str(body.get('old') or '').strip()
+            if not old or not any(os.path.normcase(os.path.normpath(old)) == os.path.normcase(os.path.normpath(f)) for f in lib.folders()):
+                raise ApiError(400, '付け替える前の場所は、読み込むフォルダから選んでください')
+            new = str(body.get('new') or '').strip()
+            if not new:
+                new = (hooks['pick_folder'] or pick_folder)() or ''
+                if not new:
+                    return self._json({'ok': False})
+            new = os.path.abspath(new)
+            if not os.path.isdir(new):
+                raise ApiError(400, '新しい場所のフォルダが見つかりません')
+            if os.path.normcase(new) == os.path.normcase(os.path.normpath(old)):
+                raise ApiError(400, '前と同じ場所です')
+            if lib.status.get('scanning'):
+                raise ApiError(409, 'いま読み込んでいるところです。終わってからもう一度押してください')
+            r = lib.relocate(old, new, dry=bool(body.get('dry')))
+            if not body.get('dry'):
+                fs = list(dict.fromkeys(lib.folders()))
+                seen, out = set(), []
+                for f in fs:   # 新しい場所をもう足していたら 1 つに
+                    if os.path.normcase(f) not in seen:
+                        seen.add(os.path.normcase(f))
+                        out.append(f)
+                lib.set_setting('folders', out)
+                import remote_lib
+                remote_lib.forget()
+                lib.scan()
+                if WATCH:
+                    WATCH.set_roots(lib.folders())
+            return self._json({'ok': True, 'new': new, **r})
         if path == '/api/save-csv':
             name = os.path.basename(str(body.get('filename') or 'Kanade.csv'))[:160]
             if not name.lower().endswith('.csv'):

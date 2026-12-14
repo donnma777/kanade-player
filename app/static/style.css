@@ -1609,3 +1609,4 @@ label.btn-file:hover { background: var(--bg3); }
 .phone-now { font-size: 11px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bt-row small { display: block; color: var(--muted); font-size: 11px; }
 .obs-warn { font-size: 12px; padding: 8px 10px; border-radius: 8px; border: 1px solid #c9a227; background: #c9a2271a; max-width: 720px; }
+.fl-off { color: #ff6b6b; font-weight: 600; font-size: 12px; margin-left: 6px; }

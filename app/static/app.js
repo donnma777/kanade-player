@@ -7462,6 +7462,7 @@ async function openSettings(tab) {
   let r;
   try { r = await api('/api/settings'); } catch (e) { toast(e.message, true); return; }
   SET.folders = r.folders;
+  SET.offline = r.offline || [];
   SET.exclude_dirs = r.exclude_dirs || [];
   SET.auto = r.auto_folders || [];
   SET.kinds = r.folder_kinds || {};
@@ -7712,13 +7713,31 @@ const kindSelect = f => `<select class="fl-kind" data-kpath="${esc(f)}" title="�
 // 読み込むフォルダの中のフォルダに付けた種類（種類ごとの取り込み先など）。ここで変える・外せる
 const subKindRows = list => Object.keys(SET.kinds).filter(f => !list.some(x => ncase(x) === ncase(f)))
   .map(f => `<li class="fl-sub"><span class="fl-path" title="中のフォルダに付けた種類">↳ ${esc(f)}</span>${kindSelect(f)}<button class="ghost" data-kunset="${esc(f)}" title="種類を外す（ミュージックに戻す）">✕</button></li>`).join('');
+const isOffline = f => (SET.offline || []).some(o => ncase(o) === ncase(f));
+// 場所を付け替える：見つからない読み込むフォルダを、新しい場所へ（番号はそのままなので★・プレイリストなどが残る）
+async function relocateFolder(old) {
+  let r;
+  try { r = await api('/api/relocate', { old, dry: true }); } catch (er) { toast(er.message, true); return; }
+  if (!r.ok) return;
+  const miss = r.count - r.found;
+  if (!await ask(`「${old}」を「${r.new}」に付け替えますか？\n${r.count.toLocaleString()}曲のうち ${r.found.toLocaleString()}曲が新しい場所で見つかりました。${miss ? `\n見つからない ${miss.toLocaleString()}曲は、次に読み込んだときに一覧から外れます（★・プレイリストからも消えます）。` : ''}${r.merged ? `\n新しい場所でもう読み込んだ ${r.merged.toLocaleString()}曲は、前の★・プレイリスト・再生回数のほうにまとめます。` : ''}`, '付け替える')) return;
+  try {
+    r = await api('/api/relocate', { old, new: r.new });
+    toast(`付け替えました（${r.count.toLocaleString()}曲）。読み込み直しています…`);
+    const s = await api('/api/settings');
+    SET.folders = s.folders; SET.offline = s.offline || []; SET.auto = s.auto_folders || []; SET.kinds = s.folder_kinds || {};
+    $$('.folder-box[data-list]').forEach(renderFolderBox);
+    S.rootFolders = null; S.wasScanning = true; setTimeout(pollStatus, 500);
+  } catch (er) { toast(er.message, true); }
+}
 function renderFolderBox(box) {
   const key = box.dataset.list;
   const list = SET[key];
   box.innerHTML = `
     <ul class="folder-list">${list.length
-      ? list.map((f, i) => `<li><span class="fl-path">${esc(f)}</span>${key === 'folders' ? `<label class="check fl-auto" title="この中の曲・ミュージックビデオのタグを直したら、「ファイル名の整理」の並べ方でファイル名とフォルダも付け直す"><input type="checkbox" data-auto="${i}" ${isAutoFolder(f) ? 'checked' : ''}> タグを直したら付け直す</label>${kindSelect(f)}` : ''}<button class="ghost" data-rm="${i}" title="外す">✕</button></li>`).join('')
+      ? list.map((f, i) => `<li><span class="fl-path">${esc(f)}${key === 'folders' && isOffline(f) ? ' <b class="fl-off">見つかりません</b>' : ''}</span>${key === 'folders' && isOffline(f) ? `<button class="ghost" data-reloc="${i}" title="ドライブの文字が変わった・別の PC に移したとき。★・ラベル・プレイリスト・再生回数を引き継ぎます">場所を付け替える…</button>` : ''}${key === 'folders' ? `<label class="check fl-auto" title="この中の曲・ミュージックビデオのタグを直したら、「ファイル名の整理」の並べ方でファイル名とフォルダも付け直す"><input type="checkbox" data-auto="${i}" ${isAutoFolder(f) ? 'checked' : ''}> タグを直したら付け直す</label>${kindSelect(f)}` : ''}<button class="ghost" data-rm="${i}" title="外す">✕</button></li>`).join('')
       : `<li class="none">${key === 'folders' ? 'まだフォルダがありません' : 'なし'}</li>`}${key === 'folders' ? subKindRows(list) : ''}</ul>
+    ${key === 'folders' && list.some(isOffline) ? '<p class="muted small">見つからないフォルダの曲は、★・ラベル・プレイリスト・再生回数を消さずに残してあります（一覧には出しません）。外付けのドライブならつないでから「読み込み直す」、場所が変わったなら「場所を付け替える」。</p>' : ''}
     <div class="row">
       <button data-pick>フォルダを選ぶ…</button>
       <input placeholder="またはフォルダの場所を貼り付け">
@@ -7757,6 +7776,8 @@ function renderFolderBox(box) {
   box.onclick = async e => {
     const ku = e.target.closest('[data-kunset]');
     if (ku) { const sel = $(`select[data-kpath="${CSS.escape(ku.dataset.kunset)}"]`, box); if (sel) { sel.value = 'music'; sel.dispatchEvent(new Event('change', { bubbles: true })); } return; }
+    const rl = e.target.closest('[data-reloc]');
+    if (rl) { relocateFolder(list[+rl.dataset.reloc]); return; }
     const rm = e.target.closest('[data-rm]');
     if (rm) { list.splice(+rm.dataset.rm, 1); renderFolderBox(box); }
     if (e.target.closest('[data-add]')) add($('input', box).value);

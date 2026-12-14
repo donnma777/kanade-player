@@ -65,6 +65,22 @@ def _to_int(v):
     return int(v) if v.isdigit() else None
 
 
+def _swap_paths(v, old, new):
+    """設定の中の場所（文字）で、old そのもの・old の下を new に（入れ子の list・dict もたどる）"""
+    if isinstance(v, str):
+        n, o = os.path.normcase(v), os.path.normcase(old)
+        if n == o:
+            return new
+        if n.startswith(o + os.sep):
+            return new + v[len(old):]
+        return v
+    if isinstance(v, list):
+        return [_swap_paths(x, old, new) for x in v]
+    if isinstance(v, dict):
+        return {k: _swap_paths(x, old, new) for k, x in v.items()}
+    return v
+
+
 class Library:
     def __init__(self, db_path):
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
@@ -115,6 +131,9 @@ class Library:
             for c, typ in USER_COLS.items():
                 if c not in have:
                     self.conn.execute(f'ALTER TABLE tracks ADD COLUMN {c} {typ}')
+            # 読み込むフォルダごと見つからない曲（外付けをつないでいない・別の PC に移した）。消さずに一覧から外す
+            if 'missing' not in have:
+                self.conn.execute('ALTER TABLE tracks ADD COLUMN missing INTEGER DEFAULT 0')
             # 自動のプレイリストの条件（JSON）
             pl_cols = {r['name'] for r in self.conn.execute('PRAGMA table_info(playlists)')}
             if 'rule' not in pl_cols:
@@ -254,6 +273,15 @@ class Library:
     def _set_items(self, pid, ids):
         valid = {r['id'] for r in self.conn.execute('SELECT id FROM tracks')}
         ids = [i for i in dict.fromkeys(int(i) for i in ids) if i in valid]  # 同じ曲は1回だけ
+        # 見つからない曲（画面には出ていない）は、並べ替え・削除で消さず、前と同じ位置に残す
+        away = {r[0] for r in self.conn.execute('SELECT id FROM tracks WHERE missing=1')}
+        if away:
+            old = [r[0] for r in self.conn.execute('SELECT track_id FROM playlist_items WHERE playlist_id=? ORDER BY pos', (pid,))]
+            have = set(ids)
+            for pos, tid in enumerate(old):
+                if tid in away and tid not in have:
+                    ids.insert(min(pos, len(ids)), tid)
+                    have.add(tid)
         self.conn.execute('DELETE FROM playlist_items WHERE playlist_id=?', (pid,))
         self.conn.executemany('INSERT INTO playlist_items VALUES (?, ?, ?)',
                               [(pid, pos, tid) for pos, tid in enumerate(ids)])
@@ -338,7 +366,8 @@ class Library:
                     SELECT track_id, SUM(CASE WHEN completed=1 THEN 1 ELSE 0 END) AS finish_count,
                         COUNT(*) AS finish_total
                     FROM listening_events WHERE completed IS NOT NULL GROUP BY track_id
-                ) s ON s.track_id=t.id''').fetchall()
+                ) s ON s.track_id=t.id
+                WHERE COALESCE(t.missing, 0)=0''').fetchall()
         return [self._row(r) for r in rows]
 
     def get(self, tid):
@@ -524,8 +553,18 @@ class Library:
                 if i % 200 == 199:
                     with self.lock:
                         self.conn.commit()
+            # 読み込むフォルダそのものが見つからないとき（外付けをつないでいない・別の PC に移した）は消さない
+            # （★・ラベル・プレイリスト・再生回数を残す。つなげば戻る。場所が変わったなら「場所を付け替える」）
+            offline = [os.path.normcase(os.path.join(r, '')) for r in roots if not os.path.isdir(r)]
+            self.status['offline'] = [r for r in roots if not os.path.isdir(r)]
+            is_away = lambda p: any(os.path.normcase(p).startswith(o) for o in offline)   # noqa: E731
             with self.lock:
-                gone = [p for p in known if p not in ok]
+                away = [p for p in known if p not in ok and is_away(p)]
+                was = {r[0] for r in self.conn.execute('SELECT path FROM tracks WHERE missing=1')}
+                self.status['changed'] += len(was.symmetric_difference(away))   # 外れた・戻った分だけ画面を読み直す
+                self.conn.execute('UPDATE tracks SET missing=0 WHERE missing=1')
+                self.conn.executemany('UPDATE tracks SET missing=1 WHERE path=?', [(p,) for p in away])
+                gone = [p for p in known if p not in ok and not is_away(p)]
                 self.status['changed'] += len(gone)
                 self.conn.executemany('DELETE FROM tracks WHERE path=?', [(p,) for p in gone])
                 self.conn.execute('DELETE FROM playlist_items WHERE track_id NOT IN (SELECT id FROM tracks)')
@@ -631,6 +670,45 @@ class Library:
             except ValueError:
                 pass
         return out
+
+    def relocate(self, old, new, dry=False):
+        """場所を付け替える：old の下にあった曲を new の下に（番号はそのままなので、★・ラベル・プレイリスト・
+        再生回数・歌詞が残る）。new の下を先に読み込んで別の番号ができていたら、そちらを前の番号にまとめる"""
+        old, new = os.path.normpath(old).rstrip('\\/'), os.path.normpath(new).rstrip('\\/')
+        pre = os.path.normcase(old + os.sep)
+        with self.lock:
+            allp = self.conn.execute('SELECT id, path FROM tracks').fetchall()
+            by_path = {os.path.normcase(r[1]): r[0] for r in allp}
+            moves = [(r[0], new + r[1][len(old):]) for r in allp if os.path.normcase(r[1]).startswith(pre)]
+            found = sum(1 for _tid, np in moves if os.path.exists(np))
+            merged = [(tid, by_path[os.path.normcase(np)]) for tid, np in moves if os.path.normcase(np) in by_path]
+            res = {'count': len(moves), 'found': found, 'merged': len(merged)}
+            if dry or not moves:
+                return res
+            try:
+                for tid, dup in merged:   # 新しく読み込んだほうの番号を前の番号へまとめて、消す
+                    self.conn.execute('UPDATE playlist_items SET track_id=? WHERE track_id=?', (tid, dup))
+                    self.conn.execute('UPDATE listening_events SET track_id=? WHERE track_id=?', (tid, dup))
+                    self.conn.execute('UPDATE tracks SET play_count=COALESCE(play_count, 0)+(SELECT COALESCE(play_count, 0) FROM tracks WHERE id=?) WHERE id=?', (dup, tid))
+                    self.conn.execute('DELETE FROM tracks WHERE id=?', (dup,))
+                for tid, np in moves:
+                    self.conn.execute('UPDATE tracks SET path=?, missing=0 WHERE id=?', (np, tid))
+                for key, val in self.conn.execute('SELECT key, value FROM settings').fetchall():
+                    try:
+                        v = json.loads(val)
+                    except (TypeError, ValueError):
+                        continue
+                    self.conn.execute('UPDATE settings SET value=? WHERE key=?',
+                                      (json.dumps(_swap_paths(v, old, new), ensure_ascii=False), key))
+                for d, p in self.conn.execute('SELECT dir, path FROM folder_covers').fetchall():
+                    self.conn.execute('UPDATE OR REPLACE folder_covers SET dir=?, path=? WHERE dir=?',
+                                      (_swap_paths(d, old, new), _swap_paths(p, old, new), d))
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+            self.fcovers = {r['dir']: (r['path'], r['mtime']) for r in self.conn.execute('SELECT * FROM folder_covers')}
+        return res
 
     def update_path(self, tid, new_path):
         """ファイルを動かしたあと、id はそのまま場所だけ変える（プレイリスト・再生回数が残る）"""
