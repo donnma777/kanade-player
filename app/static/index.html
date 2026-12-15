@@ -370,8 +370,10 @@
     <p class="muted">オフならタグ画面で★とラベルをすぐ変更できます。オンにすると「編集する」を押すまで変更できません。</p>
 
     <h3>起動</h3>
+    <label class="check"><input type="checkbox" id="trayClose"> ✕ で閉じたら、終わらずにタスクトレイにしまう（曲は流れたまま）</label>
+    <p class="muted" style="font-size:11px">トレイのアイコンを押すと開き、右クリックで「再生／一時停止」「次の曲」「ミニプレイヤー」「終了」などが選べます。</p>
     <label class="check"><input type="checkbox" id="autoStart"> Windows にサインインしたら Kanade を開く</label>
-    <label class="check" style="margin-left:24px"><input type="checkbox" id="autoStartMin"> そのときは最小化して開く（タスクバーに置いておく）</label>
+    <label class="check" style="margin-left:24px"><input type="checkbox" id="autoStartMin"> そのときは窓を出さずにしまっておく（タスクトレイに。トレイを使わないときは最小化）</label>
     <div class="row" style="margin-top:10px"><label>ポート <input id="portInput" type="number" min="1024" max="65535" style="width:90px"></label><button id="portSave">変える</button><span class="muted" id="portNote" style="font-size:12px"></span></div>
     <p class="muted" style="font-size:11px">ほかのソフトが 8765 を使っているときに変えます。次に Kanade を開いたときから使います。画面の設定（色・タブなど）は引き継ぎます。</p>
     <p class="muted" id="autoStartNote" style="font-size:11px">Windows の「設定 → アプリ → スタートアップ」にも「Kanade」と出ます。そちらで止めてもかまいません。</p>

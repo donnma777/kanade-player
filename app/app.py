@@ -31,6 +31,7 @@ if __name__ == '__main__':   # エクスプローラーから開いたとき、�
 import webview  # noqa: E402
 
 import server  # noqa: E402
+import tray  # noqa: E402
 
 
 def message(text):
@@ -146,6 +147,8 @@ def focus(win):
     def apply():
         from System.Windows.Forms import FormWindowState
         form = win.native
+        if not form.Visible:   # タスクトレイにしまってある
+            form.Show()
         if form.WindowState == FormWindowState.Minimized:
             form.WindowState = FormWindowState.Normal
         form.Activate()
@@ -277,6 +280,9 @@ def setup_drop(win):
         print('ドロップの受け取りを始められませんでした:', e)
 
 
+STATE_LISTENERS = []   # 再生の様子が変わったとき（タスクバーのボタン・タスクトレイの文字）
+
+
 def setup_taskbar(win):
     """タスクバーのアイコンにマウスを乗せたときの「前・再生/一時停止・次」のボタン"""
     import taskbar
@@ -325,7 +331,7 @@ def setup_taskbar(win):
             win.native.BeginInvoke(Action(lambda: bar.update(**want)))
         except Exception as e:
             print('タスクバーのボタン:', e)
-    server.hooks['remote_state'] = on_state
+    STATE_LISTENERS.append(on_state)
 
 
 class Mini:
@@ -491,15 +497,17 @@ def main():
         print('自動で開く設定を確かめられませんでした:', e)
 
     st = load_state()
+    quiet = startup and bool(server.lib.get_setting('autostart_minimized', False))   # サインインのとき、選んでいれば開かずにしまっておく
+    to_tray = lambda: bool(server.lib.get_setting('tray_close', True))
     win = webview.create_window(
         'Kanade', server.URL,
         width=st.get('width', 1280), height=st.get('height', 820),
         x=st.get('x'), y=st.get('y'), min_size=(900, 560),
         background_color='#121318', text_select=False,
-        minimized=startup and bool(server.lib.get_setting('autostart_minimized', False)))
+        hidden=quiet and to_tray(), minimized=quiet and not to_tray())   # トレイを使うならトレイに、使わないなら最小化で
     server.hooks['pick_folder'] = lambda: pick_folder(win)
     server.hooks['save_file'] = lambda filename, types=('CSV Files (*.csv)',): save_file(win, filename, types)
-    server.hooks['focus'] = lambda: focus(win)
+    server.hooks['focus'] = lambda: focus(win)   # タスクトレイにしまってあっても出す
     full = {'on': False}
 
     def fullscreen(on):
@@ -512,7 +520,33 @@ def main():
     server.hooks['drag_files'] = lambda paths: drag_files(win, paths)
     server.hooks['clipboard_files'] = lambda paths: clipboard_files(win, paths)
     server.hooks['share_files'] = lambda paths, title: share_files(win, paths, title)
-    server.hooks['quit'] = lambda: win.destroy()   # アンインストールのあと
+
+    def first_hide():
+        if not server.lib.get_setting('tray_told', False):
+            server.lib.set_setting('tray_told', True)
+            tr.notify('タスクトレイにしまいました。曲はこのまま流れます。終わるときは、ここを右クリック →「終了」')
+
+    def tray_menu():
+        s = server.remote_state_lean() or {}
+        items = [('Kanade を開く', tr.open, {'bold': True}), None]
+        if s.get('title'):
+            items.append(('♪ ' + s['title'] + (f" — {s['artist']}" if s.get('artist') else ''), None, {}))
+        items += [('一時停止' if s.get('playing') else '再生', lambda: server.remote_command('toggle'), {'enabled': bool(s.get('id'))}),
+                  ('次の曲', lambda: server.remote_command('next'), {'enabled': bool(s.get('has_next'))}),
+                  ('前の曲', lambda: server.remote_command('prev'), {'enabled': bool(s.get('id'))}),
+                  None, ('ミニプレイヤー', lambda: mini.set(True), {})]
+        return items
+    tr = tray.Tray(win, 'Kanade', ICON, tray_menu, close_to_tray=to_tray, on_first_hide=first_hide)
+    tip = {}
+
+    def tray_tip(s):
+        t = ('Kanade ♪ ' + (s.get('title') or '') + (f" — {s['artist']}" if s.get('artist') else '')) if s.get('id') else 'Kanade'
+        if tip.get('t') != t:
+            tip['t'] = t
+            tr.set_tip(t)
+    STATE_LISTENERS.append(tray_tip)
+    server.hooks['remote_state'] = lambda s: [f(s) for f in list(STATE_LISTENERS)]
+    server.hooks['quit'] = tr.quit   # アンインストールのあと
     win.events.shown += lambda: setup_window(win)
     win.events.shown += lambda: setup_taskbar(win)
     done = []
@@ -524,11 +558,18 @@ def main():
             allow_own_media(win)
             threading.Thread(target=tag_media_windows, daemon=True).start()
     win.events.loaded += on_loaded
-    win.events.closing += lambda: save_state(win)
-    win.events.closing += lambda: mini.set(False)   # 本体を閉じたらミニプレイヤーも
+    win.events.shown += tr.start
+
+    def on_closing():
+        if tr.on_closing() is False:   # タスクトレイにしまった（閉じない。曲は流れたまま）
+            return False
+        save_state(win)
+        mini.set(False)   # 本体を閉じたらミニプレイヤーも
+    win.events.closing += on_closing
 
     webview.start(gui='edgechromium', private_mode=False,
                   storage_path=os.path.join(DATA, 'webview'))
+    tr.dispose()
     try:
         server.CAST.disconnect()  # キャストしていたら機器のほうも止める
     except Exception:

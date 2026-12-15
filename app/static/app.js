@@ -11212,6 +11212,7 @@ $('#portSave').onclick = async () => {
 // 起動：Windows にサインインしたら開く・最小化で開く
 async function renderAutoStart(r = null) {
   try { r = r || await api('/api/autostart'); } catch (e) { $('#autoStartNote').textContent = '確かめられませんでした：' + e.message; return; }
+  api('/api/tray').then(t => { $('#trayClose').checked = t.close; }).catch(() => { });
   $('#autoStart').checked = r.on;
   $('#autoStartMin').checked = r.minimized;
   $('#autoStartMin').disabled = !r.on;
@@ -11222,6 +11223,10 @@ async function renderAutoStart(r = null) {
 $('#autoStart').onchange = async e => {
   try { const r = await api('/api/autostart', { on: e.target.checked }); renderAutoStart(r); toast(r.on ? '次から、サインインしたら Kanade を開きます' : '自動で開くのをやめました'); }
   catch (er) { toast(er.message, true); renderAutoStart(); }
+};
+$('#trayClose').onchange = async e => {
+  try { e.target.checked = (await api('/api/tray', { close: e.target.checked })).close; toast(e.target.checked ? '✕ で閉じたらタスクトレイにしまいます' : '✕ で閉じたら終わります'); }
+  catch (er) { toast(er.message, true); }
 };
 $('#autoStartMin').onchange = async e => {
   try { renderAutoStart(await api('/api/autostart', { minimized: e.target.checked })); } catch (er) { toast(er.message, true); }

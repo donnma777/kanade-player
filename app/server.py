@@ -1508,6 +1508,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(json.load(f))
             except (OSError, ValueError):
                 return self._json({})
+        if path == '/api/tray':   # ✕ で閉じたらタスクトレイにしまう
+            return self._json({'close': bool(lib.get_setting('tray_close', True))})
         if path == '/api/autostart':
             import autostart
             return self._json({**autostart.status(), 'minimized': bool(lib.get_setting('autostart_minimized', False))})
@@ -2175,6 +2177,10 @@ class Handler(BaseHTTPRequestHandler):
                         os._exit(0)   # ブラウザで開いているとき（python server.py）
                 threading.Timer(1.0, bye).start()
             return self._json({**r, 'removing_folder': later})
+        if path == '/api/tray':
+            if 'close' in body:
+                lib.set_setting('tray_close', bool(body['close']))
+            return self._json({'close': bool(lib.get_setting('tray_close', True))})
         if path == '/api/autostart':
             # Windows にサインインしたら開く（スタートアップのフォルダにショートカット）。minimized：そのときは最小化で開く
             import autostart
