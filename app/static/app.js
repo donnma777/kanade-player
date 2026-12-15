@@ -10882,8 +10882,11 @@ document.addEventListener('keydown', e => {
   } else if (e.key === 'Enter') {
     const ids = selectedIds();
     if (ids.length) playQueue(ids, 0);
-  } else if (e.key === 'Delete' && S.view === 'playlist' && S.sel.size) {
+  } else if (e.key === 'Delete' && !e.shiftKey && S.view === 'playlist' && S.sel.size) {
     removeFromPlaylist();
+  } else if (e.key === 'Delete' && S.view !== 'device') {   // ごみ箱へ（Shift で完全に消す）。転送の画面では使わない（機械から消すのと紛れるので）
+    const ids = selectedIds();
+    if (ids.length) trashFromMenu(ids, e.shiftKey);
   } else if (e.key === 'Escape') {
     if (S.sel.size) setSel(new Set());
     if (S.selAlb.size) setSelAlb(new Set());
