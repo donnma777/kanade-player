@@ -3308,6 +3308,7 @@ function trackMenu(ids, { inPlaylist = false, noTags = false, top = null, editTa
       { label: 'パスをコピー', fn: () => copyPaths(ids), disabled: !ids.length },
       { label: 'ライブラリから非表示', fn: () => hideFromLibrary(ids), disabled: !ids.length },
       { label: ids.length > 1 ? `ファイルをゴミ箱へ（${ids.length}曲）` : 'ファイルをゴミ箱へ', fn: () => trashFromMenu(ids), disabled: !ids.length },
+      { label: ids.length > 1 ? `ファイルを完全に消す（${ids.length}曲）` : 'ファイルを完全に消す', fn: () => trashFromMenu(ids, true), disabled: !ids.length },
       { label: ids.length > 1 ? `形式を変換…（${ids.length}曲）` : '形式を変換…（MP3・FLAC など）', fn: () => openConvert(ids), disabled: !ids.length },
       { label: 'エクスプローラーで表示', fn: () => reveal(ids[0]), disabled: !ids.length },
     ] },
@@ -3337,9 +3338,29 @@ async function hideFromLibrary(ids) {
   } catch (e) { toast(e.message, true); }
 }
 
-async function trashFromMenu(ids) {
-  if (!(await ask(`${ids.length}曲のファイルをごみ箱へ移しますか？（ごみ箱から元に戻せます）`, 'ごみ箱へ移す'))) return;
-  await trashTracks(ids);
+async function trashFromMenu(ids, permanent = false) {
+  if (!(await ask(permanent ? `${ids.length}曲のファイルを完全に消しますか？（ごみ箱に入れないので、元に戻せません）`
+    : `${ids.length}曲のファイルをごみ箱へ移しますか？（ごみ箱から元に戻せます）`, permanent ? '完全に消す' : 'ごみ箱へ移す'))) return;
+  await trashTracks(ids, permanent);
+}
+
+// ごみ箱がないドライブ（USB メモリ・SD カード・NAS など）のものは消さずに nobin で返ってくる。
+// 完全に消してよいか聞いて、よければもう一度 permanent で送り、結果をまとめる
+async function trashWithNoBin(url, key, items, permanent = false) {
+  const r = await api(url, { [key]: items, permanent });
+  r.kept = 0;
+  if (r.nobin?.length) {
+    if (await ask(`${r.nobin.length}件は、ごみ箱がないドライブ（USB メモリ・SD カード・NAS など）にあります。完全に消しますか？（元に戻せません）`, '完全に消す')) {
+      try {
+        const r2 = await api(url, { [key]: r.nobin, permanent: true });
+        for (const k of ['removed', 'moved', 'errors', 'skipped']) if (r2[k]) r[k] = [...(r[k] || []), ...r2[k]];
+        if (r2.problems) r.problems = r2.problems;
+        r.nuked = r.nobin.length - (r2.nobin?.length || 0);
+      } catch (e) { r.errors = [...(r.errors || []), e.message]; }
+    } else r.kept = r.nobin.length;
+  }
+  r.note = r.kept ? `（${r.kept}件はごみ箱がないドライブなので残しました）` : r.nuked ? `（うち ${r.nuked}件は完全に消しました）` : '';
+  return r;
 }
 
 function goToMenu(ids) {
@@ -8890,12 +8911,12 @@ function orgHidden(body) {
     if (!selected.length) { toast('チェックした曲がありません'); return; }
     if (!(await ask(`${selected.length}曲をゴミ箱へ移しますか？（ゴミ箱から元に戻せます）`, 'ゴミ箱へ移す'))) return;
     try {
-      const r = await api('/api/trash-hidden', { paths: selected });
+      const r = await trashWithNoBin('/api/trash-hidden', 'paths', selected);
       const gone = new Set(r.removed);
       ORG.hiddenTracks = tracks.filter(t => !gone.has(t.path));
       ORG.hiddenFiles = ORG.hiddenTracks.map(t => t.path);
       render();
-      toast(`${r.removed.length}曲をゴミ箱へ移しました${r.errors.length ? `\n${r.errors.join('\n')}` : ''}`, !!r.errors.length);
+      toast(`${!r.removed.length && r.kept ? 'ごみ箱がないドライブなので、消さずに残しました' : `${r.removed.length}曲をゴミ箱へ移しました${r.note}`}${r.errors.length ? `\n${r.errors.join('\n')}` : ''}`, !!r.errors.length);
     } catch (e) { toast(e.message, true); }
   });
 }
@@ -8927,10 +8948,10 @@ function orgCleanup(body) {
     if (!paths.length) { toast('チェックしたものがありません'); return; }
     if (!(await ask(`${paths.length}件をごみ箱へ移しますか？（ごみ箱から元に戻せます）`, 'ごみ箱へ移す'))) return;
     try {
-      const r = await api('/api/cleanup', { paths });
+      const r = await trashWithNoBin('/api/cleanup', 'paths', paths);
       ORG.problems = r.problems;
       updateCleanup(ORG.problems.length);
-      toast(`${r.moved.length}件をごみ箱へ移しました` +
+      toast((!r.moved.length && r.kept ? 'ごみ箱がないドライブなので、消さずに残しました' : `${r.moved.length}件をごみ箱へ移しました${r.note}`) +
         (r.skipped.length ? `\n移さなかったもの:\n${r.skipped.map(s => `${basename(s.path)}（${s.reason}）`).join('\n')}` : ''), !!r.skipped.length);
       render();
     } catch (e) { toast(e.message, true); }
@@ -8975,11 +8996,11 @@ function orgDupes(body) {
   };
 }
 
-async function trashTracks(ids) {
+async function trashTracks(ids, permanent = false) {
   const playing = S.queue[S.qi];
   if (ids.includes(playing)) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
   try {
-    const r = await api('/api/trash', { ids });
+    const r = await trashWithNoBin('/api/trash', 'ids', ids, permanent);
     const gone = new Set(r.removed);
     S.allTracks = S.allTracks.filter(t => !gone.has(t.id)); applyKind();
     gone.forEach(id => S.byId.delete(id));
@@ -8990,7 +9011,7 @@ async function trashTracks(ids) {
     S.pls = (await api('/api/playlists')).playlists;
     renderPlNav();
     updateUntagged();
-    toast(`${r.removed.length}曲をごみ箱へ移しました` + (r.errors.length ? '\n' + r.errors.join('\n') : ''), !!r.errors.length);
+    toast((!r.removed.length && r.kept ? 'ごみ箱がないドライブなので、消さずに残しました' : `${r.removed.length}曲を${permanent ? '消しました' : 'ごみ箱へ移しました'}${r.note}`) + (r.errors.length ? '\n' + r.errors.join('\n') : ''), !!r.errors.length);
     render();
   } catch (e) { toast(e.message, true); }
 }
@@ -9291,7 +9312,7 @@ function orgBackup(body) {
       <button class="primary" id="bkPreview">確かめる</button></div>
     <div class="pattern-box">ライブラリから消えたファイル <select id="bkRemoved" style="flex:none">
       <option value="keep">バックアップ先に残す</option>
-      <option value="trash">バックアップ先でもごみ箱へ</option>
+      <option value="trash">バックアップ先の「_消したもの」へ移す</option>
       <option value="delete">バックアップ先からも消す</option></select></div>
     <div class="pattern-box">自動でバックアップ <select id="bkWhen" style="flex:none">
       <option value="off">しない（「確かめる」→「バックアップする」で）</option>
@@ -9353,10 +9374,10 @@ function orgBackup(body) {
     ${P.sample.length ? `<div class="org-group"><h4>コピーするもの <span class="muted">${P.count > 30 ? `（はじめの 30件）` : ''}</span></h4>${P.sample.map(s => `
       <div class="org-row"><span class="main-col">${esc(s.src)}</span><span class="fmt">${s.reason === 'new' ? '新しい' : '変わった'}</span></div>`).join('')}</div>` : ''}
     ${P.notes?.length ? `<div class="warn-text">${P.notes.map(esc).join('<br>')}</div>` : ''}
-    ${P.remove_sample.length ? `<div class="org-group"><h4>バックアップ先から${P.mode === 'delete' ? '消すもの' : '外すもの（ごみ箱へ）'}<span class="muted">${P.remove > 30 ? '（はじめの 30件）' : ''}</span></h4>${P.remove_sample.map(p => `
+    ${P.remove_sample.length ? `<div class="org-group"><h4>バックアップ先から${P.mode === 'delete' ? '消すもの' : '外すもの（「_消したもの」へ）'}<span class="muted">${P.remove > 30 ? '（はじめの 30件）' : ''}</span></h4>${P.remove_sample.map(p => `
       <div class="org-row"><span class="main-col">${esc(p)}</span></div>`).join('')}</div>` : ''}`;
   $('#bkRun').onclick = async () => {
-    if (P.remove && !(await ask(P.mode === 'delete' ? `バックアップ先の ${P.remove}件を消します（元に戻せません）。よろしいですか？` : `バックアップ先の ${P.remove}件をごみ箱へ移します。よろしいですか？`, '続ける'))) return;
+    if (P.remove && !(await ask(P.mode === 'delete' ? `バックアップ先の ${P.remove}件を消します（元に戻せません）。よろしいですか？` : `バックアップ先の ${P.remove}件を「_消したもの」フォルダへ移します。よろしいですか？`, '続ける'))) return;
     try {
       await api('/api/backup/run', { dest: ORG.backup.dest, removed: ORG.backup.removed });
       ORG.bkPlan = null;

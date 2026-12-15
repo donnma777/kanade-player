@@ -2563,8 +2563,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(409, 'ほかのソフトが使っているか、書き込めません')
             return self._json({'pictures': tags.list_pictures(t['path']), 'track': lib.refresh(t['path'])})
         if path == '/api/trash':
-            removed, errors = lib.trash_tracks(body.get('ids') or [])
-            return self._json({'removed': removed, 'errors': errors})
+            removed, errors, nobin = lib.trash_tracks(body.get('ids') or [], body.get('permanent') is True)
+            return self._json({'removed': removed, 'errors': errors, 'nobin': nobin})
         if path == '/api/hide':
             removed = lib.hide_tracks(body.get('ids') or [])
             return self._json({'removed': removed})
@@ -2573,8 +2573,8 @@ class Handler(BaseHTTPRequestHandler):
             lib.scan()
             return self._json({'hidden_files': hidden, 'status': lib.status})
         if path == '/api/trash-hidden':
-            removed, errors = lib.trash_hidden(body.get('paths') or [])
-            return self._json({'removed': removed, 'errors': errors})
+            removed, errors, nobin = lib.trash_hidden(body.get('paths') or [], body.get('permanent') is True)
+            return self._json({'removed': removed, 'errors': errors, 'nobin': nobin})
         if path in ('/api/organize/preview', '/api/organize/apply'):
             return self.organize(body, apply=path.endswith('apply'))
         if path == '/api/organize/undo':
@@ -2633,7 +2633,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/cleanup':
             if 'auto_clean' in body:
                 lib.set_setting('auto_clean', bool(body['auto_clean']))
-            result = lib.clean([str(p) for p in body.get('paths') or []])
+            result = lib.clean([str(p) for p in body.get('paths') or []], body.get('permanent') is True)
             return self._json({**result, 'problems': lib.problems})
         raise ApiError(404, 'not found')
 

@@ -1,6 +1,7 @@
 """ライブラリを別のフォルダへ丸ごとコピーする。2 回目からは増えたもの・変わったものだけ。
 
-ライブラリから消えたファイル（removed）：keep＝先に残す・trash＝先でごみ箱へ・delete＝先からも消す。
+ライブラリから消えたファイル（removed）：keep＝先に残す・trash＝先の「_消したもの\日付」へ移す・delete＝先からも消す。
+（外付けドライブ・NAS にはごみ箱がないので、ごみ箱は使わない）
 自動のときは、一度にたくさん（20 件より多く、かつ先の 3 割より多く）消すことになったら、そのフォルダは消さない
 （ドライブがつながっていない・中が空に見えるなどで、まとめて消してしまわないように）。
 読み込むフォルダそのものが見つからないときは、そのフォルダは飛ばす（先のものも消さない）。"""
@@ -9,10 +10,10 @@ import sqlite3
 import time
 
 import jobs
-import trash
 
 DATA_DIR = '_Kanade のデータ'
 OLD_DATA_DIRS = ['_ミュージックプレイヤーのデータ']   # 前の名前のときのバックアップ
+TRASH_DIR = '_消したもの'
 GUARD_MIN, GUARD_RATE = 20, 0.3
 
 
@@ -23,13 +24,16 @@ def mode_of(removed):
     return removed if removed in ('keep', 'trash', 'delete') else 'keep'
 
 
+RESERVED = {n.casefold() for n in [DATA_DIR, TRASH_DIR, *OLD_DATA_DIRS]}
+
+
 def root_names(roots):
     """読み込むフォルダごとの、バックアップ先でのフォルダ名（同じ名前は番号を付けて分ける）"""
     names, used = [], set()
     for r in roots:
         base = os.path.basename(os.path.abspath(r).rstrip('\\/')) or os.path.abspath(r)[0]
         name, n = base, 2
-        while name.casefold() in used:
+        while name.casefold() in used or name.casefold() in RESERVED:
             name = f'{base} ({n})'
             n += 1
         used.add(name.casefold())
@@ -112,15 +116,21 @@ def run(job, p, lib, dest, auto=False):
         job['done'] += 1
     copy_err = len(job['errors']) - e0
     removed = 0
+    day = time.strftime('%Y-%m-%d')
     for path in p['remove']:
         if job['cancel']:
             raise jobs.Cancelled()
         try:
             if p.get('mode') == 'delete':
                 os.remove(path)
-                _prune(dest, path)
-            else:
-                trash.to_recycle_bin(path)
+            else:   # 「_消したもの\日付」へ（あとで戻せるように、先での場所のまま）
+                to = os.path.join(dest, TRASH_DIR, day, os.path.relpath(path, dest))
+                os.makedirs(os.path.dirname(to), exist_ok=True)
+                if os.path.exists(to):
+                    b, e = os.path.splitext(to)
+                    to = f'{b} ({int(time.time())}){e}'
+                os.replace(path, to)
+            _prune(dest, path)
             removed += 1
         except OSError as e:
             job['errors'].append(f'{os.path.basename(path)}: {e}')

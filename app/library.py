@@ -174,19 +174,26 @@ class Library:
                     self.fcovers.pop(d, None)
             self.conn.commit()
 
+    @staticmethod
+    def _trash_cover(path):
+        try:
+            trash.to_recycle_bin(path)
+        except trash.NoBin:
+            raise OSError('ごみ箱がないドライブなので、前の画像を消しませんでした（エクスプローラーで消してから付け直してください）')
+
     def set_folder_cover(self, d, img):
         """img: (bytes, mime) で置く／None で外す（古い画像はごみ箱へ）"""
         old = self.folder_cover(d)
         if img is None:
             if old:
-                trash.to_recycle_bin(old)
+                self._trash_cover(old)
         else:
             data, mime = img
             ext = '.png' if mime == 'image/png' else '.jpg'
             target = old if old and os.path.splitext(old)[1].lower() in ((ext, '.jpeg') if ext == '.jpg' else (ext,)) \
                 else os.path.join(d, 'cover' + ext)
             if old and os.path.normcase(old) != os.path.normcase(target):
-                trash.to_recycle_bin(old)
+                self._trash_cover(old)
             tmp = target + '.tmp'
             with open(tmp, 'wb') as f:
                 f.write(data)
@@ -582,10 +589,11 @@ class Library:
 
     # ---------- 片付け ----------
 
-    def clean(self, paths):
-        """見つけた問題のうち、指定されたものをごみ箱へ。見つけたあとで変わっていたら触らない"""
+    def clean(self, paths, permanent=False):
+        """見つけた問題のうち、指定されたものをごみ箱へ（permanent なら完全に消す）。見つけたあとで変わっていたら触らない。
+        ごみ箱がないドライブのものは触らずに nobin で返す"""
         by_path = {p['path']: p for p in self.problems}
-        moved, skipped = [], []
+        moved, skipped, nobin = [], [], []
         for path in paths:
             p = by_path.get(path)
             reason = None
@@ -599,10 +607,13 @@ class Library:
                 reason = 'ファイルがありません'
             if not reason:
                 try:
-                    trash.to_recycle_bin(path)
+                    trash.remove(path, permanent)
                     moved.append(path)
                     if p['kind'] != 'empty_dir':
-                        moved += self._trash_empty_parents(os.path.dirname(path))
+                        moved += self._trash_empty_parents(os.path.dirname(path), permanent)
+                    continue
+                except trash.NoBin:
+                    nobin.append(path)
                     continue
                 except OSError as e:
                     reason = str(e)
@@ -611,7 +622,7 @@ class Library:
         drop = set(moved) | {s['path'] for s in skipped if s.pop('stale')}
         self.problems = [p for p in self.problems if p['path'] not in drop]
         self.status['problems'] = len(self.problems)
-        return {'moved': moved, 'skipped': skipped}
+        return {'moved': moved, 'skipped': skipped, 'nobin': nobin}
 
     def set_user(self, ids, values):
         """評価・曲ごとの再生設定を変える（values は USER_COLS のうち変えるものだけ）"""
@@ -718,25 +729,28 @@ class Library:
                               (new_path, st.st_mtime, st.st_size, tid))
             self.conn.commit()
 
-    def trash_tracks(self, ids):
-        """曲のファイルをごみ箱へ移して、一覧からも外す"""
-        removed, errors = [], []
+    def trash_tracks(self, ids, permanent=False):
+        """曲のファイルをごみ箱へ移して（permanent なら完全に消して）、一覧からも外す。
+        ごみ箱がないドライブの曲は触らずに nobin で返す"""
+        removed, errors, nobin = [], [], []
         for tid in ids:
             t = self.get(int(tid))
             if not t:
                 continue
             try:
                 if os.path.exists(t['path']):
-                    trash.to_recycle_bin(t['path'])
+                    trash.remove(t['path'], permanent)
                 with self.lock:
                     self.conn.execute('DELETE FROM tracks WHERE id=?', (t['id'],))
                     self.conn.execute('DELETE FROM playlist_items WHERE track_id=?', (t['id'],))
                     self.conn.commit()
                 removed.append(t['id'])
-                self._trash_empty_parents(os.path.dirname(t['path']))
+                self._trash_empty_parents(os.path.dirname(t['path']), permanent)
+            except trash.NoBin:
+                nobin.append(t['id'])
             except OSError as e:
                 errors.append(f'{t["file"]}: {e}')
-        return removed, errors
+        return removed, errors, nobin
 
     def hide_tracks(self, ids):
         """ライブラリから外し、次回スキャンでも再登録しない（ファイルは残す）"""
@@ -783,12 +797,13 @@ class Library:
             out.append(item)
         return out
 
-    def trash_hidden(self, paths):
-        """非表示中のファイルをゴミ箱へ移し、成功したものを非表示一覧から外す"""
+    def trash_hidden(self, paths, permanent=False):
+        """非表示中のファイルをゴミ箱へ移し（permanent なら完全に消し）、成功したものを非表示一覧から外す。
+        ごみ箱がないドライブのものは触らずに nobin で返す"""
         with self.lock:
             saved = self.get_setting('hidden_files', [])
             by_key = {os.path.normcase(os.path.abspath(p)): p for p in saved}
-            remove, errors = set(), []
+            remove, errors, nobin = set(), [], []
             for requested in paths:
                 key = os.path.normcase(os.path.abspath(str(requested)))
                 path = by_key.get(key)
@@ -796,17 +811,19 @@ class Library:
                     continue
                 try:
                     if os.path.exists(path):
-                        trash.to_recycle_bin(path)
+                        trash.remove(path, permanent)
                     remove.add(key)
+                except trash.NoBin:
+                    nobin.append(path)
                 except OSError as e:
                     errors.append(f'{os.path.basename(path)}: {e}')
             hidden = [p for p in saved if os.path.normcase(os.path.abspath(p)) not in remove]
             self.conn.execute('INSERT OR REPLACE INTO settings VALUES (?, ?)',
                               ('hidden_files', json.dumps(hidden, ensure_ascii=False)))
             self.conn.commit()
-        return [by_key[k] for k in remove], errors
+        return [by_key[k] for k in remove], errors, nobin
 
-    def _trash_empty_parents(self, d):
+    def _trash_empty_parents(self, d, permanent=False):
         """ファイルを移して空になったフォルダも移す（読み込むフォルダそのものは残す）"""
         roots = {os.path.normcase(os.path.abspath(r)) for r in self.folders()}
         moved = []
@@ -814,7 +831,7 @@ class Library:
             if not any(os.path.normcase(os.path.abspath(d)).startswith(r + os.sep) for r in roots):
                 break
             try:
-                trash.to_recycle_bin(d)
+                trash.remove(d, permanent)
             except OSError:
                 break
             moved.append(d)
