@@ -20,6 +20,7 @@
       <button data-ss="lib">ライブラリ</button>
       <button data-ss="view">表示</button>
       <button data-ss="ops">操作</button>
+      <button data-ss="start">起動</button>
       <button data-ss="ai">AI 連携<span class="cnt" id="aiSideCnt"></span></button>
       <button data-ss="about">このアプリについて</button>
       <a class="set-browser" href="/" target="_blank" data-open-browser title="いつものブラウザ（Chrome・Edge など）で同じ画面を開く">ブラウザで開く ↗</a>
@@ -364,26 +365,33 @@
     <label class="check"><input type="checkbox" id="showBack"> 出す（出さなくても、マウスの横のボタン・Alt+←・Backspace で戻れます）</label>
   </section>
 
-  <section data-sec="ops" hidden>
-    <h3>タグ編集</h3>
-    <label class="check"><input type="checkbox" id="tagQuickEditLock"> ★とラベルの直接編集をロックする</label>
-    <p class="muted">オフならタグ画面で★とラベルをすぐ変更できます。オンにすると「編集する」を押すまで変更できません。</p>
-
-    <h3>起動</h3>
+  <section data-sec="start" hidden>
+    <h3>タスクトレイ</h3>
     <label class="check"><input type="checkbox" id="trayClose"> ✕ で閉じたら、終わらずにタスクトレイにしまう（曲は流れたまま）</label>
     <p class="muted" style="font-size:11px">トレイのアイコンを押すと開き、右クリックで「再生／一時停止」「次の曲」「ミニプレイヤー」「終了」などが選べます。</p>
+
+    <h3>サインインしたら開く</h3>
     <label class="check"><input type="checkbox" id="autoStart"> Windows にサインインしたら Kanade を開く</label>
     <label class="check" style="margin-left:24px"><input type="checkbox" id="autoStartMin"> そのときは窓を出さずにしまっておく（タスクトレイに。トレイを使わないときは最小化）</label>
-    <div class="row" style="margin-top:10px"><label>ポート <input id="portInput" type="number" min="1024" max="65535" style="width:90px"></label><button id="portSave">変える</button><span class="muted" id="portNote" style="font-size:12px"></span></div>
-    <p class="muted" style="font-size:11px">ほかのソフトが 8765 を使っているときに変えます。次に Kanade を開いたときから使います。画面の設定（色・タブなど）は引き継ぎます。</p>
     <p class="muted" id="autoStartNote" style="font-size:11px">Windows の「設定 → アプリ → スタートアップ」にも「Kanade」と出ます。そちらで止めてもかまいません。</p>
-    <div class="row" style="margin-top:10px"><span>エクスプローラーから開く</span><button id="fregOn" data-on="1">登録する</button><span class="muted" id="fregNote" style="font-size:12px"></span></div>
+
+    <h3>エクスプローラーから開く</h3>
+    <div class="row" style="margin-top:0"><span>曲・フォルダの右クリックに出す</span><button id="fregOn" data-on="1">登録する</button><span class="muted" id="fregNote" style="font-size:12px"></span></div>
     <p class="muted" style="font-size:11px">曲のファイル（たくさん選んでも）やフォルダを右クリックしたときの「プログラムから開く」と「Kanade で再生」「Kanade で次に再生」に出します（この PC のいまのユーザーの分だけ。ダブルクリックで開くアプリは変えません）。ライブラリの外の曲も、取り込まずにそのまま流せます。Windows 11 では右クリックの「その他のオプションを確認」の中に出ます。</p>
     <label class="check" id="fregDirRow" hidden style="font-size:12px"><input type="checkbox" id="fregDir"> フォルダの右クリックにも出す（中の曲を、中のフォルダの分も、ディスク・曲番号の順に入れる）</label>
+
+    <h3>ポート</h3>
+    <div class="row" style="margin-top:0"><label>番号 <input id="portInput" type="number" min="1024" max="65535" style="width:90px"></label><button id="portSave">変える</button><span class="muted" id="portNote" style="font-size:12px"></span></div>
+    <p class="muted" style="font-size:11px">ほかのソフトが 8765 を使っているときに変えます。次に Kanade を開いたときから使います。画面の設定（色・タブなど）は引き継ぎます。</p>
 
     <h3>ブラウザで開く</h3>
     <p class="muted">同じ画面を、いつものブラウザ（Chrome・Edge など）でも開けます。このアプリを開いているあいだ、この PC の中からだけ使えます。</p>
     <div class="row" style="margin-top:0"><a id="appUrl" href="/" target="_blank" data-open-browser></a><button id="btnOpenBrowser">ブラウザで開く ↗</button><button id="btnCopyUrl" class="ghost">URL をコピー</button></div>
+  </section>
+  <section data-sec="ops" hidden>
+    <h3>タグ編集</h3>
+    <label class="check"><input type="checkbox" id="tagQuickEditLock"> ★とラベルの直接編集をロックする</label>
+    <p class="muted">オフならタグ画面で★とラベルをすぐ変更できます。オンにすると「編集する」を押すまで変更できません。</p>
 
     <h3>マウスの横のボタン（戻る・進む）</h3>
     <div class="row" style="margin-top:0"><select id="mouseSide">

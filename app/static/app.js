@@ -7591,8 +7591,8 @@ function showSettingsTab(tab) {
   if (tab === 'play') renderPlaybackSettings();
   if (tab === 'ops' || tab === 'view') { $('#mouseSide').value = PB.mouseSide || 'nav'; $('#setBack').value = PB.setBack || 'tab'; $('#tagQuickEditLock').checked = !!PB.tagQuickEditLock; }
   if (tab === 'about') { $('#aboutVer').textContent = S.version ? `バージョン ${S.version}` : ''; $('#aboutData').textContent = S.dataDir || 'data フォルダ'; }
-  if (tab === 'ops' || tab === 'view') { renderAutoStart(); renderNavOpts(); renderPort(); renderFreg(); }
-  if (tab === 'ops' || tab === 'view') { $('#showAlbumArtist').checked = localStorage.getItem('mp.showAlbumArtist') !== '0'; $('#showTrackArtist').checked = localStorage.getItem('mp.showTrackArtist') !== '0'; $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
+  if (tab === 'ops' || tab === 'view' || tab === 'start') { renderAutoStart(); renderNavOpts(); renderPort(); renderFreg(); }
+  if (tab === 'ops' || tab === 'view' || tab === 'start') { $('#showAlbumArtist').checked = localStorage.getItem('mp.showAlbumArtist') !== '0'; $('#showTrackArtist').checked = localStorage.getItem('mp.showTrackArtist') !== '0'; $('#showAlias').checked = localStorage.getItem('mp.showAlias') !== '0'; $('#showComposer').checked = localStorage.getItem('mp.showComposer') !== '0'; $('#showLyricist').checked = localStorage.getItem('mp.showLyricist') !== '0';
     $('#themeSel').value = localStorage.getItem('mp.theme') || 'dark'; $('#showBack').checked = localStorage.getItem('mp.showBack') === '1'; $('#appUrl').textContent = location.origin + '/'; }
   if (tab === 'ai') { renderMcpRows(); renderMcpHttp(); }
 }
@@ -11120,7 +11120,7 @@ matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyThem
   inp.addEventListener('input', upd);
   inp.addEventListener('blur', () => setTimeout(upd, 100));
 })();
-// 設定の「操作」：戻るボタン・ブラウザで開く
+// 設定の「操作」「起動」：戻るボタン・ブラウザで開く
 // アーティストのタブに作曲者・作詞者を出すか
 // アンインストール（設定の「このアプリについて」）
 $('#btnUninstall').onclick = async () => {
