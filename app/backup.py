@@ -1,4 +1,9 @@
-"""ライブラリを別のフォルダへ丸ごとコピーする。2 回目からは増えたもの・変わったものだけ。"""
+"""ライブラリを別のフォルダへ丸ごとコピーする。2 回目からは増えたもの・変わったものだけ。
+
+ライブラリから消えたファイル（removed）：keep＝先に残す・trash＝先でごみ箱へ・delete＝先からも消す。
+自動のときは、一度にたくさん（20 件より多く、かつ先の 3 割より多く）消すことになったら、そのフォルダは消さない
+（ドライブがつながっていない・中が空に見えるなどで、まとめて消してしまわないように）。
+読み込むフォルダそのものが見つからないときは、そのフォルダは飛ばす（先のものも消さない）。"""
 import os
 import sqlite3
 import time
@@ -8,6 +13,14 @@ import trash
 
 DATA_DIR = '_Kanade のデータ'
 OLD_DATA_DIRS = ['_ミュージックプレイヤーのデータ']   # 前の名前のときのバックアップ
+GUARD_MIN, GUARD_RATE = 20, 0.3
+
+
+def mode_of(removed):
+    """keep・trash・delete（前の mirror の True／False も受ける）"""
+    if removed is True:
+        return 'trash'
+    return removed if removed in ('keep', 'trash', 'delete') else 'keep'
 
 
 def root_names(roots):
@@ -24,13 +37,17 @@ def root_names(roots):
     return names
 
 
-def plan(roots, dest, exclude_dirs, mirror):
+def plan(roots, dest, exclude_dirs, removed='keep', guard=False):
     jobs.check_dest(dest, roots)
+    mode = mode_of(removed)
     ex = {os.path.normcase(os.path.abspath(p)) for p in exclude_dirs}
-    copy, remove = [], []
+    copy, remove, notes = [], [], []
     for root, name in zip(roots, root_names(roots)):
         root = os.path.abspath(root)
         base = os.path.join(dest, name)
+        if not os.path.isdir(root):
+            notes.append(f'{root}: 見つかりません（つないでいないドライブ？）。このフォルダは飛ばしました')
+            continue
         keep = set()
         for d, dirs, files in os.walk(root):
             dirs[:] = [x for x in dirs if os.path.normcase(os.path.join(d, x)) not in ex]
@@ -52,19 +69,38 @@ def plan(roots, dest, exclude_dirs, mirror):
                         continue
                     reason = 'changed'
                 copy.append({'src': src, 'dst': dst, 'size': st.st_size, 'reason': reason})
-        if mirror and os.path.isdir(base):
+        if mode != 'keep' and os.path.isdir(base):
+            rm, total = [], 0
             for d, _, files in os.walk(base):
                 for f in files:
                     p = os.path.join(d, f)
-                    if os.path.normcase(p) not in keep:
-                        remove.append(p)
+                    total += 1
+                    if os.path.normcase(p) not in keep and not f.endswith('.part'):
+                        rm.append(p)
+            if guard and len(rm) > GUARD_MIN and len(rm) > total * GUARD_RATE:
+                notes.append(f'{name}: 消すものが {len(rm)} 件と多いので、自動のときは消しませんでした（「バックアップする」を押せば消します）')
+            else:
+                remove += rm
     need = sum(c['size'] for c in copy)
-    return {'copy': copy, 'remove': remove, 'bytes': need, 'free': jobs.free_space(dest),
+    return {'copy': copy, 'remove': remove, 'bytes': need, 'free': jobs.free_space(dest), 'mode': mode, 'notes': notes,
             'new': sum(1 for c in copy if c['reason'] == 'new'),
             'changed': sum(1 for c in copy if c['reason'] == 'changed')}
 
 
-def run(job, p, lib, dest):
+def _prune(top, path):
+    """消したあとで空になったフォルダを、top の手前まで消す"""
+    d, t = os.path.dirname(path), os.path.normcase(os.path.abspath(top)).rstrip('\\/') + os.sep
+    while (os.path.normcase(d).rstrip('\\/') + os.sep) != t and os.path.normcase(d).startswith(t):
+        try:
+            os.rmdir(d)
+        except OSError:
+            break
+        d = os.path.dirname(d)
+
+
+def run(job, p, lib, dest, auto=False):
+    job['errors'] += p.get('notes') or []
+    e0 = len(job['errors'])
     for c in p['copy']:
         job['current'] = c['src']
         try:
@@ -74,12 +110,17 @@ def run(job, p, lib, dest):
         except OSError as e:
             job['errors'].append(f'{os.path.basename(c["src"])}: {e}')
         job['done'] += 1
+    copy_err = len(job['errors']) - e0
     removed = 0
     for path in p['remove']:
         if job['cancel']:
             raise jobs.Cancelled()
         try:
-            trash.to_recycle_bin(path)
+            if p.get('mode') == 'delete':
+                os.remove(path)
+                _prune(dest, path)
+            else:
+                trash.to_recycle_bin(path)
             removed += 1
         except OSError as e:
             job['errors'].append(f'{os.path.basename(path)}: {e}')
@@ -99,6 +140,7 @@ def run(job, p, lib, dest):
     finally:
         out.close()
     now = time.time()
-    lib.set_setting('last_backup', {'at': now, 'dest': dest, 'copied': job['done'] - len(job['errors']),
-                                    'removed': removed, 'errors': len(job['errors'])})
+    lib.set_setting('last_backup', {'at': now, 'dest': dest, 'copied': job['done'] - copy_err,
+                                    'removed': removed, 'removed_mode': p.get('mode', 'trash'), 'errors': len(job['errors']),
+                                    'notes': p.get('notes') or [], 'auto': auto})
     return {'copied': job['done'], 'removed': removed}

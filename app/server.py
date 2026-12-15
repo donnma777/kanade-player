@@ -1470,8 +1470,7 @@ class Handler(BaseHTTPRequestHandler):
                                'video_pattern': managed_conf().get('video_pattern') or 'artist_title',
                                'copy_dest': lib.get_setting('organize_copy_dest', '')})
         if path == '/api/backup':
-            return self._json({'dest': lib.get_setting('backup_dest', ''), 'mirror': lib.get_setting('backup_mirror', False),
-                               'last': lib.get_setting('last_backup')})
+            return self._json({**backup_conf(), 'last': lib.get_setting('last_backup'), 'state': BK_AUTO['msg']})
         if path == '/api/job':
             return self._json(jobs.public())
         if path == '/api/cd':
@@ -2584,6 +2583,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.organize_videos(body, path.endswith('apply'))
         if path in ('/api/organize/copy-preview', '/api/organize/copy'):
             return self.organize_copy(body, start=path.endswith('/copy'))
+        if path == '/api/backup/config':   # {removed, when, at}：保存だけ
+            c = backup_conf()
+            if 'removed' in body:
+                if body['removed'] not in ('keep', 'trash', 'delete'):
+                    raise ApiError(400, 'removed')
+                lib.set_setting('backup_removed', body['removed'])
+            if 'when' in body:
+                if body['when'] not in BK_WHEN:
+                    raise ApiError(400, 'when')
+                lib.set_setting('backup_when', body['when'])
+            if 'at' in body:
+                m = re.fullmatch(r'(\d{1,2}):(\d{2})', str(body['at']).strip())
+                if not m or int(m[1]) > 23 or int(m[2]) > 59:
+                    raise ApiError(400, '時刻は 3:00 のように入れてください')
+                lib.set_setting('backup_at', f'{int(m[1]):02d}:{m[2]}')
+            if 'dest' in body:
+                d = str(body['dest'] or '').strip().strip('"')
+                lib.set_setting('backup_dest', os.path.abspath(d) if d else '')
+            return self._json({**backup_conf(), 'last': lib.get_setting('last_backup'), 'state': BK_AUTO['msg']})
         if path in ('/api/backup/preview', '/api/backup/run'):
             return self.backup(body, start=path.endswith('run'))
         if path == '/api/cast/connect':
@@ -2785,17 +2803,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def backup(self, body, start):
         dest = str(body.get('dest') or '').strip()
-        mirror = bool(body.get('mirror'))
+        if 'removed' in body:
+            removed = body['removed'] if body['removed'] in ('keep', 'trash', 'delete') else 'keep'
+        elif 'mirror' in body:   # 前の形（True＝ごみ箱へ）
+            removed = 'trash' if body['mirror'] else 'keep'
+        else:
+            removed = backup_conf()['removed']
         if jobs.state['running']:
             raise ApiError(409, 'ほかのコピーが終わってからにしてください')
         try:
-            p = backup.plan(lib.folders(), dest, lib.excludes()['exclude_dirs'], mirror)
+            p = backup.plan(lib.folders(), dest, lib.excludes()['exclude_dirs'], removed)
         except ValueError as e:
             raise ApiError(400, str(e))
         lib.set_setting('backup_dest', dest)
-        lib.set_setting('backup_mirror', mirror)
+        lib.set_setting('backup_removed', removed)
         summary = {k: p[k] for k in ('bytes', 'free', 'new', 'changed')} | {
-            'remove': len(p['remove']), 'remove_sample': p['remove'][:30],
+            'remove': len(p['remove']), 'remove_sample': p['remove'][:30], 'mode': p['mode'], 'notes': p['notes'],
             'sample': [{'src': c['src'], 'reason': c['reason']} for c in p['copy'][:30]], 'count': len(p['copy'])}
         if not start:
             return self._json(summary)
@@ -3187,6 +3210,71 @@ def rescan_from_watch():
     if n:
         EVENTS.publish('library', {'changed': n}, to='main')
     return True
+
+
+BK_WHEN = ('off', 'daily', 'time', 'change')
+BK_AUTO = {'seen': None, 'dirty': 0.0, 'msg': ''}   # change：最後に見た読み込みの終わり・変わった時刻、画面に出す一言
+
+
+def backup_conf():
+    removed = lib.get_setting('backup_removed')
+    if removed not in ('keep', 'trash', 'delete'):   # 前の設定（backup_mirror：True＝ごみ箱へ）から引き継ぐ
+        removed = 'trash' if lib.get_setting('backup_mirror', False) else 'keep'
+    when = lib.get_setting('backup_when', 'off')
+    return {'dest': lib.get_setting('backup_dest', ''), 'removed': removed, 'mirror': removed != 'keep',
+            'when': when if when in BK_WHEN else 'off', 'at': lib.get_setting('backup_at', '03:00')}
+
+
+def backup_due(c, now=None):
+    """いま自動で始めるか（daily＝前から 20 時間・time＝毎日決めた時刻を過ぎて、その時刻からまだしていない・change＝曲が変わって少したった）"""
+    now = time.time() if now is None else now
+    last = (lib.get_setting('last_backup') or {}).get('at') or 0
+    w = c['when']
+    if w == 'daily':
+        return now - last > 20 * 3600
+    if w == 'time':
+        try:
+            hh, mm = (int(x) for x in str(c['at']).split(':'))
+        except ValueError:
+            hh, mm = 3, 0
+        t = time.localtime(now)
+        target = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, hh, mm, 0, 0, 0, -1))
+        if target > now:
+            target -= 86400
+        return last < target
+    if w == 'change':
+        if not last:
+            return True
+        return bool(BK_AUTO['dirty']) and now - BK_AUTO['dirty'] >= int(os.environ.get('MP_BACKUP_QUIET', '90'))
+    return False
+
+
+def backup_auto_loop():
+    """自動のバックアップ：バックアップ先がつながっていて、決めたときになったら（読み込み・ほかのコピー中は待つ）"""
+    time.sleep(int(os.environ.get('MP_BACKUP_FIRST', '120')))
+    while True:
+        try:
+            st = lib.status
+            if st.get('finished_at') and st['finished_at'] != BK_AUTO['seen']:   # 読み込みが終わった：曲が増えた・消えた・変わった
+                if BK_AUTO['seen'] is not None and st.get('changed'):
+                    BK_AUTO['dirty'] = time.time()
+                BK_AUTO['seen'] = st['finished_at']
+            c = backup_conf()
+            if c['when'] != 'off' and c['dest'] and os.path.isdir(c['dest']) and lib.folders() \
+                    and not st['scanning'] and not jobs.state['running'] and backup_due(c):
+                p = backup.plan(lib.folders(), c['dest'], lib.excludes()['exclude_dirs'], c['removed'], guard=True)
+                if p['bytes'] > p['free']:
+                    BK_AUTO['msg'] = '自動のバックアップ：バックアップ先の空きが足りません'
+                else:
+                    print('自動のバックアップを始めます', flush=True)
+                    BK_AUTO['dirty'] = 0.0
+                    BK_AUTO['msg'] = ''
+                    jobs.start('backup', 'バックアップ（自動）', len(p['copy']), p['bytes'],
+                               lambda job, p=p, d=c['dest']: backup.run(job, p, lib, d, auto=True))
+        except Exception as e:
+            BK_AUTO['msg'] = f'自動のバックアップ：{e}'
+            print('自動のバックアップ:', e, flush=True)
+        time.sleep(int(os.environ.get('MP_BACKUP_EVERY', '30')))
 
 
 def start_watch():
@@ -4045,6 +4133,7 @@ def create_server():
     if lib.folders():
         lib.scan()
     start_watch()
+    threading.Thread(target=backup_auto_loop, daemon=True, name='backup-auto').start()
     threading.Timer(30, SCROBBLER.flush).start()   # 前に送れなかった再生の記録を送る
     LAN_REMOTE.start()   # 設定で「スマホ・ほかの PC から使う」をオンにしていれば
     return server

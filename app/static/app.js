@@ -8371,7 +8371,7 @@ async function loadOrganize() {
     const [c, o, s, b, h] = await Promise.all([api('/api/cleanup'), api('/api/organize'), api('/api/settings'), api('/api/backup'), api('/api/hidden')]);
     ORG.undo = o.undo;
     ORG.copyDest = ORG.copyDest || o.copy_dest;
-    ORG.backup = { ...b, ...(ORG.backup?.dest ? { dest: ORG.backup.dest, mirror: ORG.backup.mirror } : {}), last: b.last };
+    ORG.backup = { ...b, ...(ORG.backup?.dest ? { dest: ORG.backup.dest, removed: ORG.backup.removed } : {}), last: b.last };
     ORG.problems = c.problems;
     ORG.autoClean = c.auto_clean;
     ORG.presets = o.presets;
@@ -9289,12 +9289,43 @@ function orgBackup(body) {
     プレイリスト・再生回数などのデータも「_Kanade のデータ」に一緒に保存します。外付けドライブなど、<b>別のドライブ</b>がおすすめです。</p>
     <div class="pattern-box">バックアップ先 <input id="bkDest" value="${esc(B.dest || '')}" placeholder="フォルダの場所"><button id="bkPick">選ぶ…</button>
       <button class="primary" id="bkPreview">確かめる</button></div>
-    <label class="check"><input type="checkbox" id="bkMirror" ${B.mirror ? 'checked' : ''}> ライブラリから消えたファイルは、バックアップ先からも外す（ごみ箱へ）</label>
-    <div class="bk-last">${last ? `前回のバックアップ：${new Date(last.at * 1000).toLocaleString('ja-JP')}（${esc(last.dest)}・コピー ${last.copied}件${last.removed ? `・外した ${last.removed}件` : ''}${last.errors ? `・できなかった ${last.errors}件` : ''}）` : 'まだバックアップしていません。'}</div>
+    <div class="pattern-box">ライブラリから消えたファイル <select id="bkRemoved" style="flex:none">
+      <option value="keep">バックアップ先に残す</option>
+      <option value="trash">バックアップ先でもごみ箱へ</option>
+      <option value="delete">バックアップ先からも消す</option></select></div>
+    <div class="pattern-box">自動でバックアップ <select id="bkWhen" style="flex:none">
+      <option value="off">しない（「確かめる」→「バックアップする」で）</option>
+      <option value="daily">1 日 1 回</option>
+      <option value="time">毎日、決めた時刻に</option>
+      <option value="change">変わったらすぐ</option></select>
+      <input type="time" id="bkAt" step="60" style="flex:none;width:8em" value="${esc(B.at || '03:00')}" ${B.when === 'time' ? '' : 'hidden'}></div>
+    <p class="muted" id="bkAutoNote" style="font-size:12px;margin:2px 0 8px"></p>
+    <div class="bk-last">${last ? `前回のバックアップ：${new Date(last.at * 1000).toLocaleString('ja-JP')}（${esc(last.dest)}・コピー ${last.copied}件${last.removed ? `・${last.removed_mode === 'delete' ? '消した' : '外した'} ${last.removed}件` : ''}${last.auto ? '・自動' : ''}${last.errors ? `・できなかった ${last.errors}件` : ''}）` : 'まだバックアップしていません。'}</div>
     <div id="bkResult">${P ? '' : '<div class="empty-msg">「確かめる」を押すと、コピーするものの数と大きさが分かります。まだ何もコピーしません。</div>'}</div></div>`;
-  const save = () => { ORG.backup = { ...B, dest: $('#bkDest').value.trim().replace(/^"(.*)"$/, '$1'), mirror: $('#bkMirror').checked }; };
+  const save = () => { ORG.backup = { ...B, dest: $('#bkDest').value.trim().replace(/^"(.*)"$/, '$1'), removed: $('#bkRemoved').value }; };
+  $('#bkRemoved').value = B.removed || 'keep'; $('#bkWhen').value = B.when || 'off';
+  const conf = async x => { try { const r = await api('/api/backup/config', x); ORG.backup = { ...ORG.backup, ...r, dest: ORG.backup?.dest ?? r.dest, removed: x.removed ?? ORG.backup?.removed ?? r.removed }; return true; } catch (e) { toast(e.message, true); return false; } };
+  const note = () => {
+    const w = $('#bkWhen').value;
+    $('#bkAutoNote').textContent = ({ off: '', daily: 'バックアップ先がつながっていれば、前のバックアップから 20 時間たったころに始めます。',
+      time: `毎日 ${$('#bkAt').value || '03:00'} ごろに始めます。その時刻に開いていなかったり、バックアップ先がつながっていなかったりしたら、あとで開いた・つないだときに始めます。`,
+      change: '曲を入れたり消したり、タグを直したりしたら、少し待ってから始めます（増えた・変わったものだけをコピーします）。' }[w] || '')
+      + (w !== 'off' ? '（Kanade を開いているあいだ。トレイにしまっていても動きます。自動のときに一度にたくさん消すことになったら、念のため消さずに止めます）' : '')
+      + (B.state ? `　${B.state}` : '');
+  };
+  note();
   $('#bkDest').oninput = () => { save(); ORG.bkPlan = null; };
-  $('#bkMirror').onchange = () => { save(); ORG.bkPlan = null; render(); };
+  $('#bkDest').onchange = () => { save(); conf({ dest: ORG.backup.dest }); };
+  $('#bkRemoved').onchange = async () => {
+    if ($('#bkRemoved').value === 'delete' && !(await ask('ライブラリから消えたファイルを、バックアップ先からも消します（ごみ箱に入れずに消すので、元に戻せません）。よろしいですか？', '消すようにする'))) { $('#bkRemoved').value = B.removed || 'keep'; return; }
+    save(); conf({ removed: ORG.backup.removed }); ORG.bkPlan = null; render();
+  };
+  $('#bkWhen').onchange = async () => {
+    const w = $('#bkWhen').value;
+    if (w !== 'off' && !$('#bkDest').value.trim()) { toast('先にバックアップ先を選んでください', true); $('#bkWhen').value = B.when || 'off'; return; }
+    save(); if (await conf({ when: w, dest: ORG.backup.dest })) { $('#bkAt').hidden = w !== 'time'; B.when = w; note(); }
+  };
+  $('#bkAt').onchange = async () => { if ($('#bkAt').value && await conf({ at: $('#bkAt').value })) note(); };
   $('#bkPick').onclick = async () => {
     const r = await api('/api/pick-folder', {}).catch(e => toast(e.message, true));
     if (r?.path) { $('#bkDest').value = r.path; save(); ORG.bkPlan = null; render(); }
@@ -9303,7 +9334,7 @@ function orgBackup(body) {
     save();
     if (!ORG.backup.dest) { toast('バックアップ先のフォルダを選んでください', true); return; }
     try {
-      ORG.bkPlan = await api('/api/backup/preview', { dest: ORG.backup.dest, mirror: ORG.backup.mirror });
+      ORG.bkPlan = await api('/api/backup/preview', { dest: ORG.backup.dest, removed: ORG.backup.removed });
       render();
     } catch (e) { toast(e.message, true); }
   };
@@ -9313,7 +9344,7 @@ function orgBackup(body) {
     <div class="bk-sum">
       <span>新しい <b>${P.new}</b>件</span><span>変わった <b>${P.changed}</b>件</span>
       <span>コピーする大きさ <b>${fmtSize(P.bytes)}</b></span><span>空き <b class="${short ? 'warn-text' : ''}">${fmtSize(P.free)}</b></span>
-      ${ORG.backup.mirror ? `<span>外す <b>${P.remove}</b>件</span>` : ''}
+      ${P.mode !== 'keep' ? `<span>${P.mode === 'delete' ? '消す' : 'ごみ箱へ'} <b>${P.remove}</b>件</span>` : ''}
     </div>
     <div class="org-actions">
       ${P.count || P.remove ? `<button class="primary" id="bkRun" ${short ? 'disabled' : ''}>バックアップする</button>` : '<span class="muted">もう最新です。コピーするものはありません（データだけ保存し直すなら「バックアップする」）</span><button id="bkRun">データだけ保存</button>'}
@@ -9321,12 +9352,13 @@ function orgBackup(body) {
     </div>
     ${P.sample.length ? `<div class="org-group"><h4>コピーするもの <span class="muted">${P.count > 30 ? `（はじめの 30件）` : ''}</span></h4>${P.sample.map(s => `
       <div class="org-row"><span class="main-col">${esc(s.src)}</span><span class="fmt">${s.reason === 'new' ? '新しい' : '変わった'}</span></div>`).join('')}</div>` : ''}
-    ${P.remove_sample.length ? `<div class="org-group"><h4>バックアップ先から外すもの（ごみ箱へ）<span class="muted">${P.remove > 30 ? '（はじめの 30件）' : ''}</span></h4>${P.remove_sample.map(p => `
+    ${P.notes?.length ? `<div class="warn-text">${P.notes.map(esc).join('<br>')}</div>` : ''}
+    ${P.remove_sample.length ? `<div class="org-group"><h4>バックアップ先から${P.mode === 'delete' ? '消すもの' : '外すもの（ごみ箱へ）'}<span class="muted">${P.remove > 30 ? '（はじめの 30件）' : ''}</span></h4>${P.remove_sample.map(p => `
       <div class="org-row"><span class="main-col">${esc(p)}</span></div>`).join('')}</div>` : ''}`;
   $('#bkRun').onclick = async () => {
-    if (P.remove && !(await ask(`バックアップ先の ${P.remove}件をごみ箱へ移します。よろしいですか？`, '続ける'))) return;
+    if (P.remove && !(await ask(P.mode === 'delete' ? `バックアップ先の ${P.remove}件を消します（元に戻せません）。よろしいですか？` : `バックアップ先の ${P.remove}件をごみ箱へ移します。よろしいですか？`, '続ける'))) return;
     try {
-      await api('/api/backup/run', { dest: ORG.backup.dest, mirror: ORG.backup.mirror });
+      await api('/api/backup/run', { dest: ORG.backup.dest, removed: ORG.backup.removed });
       ORG.bkPlan = null;
       watchJob();
       render();
