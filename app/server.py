@@ -2310,6 +2310,8 @@ class Handler(BaseHTTPRequestHandler):
                 c['port'] = p
             if body.get('new_token'):
                 c['token'] = secrets.token_urlsafe(32)
+            if 'require_token' in body:
+                c['require_token'] = body['require_token'] is True
             if 'on' in body:
                 c['on'] = bool(body['on'])
             lib.set_setting('mcp_http', c)
@@ -3289,7 +3291,8 @@ def start_watch():
 
 class McpHttp:
     """別の PC の AI（Tailscale など）から使う MCP の HTTP サーバー（mcp_server.py --http）を、アプリから動かす。
-    設定は lib の mcp_http：{on, host, port, token}。127.0.0.1 以外ではトークンを必ず付ける。
+    設定は lib の mcp_http：{on, host, port, token, require_token}。127.0.0.1 以外ではトークンを必ず付ける。
+    require_token：127.0.0.1 でもトークンを付ける（Tailscale Serve など https の中継は 127.0.0.1 からに見えるため）
     アプリが終われば一緒に終わる（MP_PARENT_PID で親を見張る）"""
     LOG = os.path.join(DATA, 'mcp_http.log')
 
@@ -3299,7 +3302,8 @@ class McpHttp:
         self.lock = threading.Lock()
 
     def conf(self):
-        c = {'on': False, 'host': '127.0.0.1', 'port': 8766, 'token': '', **(lib.get_setting('mcp_http') or {})}
+        c = {'on': False, 'host': '127.0.0.1', 'port': 8766, 'token': '', 'require_token': False,
+             **(lib.get_setting('mcp_http') or {})}
         if not c['token']:
             c['token'] = secrets.token_urlsafe(32)
             lib.set_setting('mcp_http', c)
@@ -3325,7 +3329,11 @@ class McpHttp:
         c = self.conf()
         host = c['host']
         return {**c, 'running': self.running(), 'error': self.error, 'addresses': self.addresses(),
-                'url': f'http://{host}:{c["port"]}/mcp', 'auth': host != '127.0.0.1'}
+                'url': f'http://{host}:{c["port"]}/mcp', 'auth': self.auth(c)}
+
+    @staticmethod
+    def auth(c):
+        return c['host'] != '127.0.0.1' or c.get('require_token') is True
 
     def stop(self):
         with self.lock:
@@ -3346,8 +3354,8 @@ class McpHttp:
             return False
         env = {**os.environ, 'MP_HTTP_HOST': c['host'], 'MP_URL': URL.rstrip('/'), 'MP_PARENT_PID': str(os.getpid())}
         env.pop('MP_HTTP_TOKEN', None)
-        if c['host'] != '127.0.0.1':
-            env['MP_HTTP_TOKEN'] = c['token']   # 外へ出すときはいつもトークンあり
+        if self.auth(c):
+            env['MP_HTTP_TOKEN'] = c['token']   # 外へ出すとき・付けると決めたときはトークンあり
         log = open(self.LOG, 'w', encoding='utf-8')
         try:
             p = subprocess.Popen([sys.executable, os.path.join(BASE, 'mcp_server.py'), '--http', str(int(c['port']))],

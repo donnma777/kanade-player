@@ -3621,27 +3621,26 @@ $('#importGo').onclick = async () => {
   } catch (e) { toast(e.message, true); go.disabled = false; go.textContent = '取り込む'; }
 };
 
-// 相手の AI に貼るプロンプト（hide のときはトークンを伏せて画面に出す）
-function mcpHttpPrompt(st, hide = false) {
-  const tok = hide ? '（コピーすると本物のトークンが入ります）' : st.token;
-  const local = !st.auth;
+// 相手の AI に貼るプロンプト。トークンは入れない（チャットに残るため。相手の AI の設定画面の欄へ自分で入れる）
+function mcpHttpPrompt(st) {
+  const local = st.host === '127.0.0.1', auth = st.auth, tok = '<トークン>';
   return `音楽プレイヤーの MCP サーバーにつないで、使えるようにしてください。
 
 ■ つなぎ先
 - 方式: MCP の Streamable HTTP（JSON-RPC 2.0 を POST、返事はいつも JSON。SSE の GET はなし）
 - URL: ${st.url}
-${local ? '- 認証: なし（この URL は同じ PC の中からしかつながりません）'
-    : `- 認証: HTTP ヘッダー「Authorization: Bearer ${tok}」を毎回付ける
-- この URL は Tailscale の中だけで届きます。こちらの PC とあなたの動いている PC が、同じ Tailscale のネットワークにつながっている必要があります`}
+${auth ? `- 認証: HTTP ヘッダー「Authorization: Bearer ${tok}」を毎回付ける。トークンはこのチャットには書きません。設定画面のトークン・シークレットの欄に私が自分で入れるので、入れる場所を教えてください` : '- 認証: なし'}
+${local ? `- この URL は同じ PC の中からしかつながりません。${auth ? 'Tailscale Serve などの https の中継を使うときは、URL をその https の URL（最後は /mcp）に読み替えてください' : ''}`
+    : '- この URL は Tailscale の中だけで届きます。こちらの PC とあなたの動いている PC が、同じ Tailscale のネットワークにつながっている必要があります'}
 
 ■ やってほしいこと
 1. あなたの MCP（リモート MCP・カスタムコネクタ）の設定に、名前「kanade」で上のつなぎ先を登録してください。
    自分で設定を変えられない場合は、私がどこに何を入れればよいかを、画面の場所つきで短く教えてください。
    設定ファイルに書く形式なら、たとえば次のとおりです（キーの名前はクライアントに合わせてください）:
-   {"mcpServers": {"kanade": {"type": "http", "url": "${st.url}"${local ? '' : `, "headers": {"Authorization": "Bearer ${tok}"}`}}}}
+   {"mcpServers": {"kanade": {"type": "http", "url": "${st.url}"${auth ? `, "headers": {"Authorization": "Bearer ${tok}"}` : ''}}}}
 2. つながったら tools/list で道具の一覧を確かめ、now_playing を呼んで結果を見せてください。
 3. つながらないときは、次の順に確かめて、どれでつまずいたか教えてください:
-   - ${local ? 'あなたがこの PC の中で動いているか' : 'Tailscale がつながっているか（相手の 100.x.x.x に届くか）'}
+   - ${local ? 'あなたがこの PC の中で動いているか（https の中継を使うときは、その URL に届くか）' : 'Tailscale がつながっているか（相手の 100.x.x.x に届くか）'}
    - URL の最後が /mcp になっているか
    - 401 のときはトークンの写し間違い、接続できないときはプレイヤーのアプリが開いているか・設定の「始める」が押されているか
 
@@ -3649,7 +3648,7 @@ ${local ? '- 認証: なし（この URL は同じ PC の中からしかつな�
 - タグは直接書き換えられません。propose_tag_changes で「変更案」を出すと、私がアプリの画面で見て承認したものだけ保存されます。変える前に get_tracks で今の値を確かめ、自信のない値は入れないでください。
 - アーティスト名義（同じ人の別名義）は、list_artist_aliases で今の登録とまだ入っていない名前を見て、propose_artist_aliases で案を出せます。これも私が承認したものだけ登録されます。
 - ファイルの削除・移動・整理はできませんし、しないでください。
-- 再生（player・play_tracks）は、私が頼んだときだけ使ってください。${local ? '' : '\n- トークンは、ほかの場所に書き写したり、人に見せたりしないでください。'}`;
+- 再生（player・play_tracks）は、私が頼んだときだけ使ってください。${auth ? '\n- トークンは、ほかの場所に書き写したり、人に見せたりしないでください。' : ''}`;
 }
 
 // 別の PC の AI から使う HTTP の入口（mcp_server.py --http をアプリが動かす）
@@ -3674,7 +3673,9 @@ async function renderMcpHttp(st = null) {
           `<option value="${esc(a.host)}"${a.host === st.host ? ' selected' : ''}>${esc(a.label)}</option>`).join('')}</select>
           <label class="muted">ポート <input data-h="port" type="number" min="1024" max="65535" value="${st.port}" style="width:80px"></label></div>
         ${ts.length ? '' : '<div class="muted small">Tailscale の IP が見つかりません。Tailscale を入れてログインし、つながってから開き直してください。</div>'}
-        ${st.host === '127.0.0.1' ? '<div class="muted small">「この PC だけ」では、ほかの PC からはつながりません（試すとき用）。</div>' : ''}
+        ${st.host === '127.0.0.1' ? `<div class="muted small">「この PC だけ」では、ほかの PC からは直接つながりません。</div>
+        <label class="check" style="margin-top:6px"><input type="checkbox" data-h="reqtok"${st.require_token ? ' checked' : ''}> このPCだけでもトークンを付ける</label>
+        <div class="muted small">Tailscale Serve など、https の中継から使うとき用です。中継から来た接続も、この PC の中からに見えるためです。</div>` : ''}
       </div></div>
       <div class="mcp-step"><span class="mcp-num">2</span><div>
         <b>相手の AI に入れる URL</b>
@@ -3684,14 +3685,14 @@ async function renderMcpHttp(st = null) {
         <b>トークン（合言葉）</b>
         ${st.auth ? `<div class="muted small">相手の AI の設定でヘッダーに <code>Authorization: Bearer &lt;トークン&gt;</code> として入れます。ほかの人に見せないでください。</div>
         <div class="mcp-copy"><code data-h="tok">${'•'.repeat(24)}</code><button class="ghost small" data-h="show">表示</button><button class="ghost small" data-copy="${esc(st.token)}">コピー</button><button class="ghost small" data-h="renew" title="前のトークンは使えなくなります">作り直す</button></div>`
-          : '<div class="muted small">この PC だけのときは要りません。Tailscale を選ぶと自動で付きます。</div>'}
+          : '<div class="muted small">この PC だけのときは要りません。Tailscale を選ぶか、「このPCだけでもトークンを付ける」をオンにすると付きます。</div>'}
       </div></div>
     </div>
     <div class="mcp-step"><span class="mcp-num">4</span><div>
       <b>相手の AI にまかせる</b>
-      <div class="muted small">下のプロンプトを、つなぎたい AI（Muse など）にそのまま貼ると、設定のしかたを案内したり、自分で設定したりしてくれます。${st.auth ? 'トークンが入っているので、ほかの人には見せないでください。' : ''}</div>
+      <div class="muted small">下のプロンプトを、つなぎたい AI（Muse など）にそのまま貼ると、設定のしかたを案内したり、自分で設定したりしてくれます。${st.auth ? 'トークンは入っていません。チャットには貼らず、相手の AI の設定画面の欄に、3 のコピーから入れてください。' : ''}</div>
       <div class="mcp-copy"><button class="primary small" data-copy="${esc(mcpHttpPrompt(st))}">プロンプトをコピー</button>
-        <details class="mcp-manual" style="flex:1"><summary>中身を見る</summary><code style="white-space:pre-wrap">${esc(mcpHttpPrompt(st, true))}</code></details></div>
+        <details class="mcp-manual" style="flex:1"><summary>中身を見る</summary><code style="white-space:pre-wrap">${esc(mcpHttpPrompt(st))}</code></details></div>
     </div></div>
     <details class="mcp-manual"><summary>設定の書き方の例（JSON）</summary><code>${esc(JSON.stringify(sample, null, 2))}</code>
       <div class="muted small" style="margin-top:6px">書き方は AI によって少し違います。「Streamable HTTP」「リモート MCP」などの欄に URL とヘッダーを入れてください。
@@ -3728,6 +3729,7 @@ async function renderMcpHttp(st = null) {
   };
   box.onchange = e => {
     if (e.target.dataset.h === 'host') send({ host: e.target.value });
+    if (e.target.dataset.h === 'reqtok') send({ require_token: e.target.checked }, e.target.checked ? 'トークンを付けました。相手の AI の設定にも入れてください' : 'トークンを外しました');
     if (e.target.dataset.h === 'port') send({ port: +e.target.value });
   };
 }
